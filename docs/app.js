@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261127.1526";
+const UI_VERSION = "261129.1949";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -2440,9 +2440,14 @@ pages.invest = {
       : `<small>실험만 거래해 금액 합계는 없어요</small>`}</span>`;
   },
   // 한 줄 알림. 들고 있는 것의 평가 금액(실전·모의)은 굵게: 오늘 번 돈과 함께 가장 먼저 찾는 숫자
-  atNoteLi(n) {
-    const t = n.k === "hold" ? esc(n.text).replace(/((?:국내 |미국 )?(?:실전|모의) 평가 [+-]\$?[\d,.]+원?)/g, "<b class=\"td-amt\">$1</b>") : esc(n.text);
-    return `<li class="${n.tone || ""}">${t}</li>`;
+  // 들고 있는 줄은 글(최고·최저) 대신 종목 칩(이름·수익률, 수익률 높은 순)으로: 무엇을 들고 있는지 한눈에
+  atNoteLi(n, T, max) {
+    if (n.k !== "hold") return `<li class="${n.tone || ""}">${esc(n.text)}</li>`;
+    const H = (T && T.hold) || [], head = H.length ? n.text.split(" · 플러스")[0] : n.text;
+    const t = esc(head).replace(/((?:국내 |미국 )?(?:실전|모의) 평가 [+-]\$?[\d,.]+원?)/g, "<b class=\"td-amt\">$1</b>");
+    const both = H.some((g) => g.mkt === "kr") && H.some((g) => g.mkt === "us"), cut = H.slice(0, max || 12), rest = ((T && T.hold_n) || H.length) - cut.length;
+    const chips = H.length ? `<span class="td-hc" aria-label="들고 있는 종목과 수익률">${cut.map((g) => `<span class="${g.mkt}">${both ? `<i class="td-mkd"></i>` : ""}${esc(g.name)}${g.real ? `<em class="td-real">실전</em>` : ""} <b class="${tone(g.pct)}">${pct(g.pct, 2)}</b></span>`).join("")}${rest > 0 ? `<span class="td-hc-more">외 ${rest}종목</span>` : ""}</span>` : "";
+    return `<li class="${n.tone || ""}${chips ? " td-hold" : ""}">${t}${chips}</li>`;
   },
   atTodayHtml(T, runs, labs, A) {
     if (!T) return "";
@@ -2452,7 +2457,7 @@ pages.invest = {
     return `<section class="card td" aria-label="오늘 한 일">
       <div class="td-h"><b>오늘 한 일</b><span>지금까지 쌓인 숫자와 따로, 오늘 거래만</span></div>
       <div class="td-mks">${this.atTodayPanel(T, "kr")}${this.atTodayPanel(T, "us")}</div>
-      ${notes.length ? `<ul class="td-notes">${notes.map((n) => this.atNoteLi(n)).join("")}</ul>` : ""}
+      ${notes.length ? `<ul class="td-notes">${notes.map((n) => this.atNoteLi(n, T)).join("")}</ul>` : ""}
       ${T.rows.length ? `<div class="td-tape-h"><b>시간순 거래</b>${both ? `<span class="td-seg" role="group" aria-label="시장 고르기">${[["all", "전체"], ["kr", "국내"], ["us", "미국"]].map(([k, l]) => `<button type="button" data-tdf="${k}" aria-pressed="${f === k}">${l}</button>`).join("")}</span>` : ""}</div>
         <div class="td-tape">${cut.map(([e, i]) => this.atTapeRow(e, i)).join("")}</div>
         ${rows.length > 5 ? `<button type="button" class="td-more" id="tdMore">${A.tdAll ? "접기" : `나머지 ${rows.length - 5}건 더 보기`}</button>` : ""}
@@ -2469,7 +2474,7 @@ pages.invest = {
     const notes = (nx ? [nx] : []).concat(T.notes.filter((n) => n.k === "warn"), T.notes.filter((n) => n.k === "hold"));
     return `<div class="td-mini"><div class="td-mini-h"><b>오늘 한 일</b><a href="#invest/auto">${T.rows.length ? `거래 ${T.rows.length + (T.more || 0)}줄 보기 ›` : "자동매매 ›"}</a></div>
       ${lines || `<div class="td-ln none">오늘은 아직 거래가 없어요</div>`}
-      ${notes.length ? `<ul class="td-notes">${notes.map((n) => this.atNoteLi(n)).join("")}</ul>` : ""}
+      ${notes.length ? `<ul class="td-notes">${notes.map((n) => this.atNoteLi(n, T, 6)).join("")}</ul>` : ""}
       ${T.rows.length ? `<div class="td-tape">${T.rows.slice(0, 3).map((e, i) => this.atTapeRow(e, i, true)).join("")}</div>` : ""}</div>`;
   },
   atTodaySheet(e, box, go) {

@@ -4326,3 +4326,17 @@ html .rp-k .rp-step>.rp-in{flex:0 0 auto;margin:0}
 .sc-sh{display:flex;flex-direction:column;gap:10px}
 .sc-ta{width:100%;box-sizing:border-box;font:inherit;font-size:13px;line-height:1.45;padding:10px;border-radius:10px;border:1px solid var(--line,#ddd);background:var(--card,#fff);color:inherit;resize:vertical}
 .sc-fl{align-self:flex-start;cursor:pointer}
+
+/* 자동매매 목록(v5.67): '지금' 한 장 + 세 탭 */
+.at-top>div{min-width:0}
+.ax-now{gap:8px;padding:13px 14px 12px}
+.ax-st{display:flex;align-items:center;gap:8px;min-width:0;padding-bottom:8px;border-bottom:1px solid var(--td-line,color-mix(in srgb,currentColor 10%,transparent))}
+.ax-st b{font-size:16px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+.ax-st>span:not(.live-dot){flex:1;min-width:0;font-size:12px;color:var(--td-ink2,var(--ink2));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.ax-st em{font-style:normal;font-size:11px;font-weight:800;color:#1FA971;white-space:nowrap}
+.ax-seg{position:sticky;top:0;z-index:3;padding:2px 0}
+.ax-seg .seg button{min-height:36px;font-size:13px}
+.ax-ready{display:flex;flex-direction:column;gap:8px}
+.ax-own{display:flex;flex-direction:column;gap:8px}
+.rb-tr>summary{cursor:pointer;font-size:13px;font-weight:700;padding:8px 0;min-height:36px}
+.rb-tr .rb-bt{margin-top:4px}

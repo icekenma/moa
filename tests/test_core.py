@@ -1331,16 +1331,22 @@ def test_ai_outcomes_judge_window_and_stats(rt, monkeypatch):
     assert AP.judge([b(100, 101, 98.9, 100), b(100, 102.1, 99.5, 102)], 100, 3, 1.5, "limit", 99)[0] == "익절"  # 99 진입 → 101.97
     # 추천 2건(국내 Sonnet, 미국 Fable) → 채점 → 통계
     db = rt.db
+    from datetime import date as _date, timedelta as _td
+    k1 = _date.today() - _td(days=2)                    # 채점 창 안에 들게 오늘 기준(국내 날 = 화~금, 미국 추천은 그 전날 밤)
+    while k1.weekday() not in (1, 2, 3, 4):
+        k1 -= _td(days=1)
+    k0 = k1 - _td(days=1)
+    K0, K1 = k0.strftime("%m/%d"), k1.strftime("%m/%d")
     db.x("INSERT INTO ai_picks(ts,mkt,model,usd,stance,view,picks,text) VALUES(?,?,?,?,?,?,?,?)",
-         ("2026-11-17T10:00:00", "kr", "claude-sonnet-5-5", 0.2, "보통", "", json.dumps([
+         (f"{k1.isoformat()}T10:00:00", "kr", "claude-sonnet-5-5", 0.2, "보통", "", json.dumps([
              {"sym": "005930", "name": "삼성전자", "price": 100, "entry_type": "market", "entry_price": 100, "target_pct": 3, "stop_pct": 1.5, "win_prob": 60, "exit_by": "15:10"},
              {"sym": "000660", "name": "SK하이닉스", "price": 100, "entry_type": "market", "entry_price": 100, "target_pct": 3, "stop_pct": 1.5, "win_prob": 55, "exit_by": "15:10"}]), ""))
     db.x("INSERT INTO ai_picks(ts,mkt,model,usd,stance,view,picks,text) VALUES(?,?,?,?,?,?,?,?)",
-         ("2026-11-16T23:40:00", "us", "claude-fable-5-2", 0.5, "관망", "", json.dumps([
+         (f"{k0.isoformat()}T23:40:00", "us", "claude-fable-5-2", 0.5, "관망", "", json.dumps([
              {"sym": "NVDA", "name": "엔비디아", "price": 100, "entry_type": "market", "entry_price": 100, "target_pct": 2, "stop_pct": 1, "win_prob": 45, "auto": True}]), ""))
-    bars = {"005930": [{"t": "11/17 10:00", "o": 100, "h": 101, "l": 99.6, "c": 100.8, "v": 1}, {"t": "11/17 10:05", "o": 100.8, "h": 103.5, "l": 100.5, "c": 103, "v": 1}],
-            "000660": [{"t": "11/17 10:00", "o": 100, "h": 100.2, "l": 98.2, "c": 98.4, "v": 1}],
-            "NVDA": [{"t": "11/16 23:40", "o": 100, "h": 100.6, "l": 99.7, "c": 100.4, "v": 1}, {"t": "11/17 05:55", "o": 100.4, "h": 100.9, "l": 100.1, "c": 100.7, "v": 1}]}
+    bars = {"005930": [{"t": f"{K1} 10:00", "o": 100, "h": 101, "l": 99.6, "c": 100.8, "v": 1}, {"t": f"{K1} 10:05", "o": 100.8, "h": 103.5, "l": 100.5, "c": 103, "v": 1}],
+            "000660": [{"t": f"{K1} 10:00", "o": 100, "h": 100.2, "l": 98.2, "c": 98.4, "v": 1}],
+            "NVDA": [{"t": f"{K0} 23:40", "o": 100, "h": 100.6, "l": 99.7, "c": 100.4, "v": 1}, {"t": f"{K1} 05:55", "o": 100.4, "h": 100.9, "l": 100.1, "c": 100.7, "v": 1}]}
     monkeypatch.setattr(rt.invest, "candles", lambda m, s, tf: {"bars": bars[s]})
     rt.aipick.evaluate(force=True)
     st = rt.aipick.stats()

@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261129.1949";
+const UI_VERSION = "261201.1006";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -298,6 +298,13 @@ async function run(fn, okMsg) {
 function seg(name, options, value, cls = "") {
   return `<div class="seg ${cls}" role="group" aria-label="${esc(name)}">` +
     options.map(([v, l]) => `<button type="button" data-seg="${esc(name)}" data-v="${esc(v)}" aria-pressed="${v === value}">${esc(l)}</button>`).join("") + `</div>`;
+}
+// 조각 맞춰 그리기: [[열쇠, html(뿌리 하나)]]. 열쇠 순서가 그대로면 내용이 바뀐 조각만 바꿔 끼운다(깜박임·펼친 것 닫힘 방지)
+function patchParts(box, parts) {
+  const mk = ([k, h]) => { const t = document.createElement("template"); t.innerHTML = h.trim(); const el = t.content.firstElementChild; el.dataset.pk = k; el._h = h; return el; };
+  const kids = [...box.children];
+  if (kids.length !== parts.length || !parts.every(([k], i) => kids[i].dataset.pk === k)) { box.replaceChildren(...parts.map(mk)); return; }
+  parts.forEach((p, i) => { if (kids[i]._h !== p[1]) kids[i].replaceWith(mk(p)); });
 }
 function bindSeg(root, name, onPick) {
   $$(`[data-seg="${name}"]`, root).forEach((b) => b.addEventListener("click", () => {
@@ -1884,7 +1891,7 @@ pages.invest = {
       if (stockSheet.stack.length || (pgSheet.open && !String(pgSheet.key).startsWith("auto:"))) return;
       const A = this.at;
       const lab = A && A.view === "lab";
-      if (A && (typeof A.view === "number" || lab || A.view === "list") && (lab || A.tab !== "plan") && !$(".pgs-in.dragging") && !$("#atBody details[open]:not([data-keep])") && !$(".at-more[open], .at-old[open]")
+      if (A && (typeof A.view === "number" || lab || A.view === "list") && (lab || A.tab !== "plan") && !$(".pgs-in.dragging") && !$("#atBody details[open]:not([data-keep])") && !(A.view === "list" && $("#iv details[open]"))
         && (!this._atT || Date.now() - this._atT > (A.view === "list" ? 12000 : 6000))) { this._atT = Date.now(); await this.auto($("#iv")); }
       return;
     }
@@ -2075,10 +2082,8 @@ pages.invest = {
         <span class="g-hp" role="img" aria-label="쓸 돈 대비 ${pct(m.ret_pct, 2)}"><i style="width:${hp.toFixed(1)}%" class="${m.ret_pct >= 0 ? "pos" : "neg"}"></i><s></s></span>
         <span class="g-unit-f"><b>${this.atM(r.mkt, m.equity)}</b><b class="${tone(m.ret_pct)}">${pct(m.ret_pct, 2)}</b>
           <small>${lbl}${n ? ` · ${n.busy ? "AI 추천 받는 중" : esc(n.next.kind === "at" ? `다음 ${n.next.text}` : n.next.label).slice(0, 22)}` : ""} · 거래 ${r.closed} · 보유 ${r.open}</small></span></button>`; };
-    return `<div class="g-lobby-top"><b>AI 자동매매</b><span class="at-tb"><button type="button" class="at-bell" id="atBell" aria-label="자동매매 알림 설정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>알림</span></button><button type="button" class="btn dark sm" id="atNewBtn">+ 직접 만들기</button></span></div>
-      ${this.atReadyHtml(O.ready)}
-      ${this.atTodayHtml(O.today, O.runs, (LB || {}).labs, this.atState())}
-      ${S ? `<section class="g-test ${S.on ? "on" : ""}">
+    const top = `<div class="g-lobby-top"><b>AI 자동매매</b><span class="at-tb"><button type="button" class="at-bell" id="atBell" aria-label="자동매매 알림 설정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>알림</span></button><button type="button" class="btn dark sm" id="atNewBtn">+ 직접 만들기</button></span></div>`;
+    const test = `${S ? `<section class="g-test ${S.on ? "on" : ""}">
         <div class="g-test-h"><span><b>모의 자동 테스트</b><small>가상 돈으로 플랜 ${((LB || {}).presets || []).length}가지를 겨뤄요</small></span>
           <button type="button" class="switch" role="switch" id="atAutoSw" aria-checked="${!!S.on}" aria-label="모의 자동 테스트"><span></span></button></div>
         <div class="g-fuel" role="img" aria-label="오늘 AI 비용 $${S.usd_today.toFixed(2)} / 하루 $${S.day_cap_usd}"><span>${G.ico.bolt}AI 연료</span>
@@ -2088,13 +2093,13 @@ pages.invest = {
           <button type="button" class="btn sm" data-real="${a.mkt}:${a.style}:${esc(a.best.variant)}">실전 만들기</button></div>`).join("")}
         <div class="g-legend-row"><span><b class="g-run-s lead"></b>1등</span><span><b class="g-run-s pos"></b>이익 플랜</span><span><b class="g-run-s neg"></b>손해 플랜</span>
           <span>${G.ico.bag}보유</span><span>${G.ico.flag}끝난 거래</span><span>${G.ico.radar}추천</span><span>AI 비용 누적 $${S.usd_all.toFixed(2)}(${won(S.cur_all)}원)</span></div>
-      </section>` : ""}
-      ${live.length ? `<div class="g-sec">${G.ico.flag}<b>직접 만든 자동매매</b></div><div class="g-units">${live.map(unit).join("")}</div>` : ""}
-      ${done.length || oldLabs.length ? `<details class="at-old"><summary>끝난 것 ${done.length + oldLabs.length}개</summary>
+      </section>` : ""}`;
+    const own = `${live.length ? `<div class="g-sec">${G.ico.flag}<b>직접 만든 자동매매</b></div><div class="g-units">${live.map(unit).join("")}</div>` : ""}`;
+    const old = `${done.length || oldLabs.length ? `<details class="at-old"><summary>끝난 것 ${done.length + oldLabs.length}개</summary>
         <section class="card tight at-rows">${done.map((r) => this.atRow(r)).join("")}${oldLabs.map((L) => `<button type="button" class="at-row" data-lab="${L.id}">
           <span class="mk-tag ${L.mkt}">${L.mkt === "kr" ? "국내" : "미국"}</span><span class="at-row-n"><b>${esc(L.style_label)} 실험</b><small>${esc(L.start_date.slice(5))}~${esc(L.end_date.slice(5))} · 끝난 거래 ${L.closed}건</small></span>
-          <span class="at-row-v"><small>끝남</small></span></button>`).join("")}</section></details>` : ""}
-      <div class="tiny" style="padding:0 3px">수익을 보장하지 않아요. 손실 한도에 닿으면 스스로 멈추지만, 급변할 때는 한도보다 더 잃을 수 있어요.</div>`;
+          <span class="at-row-v"><small>끝남</small></span></button>`).join("")}</section></details>` : ""}`;
+    return { top, test, own, old };
   },
   // ===== 게임 화면: 실험 경기장 = 플랜마다 한 줄씩 달리는 경주(0% 선 기준, 오른쪽이 이익) + 믿을 만함(30건) 게이지 =====
   gStadium(L, P, tab, adv) {
@@ -2259,127 +2264,143 @@ pages.invest = {
     </button>`;
   },
   // ----- 2주 점검(v5.57): 투자 부분 개선 효과를 네 가지 숫자로. 판단은 사용자가 한다
-  async atTrial(box) {
-    let T;
-    try { T = await GET("/api/auto/trial"); } catch (e) { return; }
-    if (!box.isConnected || investState.tab !== "auto") return;
-    const old = $(".tr-card", box);
+  atTrialHtml(T, open) {
+    if (!T) return "";
     const st = { pass: "통과", fail: "미달", wait: "판단 전" };
-    const el = document.createElement("section");
-    el.className = "card tr-card";
-    el.innerHTML = `<button type="button" class="tr-head" aria-expanded="false">
+    return `<section class="card tr-card"><button type="button" class="tr-head" id="trHead" aria-expanded="${!!open}">
         <span class="tr-t"><b>2주 점검</b><small>${esc(T.start.slice(5).replace("-", "/"))}~${esc(T.end.slice(5).replace("-", "/"))} · ${T.done ? "끝" : `${T.day}일째, ${T.left}일 남음`}</small></span>
         <span class="tr-score"><b>${T.pass}</b><small>/4 통과</small></span></button>
       <div class="tr-bar" aria-hidden="true"><i style="width:${Math.round(T.day / T.days * 100)}%"></i></div>
       ${T.warn.map((w) => `<div class="tr-warn">${esc(w)}</div>`).join("")}
       <ol class="tr-list">${T.checks.map((c) => `<li class="tr-${c.state}"><span class="tr-chip">${st[c.state]}</span><span class="tr-c"><b>${esc(c.title)}</b><small>${esc(c.value)}</small></span></li>`).join("")}</ol>
-      <div class="tr-more" hidden>
+      <div class="tr-more"${open ? "" : " hidden"}>
         ${T.labs.length ? `<table class="tr-tb"><thead><tr><th>묶음</th><th>기본 플랜</th><th>다 사기</th><th>차이</th></tr></thead><tbody>${T.labs.map((L) => `<tr><th>${esc(L.label)}</th>
           <td>${L.base.n ? `${L.base.avg_pct >= 0 ? "+" : ""}${L.base.avg_pct.toFixed(2)}%<small>${L.base.n}건</small>` : "-"}</td>
           <td>${L.all.n ? `${L.all.avg_pct >= 0 ? "+" : ""}${L.all.avg_pct.toFixed(2)}%<small>${L.all.n}건</small>` : "-"}</td>
           <td>${L.diff == null ? `<small>${T.min_n}건씩 필요</small>` : `${L.diff >= 0 ? "+" : ""}${L.diff.toFixed(2)}%p`}</td></tr>`).join("")}</tbody></table>` : ""}
         <div class="tiny">${T.checks.map((c) => `${esc(c.title)}: ${esc(c.help)}`).join("<br>")}<br>거래당 수익률은 수수료를 뺀 값이고, 모의(가상 돈) 기준이에요. 7일째와 끝나는 날 알림이 가요.</div>
         <button type="button" class="btn ghost sm" id="trRestart">오늘부터 다시 세기</button>
-      </div>`;
-    if (old) old.replaceWith(el);
-    else { const top = $(".at-top", box) || $(".g-lobby-top", box); if (top) top.after(el); else box.prepend(el); }
-    $(".tr-head", el).onclick = (e) => {
-      const more = $(".tr-more", el), open = more.hidden;
-      more.hidden = !open; e.currentTarget.setAttribute("aria-expanded", String(open));
-    };
-    $("#trRestart", el).onclick = async (e) => {
-      e.stopPropagation();
-      if (!confirm("2주 점검을 오늘부터 다시 셀까요?")) return;
-      try { await api("POST", "/api/auto/trial/restart"); } catch (err) { return; }
-      this.atTrial(box);
-    };
+      </div></section>`;
   },
 
   // ----- AI 없이 거래 시험(v5.60): 규칙 추천의 실제 성적 + 지난 일봉으로 과거 시험(스윙·국내). 비용 0, 주문 없음
-  async atRuleBt(box, jobId) {
-    let R;
-    try { R = await GET("/api/rulebt"); } catch (e) { return; }
-    if (!box.isConnected || investState.tab !== "auto") return;
+  atRuleHtml(R) {
+    if (!R) return "";
     const S = this.rbS || (this.rbS = {});
     const p2 = (v) => (v == null ? "-" : `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}%`);
     const live = (h, nm) => { const x = R.live[h] || {};
       return `<div class="rb-k"><small>${nm}</small>${x.n ? `<b class="${tone(x.avg_pct)}">${p2(x.avg_pct)}</b><em>${x.n}건 · 이긴 비율 ${x.win_rate}%</em>` : `<b>-</b><em>아직 채점된 추천이 없어요</em>`}</div>`; };
     const L = R.last, A = L && L.all;
     const half = (x) => (x && x.n ? `${x.n}건 ${p2(x.avg)}` : "-");
-    const el = document.createElement("section");
-    el.className = "card rb-card";
-    el.innerHTML = `<div class="rb-h"><b>AI 없이 거래 시험</b><span class="rb-state ${R.on ? "on" : ""}">${R.on ? (R.auto ? "규칙 추천으로 모의 거래 중" : "규칙 추천 준비됨") : "AI가 켜져 있어 모의도 AI 추천"}</span></div>
-      <p class="rb-sub">AI를 부르지 않고, AI에 보내던 후보 자료(키움 순위·분봉·일봉)를 지표 점수로 줄 세워 위에서부터 사요. 비용 0, 실전 주문은 나가지 않아요.</p>
+    return `<section class="card rb-card"><div class="rb-h"><b>AI 없이 거래 시험</b><span class="rb-state ${R.on ? "on" : ""}">${R.on ? (R.auto ? "규칙 추천으로 모의 거래 중" : "규칙 추천 준비됨") : "AI가 켜져 있어 모의도 AI 추천"}</span></div>
       <div class="rb-ks">${live("day", "단타 규칙 추천")}${live("swing", "스윙 규칙 추천")}</div>
-      <div class="rb-note">추천마다 실제 가격으로 채점한 거래당 평균(수수료 뺀)이에요. ${R.warm}건이 쌓이면 그 성적으로 승률을 매겨 승률 기준에도 써요.</div>
+      <div class="rb-note">AI를 부르지 않고 지표 점수로 줄 세워 사요(비용 0, 실전 주문 없음). 추천마다 실제 가격으로 채점한 거래당 평균(수수료 뺀)이에요.</div>
+      <details class="rb-tr"><summary>지난 일봉으로 시험 · 스윙 국내${A && A.n ? ` · 거래당 ${p2(A.avg)}` : ""}</summary>
       <div class="rb-bt">
-        <div class="rb-bt-h"><b>지난 일봉으로 시험 · 스윙 국내</b>${L ? `<small>${esc((L.from || "").slice(2).replace(/-/g, "/"))}~${esc((L.to || "").slice(2).replace(/-/g, "/"))} · ${L.stocks}종목</small>` : ""}</div>
+        ${L ? `<div class="rb-bt-h"><small>${esc((L.from || "").slice(2).replace(/-/g, "/"))}~${esc((L.to || "").slice(2).replace(/-/g, "/"))} · ${L.stocks}종목</small></div>` : ""}
         ${A && A.n ? `<div class="rb-ks">
             <div class="rb-k"><small>거래당 평균</small><b class="${tone(A.avg)}">${p2(A.avg)}</b><em>${A.n}건 · 이긴 비율 ${A.win}%</em></div>
             <div class="rb-k"><small>후보 전체를 샀다면</small><b class="${tone(L.base.avg)}">${p2(L.base.avg)}</b><em>차이 <span class="${tone(L.edge)}">${L.edge == null ? "-" : `${L.edge >= 0 ? "+" : ""}${L.edge.toFixed(2)}%p`}</span></em></div>
             <div class="rb-k"><small>1천만 원 굴렸다면</small><b class="${tone(A.ret)}">${p2(A.ret)}</b><em>최대 낙폭 -${A.mdd}%</em></div></div>
           <div class="rb-note">앞 70% ${half(L.first)} · 뒤 30% ${half(L.last)} — 두 구간이 비슷해야 우연이 아닐 가능성이 커요. 지금 거래대금이 큰 종목으로만 시험해 그 사이 사라진 종목은 빠져 있어요(실제보다 좋게 나올 수 있음).</div>
-          <details class="rb-tr"><summary>최근 거래 ${L.trades.length}건</summary><div class="rb-rows">${L.trades.map((t) => `<div class="rb-row"><span><b>${esc(t.name)}</b><small>${esc(t.entry_day.slice(5).replace("-", "/"))}→${esc(t.exit_day.slice(5).replace("-", "/"))} · ${esc(t.result)}</small></span><b class="${tone(t.net)}">${p2(t.net)}</b></div>`).join("")}</div></details>`
+          <div class="rb-rows">${L.trades.map((t) => `<div class="rb-row"><span><b>${esc(t.name)}</b><small>${esc(t.entry_day.slice(5).replace("-", "/"))}→${esc(t.exit_day.slice(5).replace("-", "/"))} · ${esc(t.result)}</small></span><b class="${tone(t.net)}">${p2(t.net)}</b></div>`).join("")}</div>`
         : L ? `<div class="rb-note">시험 기간에 산 종목이 없었어요.</div>` : `<div class="rb-note">아직 시험하지 않았어요. 키움에서 거래대금 상위 80종목의 일봉(최대 600일)을 받아, 날마다 장이 끝난 뒤 점수로 골라 다음 날 시가에 산 것으로 셈해요.</div>`}
         <div class="rb-go"><button type="button" class="btn dark sm" id="rbGo"${S.job ? " disabled" : ""}>${S.job ? "시험하는 중" : L ? "다시 시험" : "지난 1년으로 시험"}</button><span class="tiny" id="rbMsg">${esc(S.msg || "1~3분 · 비용 없음")}</span></div>
-      </div>
-      <a class="tiny rb-link" href="#invest/backtest">단타 규칙(분봉)은 백테스트·조건 훑기에서 시험해요 ›</a>`;
-    const old = $(".rb-card", box);
-    if (old) old.replaceWith(el);
-    else { const tr = $(".tr-card", box) || $(".at-top", box) || $(".g-lobby-top", box); if (tr) tr.after(el); else box.prepend(el); }
-    const poll = async (id) => {
-      S.job = id;
-      for (let i = 0; i < 240; i++) {
-        await new Promise((r) => setTimeout(r, 2500));
-        let j;
-        try { j = await GET(`/api/rulebt/${id}`); } catch (e) { S.msg = e.message; break; }
-        S.msg = j.state === "running" ? `${j.msg} (${j.sec}초)` : j.state === "error" ? j.error : "";
-        const m = $("#rbMsg"); if (m) m.textContent = S.msg;
-        if (j.state !== "running") break;
-      }
-      S.job = null;
-      if (box.isConnected && investState.tab === "auto") this.atRuleBt(box);
-    };
-    $("#rbGo", el).onclick = async (e) => {
-      e.currentTarget.disabled = true;
-      try { const r = await api("POST", "/api/rulebt", {}); poll(r.id); } catch (err) { S.msg = err.message; this.atRuleBt(box); }
-    };
-    if (jobId && !S.job) poll(jobId);
+      </div></details>
+      <a class="tiny rb-link" href="#invest/backtest">단타 규칙(분봉)은 백테스트·조건 훑기에서 시험해요 ›</a></section>`;
+  },
+  async rbPoll(id, box) {
+    const S = this.rbS || (this.rbS = {});
+    S.job = id;
+    for (let i = 0; i < 240; i++) {
+      await new Promise((r) => setTimeout(r, 2500));
+      let j;
+      try { j = await GET(`/api/rulebt/${id}`); } catch (e) { S.msg = e.message; break; }
+      S.msg = j.state === "running" ? `${j.msg} (${j.sec}초)` : j.state === "error" ? j.error : "";
+      const m = $("#rbMsg"); if (m) m.textContent = S.msg;
+      if (j.state !== "running") break;
+    }
+    S.job = null;
+    if (box.isConnected && investState.tab === "auto" && this.at.view === "list") this.atList(box).catch(() => {});
+  },
+  // 지금 한 장: 가동 상태 · 다음 추천 · 시장별 오늘 한 줄 · 들고 있는 종목. 나머지는 아래 세 탭으로 나눈다
+  atSumHtml(O, LB) {
+    const T = O.today, runs = O.runs, labs = (LB || {}).labs || [];
+    const live = runs.filter((r) => r.status === "running" && r.now && r.now.engine.ok).length + labs.filter((x) => x.status === "running").length;
+    const nx = this.atNextNote(runs, labs), busy = nx && nx.tone === "live";
+    const line = (mk) => { const M = T && T.mkt[mk]; if (!M || (!M.bought && !M.sold)) return "";
+      return `<div class="td-ln ${mk}"><i class="mk-tag ${mk}">${mk === "kr" ? "국내" : "미국"}</i><b>${M.is_today ? "오늘" : this.atDayLabel(M)}</b><span>산 ${M.bought}·판 ${M.sold}종목${M.closed ? ` · ${M.wins}승 ${M.losses}패` : ""}</span>${this.atDayMoney(mk, M, true)}</div>`; };
+    const lines = line("kr") + line("us");
+    const notes = T ? T.notes.filter((n) => n.k === "warn").concat(T.notes.filter((n) => n.k === "hold")) : [];
+    return `<section class="card td-mini ax-now" aria-label="지금 상태">
+      <div class="ax-st"><span class="live-dot ${live ? "on" : ""}"></span><b>${live ? `${live}개 가동 중` : "쉬는 중"}</b><span>${nx ? esc(nx.text) : live ? "다음 추천을 기다려요" : "켜진 자동매매가 없어요"}</span>${busy ? `<em>진행 중</em>` : ""}</div>
+      ${lines || `<div class="td-ln none">오늘은 아직 거래가 없어요</div>`}
+      ${notes.length ? `<ul class="td-notes">${notes.map((n) => this.atNoteLi(n, T, 6)).join("")}</ul>` : ""}</section>`;
   },
 
-  // ----- 목록: 한 화면에 들어오게. 모의 자동 테스트는 시장×방식 네 칸, 직접 만든 것은 한 줄씩. 자세한 것은 눌러서 본다
+  // ----- 목록(v5.67): 맨 위 '지금' 한 장 + 세 탭(오늘 거래 · 운용 · 점검)으로 한 번에 한 가지만.
+  // 다시 그릴 때는 바뀐 조각만 바꾼다(전체를 지웠다 그리면 카드가 사라졌다 나타나 깜박이고, 펼친 것이 닫혔다)
   async atList(box) {
-    const A = this.atState(), [O, LB] = await Promise.all([GET("/api/auto"), GET("/api/auto/lab")]);
-    A.o = O; A.lab = LB;
+    const A = this.atState();
+    const [O, LB, TR, RB] = await Promise.all([GET("/api/auto"), GET("/api/auto/lab"), GET("/api/auto/trial").catch(() => A.trial || null), GET("/api/rulebt").catch(() => A.rb || null)]);
+    A.o = O; A.lab = LB; A.trial = TR; A.rb = RB;
     if (investState.tab !== "auto" || A.view !== "list") return;
-    const live = O.runs.filter((r) => r.status !== "ended"), done = O.runs.filter((r) => r.status === "ended");
-    const oldLabs = ((LB || {}).labs || []).filter((L) => L.status === "ended");
-    box.innerHTML = gameOn() ? this.gLobby(O, LB, live, done, oldLabs) : `<div class="at-top"><div><b>AI 자동매매</b><span>AI가 고르고, 플랜대로 사고팔고, 기록으로 고쳐 가요</span></div>
-        <span class="at-tb"><button type="button" class="at-bell" id="atBell" aria-label="자동매매 알림 설정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>알림</span></button><button type="button" class="btn dark sm" id="atNewBtn">+ 직접 만들기</button></span></div>
-      ${this.atReadyHtml(O.ready)}
-      ${this.atTodayHtml(O.today, O.runs, (LB || {}).labs, A)}
-      ${this.atAutoHtml(LB, O.today)}
-      ${live.length ? `<div class="sec-title">직접 만든 자동매매</div><section class="card tight at-rows">${live.map((r) => this.atRow(r)).join("")}</section>` : ""}
-      ${done.length || oldLabs.length ? `<details class="at-old"><summary>끝난 것 ${done.length + oldLabs.length}개</summary>
+    const bell = `<button type="button" class="at-bell" id="atBell" aria-label="자동매매 알림 설정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>알림</span></button>`;
+    const paint = () => {
+      const live = O.runs.filter((r) => r.status !== "ended"), done = O.runs.filter((r) => r.status === "ended");
+      const labs = (LB || {}).labs || [], oldLabs = labs.filter((L) => L.status === "ended");
+      const game = gameOn(), GL = game ? this.gLobby(O, LB, live, done, oldLabs) : null;
+      const sec = ["today", "runs", "check"].includes(A.sec) ? A.sec : (A.sec = "runs");
+      const nRun = live.length + labs.filter((L) => L.status !== "ended").length, nTd = O.today ? O.today.rows.length + (O.today.more || 0) : 0;
+      const old = done.length || oldLabs.length ? `<details class="at-old"><summary>끝난 것 ${done.length + oldLabs.length}개</summary>
         <section class="card tight at-rows">${done.map((r) => this.atRow(r)).join("")}${oldLabs.map((L) => `<button type="button" class="at-row" data-lab="${L.id}">
           <span class="mk-tag ${L.mkt}">${L.mkt === "kr" ? "국내" : "미국"}</span><span class="at-row-n"><b>${esc(L.style_label)} 실험</b><small>${esc(L.start_date.slice(5))}~${esc(L.end_date.slice(5))} · 끝난 거래 ${L.closed}건</small></span>
-          <span class="at-row-v"><small>끝남</small></span></button>`).join("")}</section></details>` : ""}
-      <div class="tiny" style="padding:0 3px">수익을 보장하지 않아요. 손실 한도에 닿으면 스스로 멈추지만, 급변할 때는 한도보다 더 잃을 수 있어요.</div>`;
-    this.atTrial(box);
-    this.atRuleBt(box);
-    $("#atNewBtn").onclick = () => { A.view = "new"; A.pv = null; this.auto(box); };
-    $("#atBell").onclick = () => openSheet("자동매매 알림", `<div id="nfSheet" class="nf-sheet"><div class="empty small loading">알림 설정을 여는 중</div></div>`, () => pages.settings.notifyBox($("#nfSheet"), { sheet: true }));
+          <span class="at-row-v"><small>끝남</small></span></button>`).join("")}</section></details>` : "";
+      const ready = this.atReadyHtml(O.ready);
+      const parts = [
+        ["top", game ? GL.top : `<div class="at-top"><div><b>AI 자동매매</b></div><span class="at-tb">${bell}<button type="button" class="btn dark sm" id="atNewBtn">+ 직접 만들기</button></span></div>`],
+        ["now", this.atSumHtml(O, LB)],
+        ["seg", `<div class="ax-seg">${seg("자동탭", [["runs", `운용 ${nRun}`], ["today", `오늘 거래${nTd ? ` ${nTd}` : ""}`], ["check", TR ? `점검 ${TR.pass}/4` : "점검"]], sec, "ap-mkt")}</div>`],
+      ];
+      if (sec === "today") parts.push(["td", this.atTodayHtml(O.today, O.runs, labs, A) || `<div class="empty small">오늘 거래가 없어요</div>`]);
+      if (sec === "runs") {
+        if (ready) parts.push(["ready", `<div class="ax-ready">${ready}</div>`]);
+        parts.push(["test", game ? GL.test : this.atAutoHtml(LB, O.today)]);
+        parts.push(["own", game ? GL.own : live.length ? `<div class="ax-own"><div class="sec-title">직접 만든 자동매매</div><section class="card tight at-rows">${live.map((r) => this.atRow(r)).join("")}</section></div>` : ""]);
+        parts.push(["old", old]);
+        parts.push(["tail", `<div class="tiny" style="padding:0 3px">수익을 보장하지 않아요. 손실 한도에 닿으면 스스로 멈추지만, 급변할 때는 한도보다 더 잃을 수 있어요.</div>`]);
+      }
+      if (sec === "check") {
+        parts.push(["trial", this.atTrialHtml(TR, A.trOpen)]);
+        parts.push(["rule", this.atRuleHtml(RB)]);
+        if (!TR && !RB) parts.push(["none", `<div class="empty small">점검 자료를 받지 못했어요. 잠시 뒤 다시 열어 주세요</div>`]);
+      }
+      patchParts(box, parts.filter(([, h]) => h && h.trim()));
+    };
+    paint();
+    if (RB && RB.job && !(this.rbS || {}).job) this.rbPoll(RB.job, box);
     box.onclick = async (e) => {
       const b = e.target.closest("[data-run]"), lb = e.target.closest("[data-lab]");
       const sw = e.target.closest("#atAutoSw"), rv = e.target.closest("[data-real]");
-      const td = e.target.closest("[data-td]"), tf = e.target.closest("[data-tdf]");
+      const td = e.target.closest("[data-td]"), tf = e.target.closest("[data-tdf]"), sg = e.target.closest('[data-seg="자동탭"]');
+      if (sg) { A.sec = sg.dataset.v; return paint(); }
+      if (e.target.closest("#atNewBtn")) { A.view = "new"; A.pv = null; return this.auto(box); }
+      if (e.target.closest("#atBell")) return openSheet("자동매매 알림", `<div id="nfSheet" class="nf-sheet"><div class="empty small loading">알림 설정을 여는 중</div></div>`, () => pages.settings.notifyBox($("#nfSheet"), { sheet: true }));
+      if (e.target.closest("#trRestart")) {
+        if (!confirm("2주 점검을 오늘부터 다시 셀까요?")) return;
+        try { await api("POST", "/api/auto/trial/restart"); } catch (err) { return; }
+        return this.atList(box);
+      }
+      if (e.target.closest("#trHead")) { A.trOpen = !A.trOpen; return paint(); }
+      if (e.target.closest("#rbGo")) {
+        e.target.closest("#rbGo").disabled = true;
+        try { const r = await api("POST", "/api/rulebt", {}); this.rbPoll(r.id, box); } catch (err) { (this.rbS || (this.rbS = {})).msg = err.message; paint(); }
+        return;
+      }
       if (td) return this.atTodaySheet(O.today.rows[Number(td.dataset.td)], box);
       if (tf || e.target.closest("#tdMore")) {
         if (tf) { A.tdF = tf.dataset.tdf; A.tdAll = false; } else A.tdAll = !A.tdAll;
-        const old = $(".td", box), tmp = document.createElement("div");
-        tmp.innerHTML = this.atTodayHtml(O.today, O.runs, (LB || {}).labs, A);
-        if (old) old.replaceWith(tmp.firstElementChild);
-        return;
+        return paint();
       }
       if (sw) {
         const on = sw.getAttribute("aria-checked") !== "true";

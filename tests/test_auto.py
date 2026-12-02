@@ -3317,3 +3317,60 @@ def test_chat_answer_without_code_fence(env):
     a = env.rt.chat.create("auto", {"run_id": rid, "auto": True})
     r = env.rt.chat.answer(a["id"], raw)
     assert r["result"].startswith("개선안 1개") and "→4" in r["result"]
+
+
+# ---------- 피봇·갭 기록과 '피봇 돌파만' 실험(v5.71) ----------
+def test_pivot_features_from_previous_day():
+    """피봇 1·2차 저항은 전일 고·저·종으로, 시가는 오늘 봉에서(없으면 5분봉으로 짐작한 값), 20일 최고 종가는 앞 19일과 견준다."""
+    bars = [{"t": f"2026-10-{d:02d}", "o": 100, "h": 101, "l": 99, "c": 100} for d in range(1, 26)]
+    bars[-1] = {"t": "2026-10-25", "o": 100, "h": 110, "l": 95, "c": 105}            # 전일: P=103.33, 1차 111.67, 2차 118.33
+    f = AP.pivot_features(bars + [{"t": "2026-10-26", "o": 113, "h": 121, "l": 112, "c": 120}], 120, "2026-10-26")
+    assert f["1차저항"] == round(2 * (310 / 3) - 95, 4) and f["2차저항"] == round(310 / 3 + 15, 4)
+    assert f["시가_피봇"] == 1 and f["지금_피봇"] == 2 and f["갭%"] == round((113 / 105 - 1) * 100, 2) and f["20일최고종가대비%"] == round((120 / 105 - 1) * 100, 2)
+    g = AP.pivot_features(bars, 104, "2026-10-26", open_=106)                         # 오늘 봉이 아직 없으면 넘겨받은 시가
+    assert g["시가_피봇"] == 0 and g["갭%"] == round((106 / 105 - 1) * 100, 2) and g["20일최고종가대비%"] < 0
+    assert AP.pivot_features(bars[:10], 100, "2026-10-26") is None                    # 20일이 안 되면 셈하지 않는다
+    r = lambda **f: AP._pivot_setup({"f": f})
+    assert r(pvo=1, hi20=0.5, chg=8) == "모두 충족" and r(pvo=2, hi20=1, chg=9) == "미충족" and r(pvo=1, hi20=1, chg=6) == "미충족" and r(chg=8) is None
+    assert AP._pivot_feat({"피봇·갭": f}) == {"gap": f["갭%"], "pvo": 1, "pvn": 2, "hi20": f["20일최고종가대비%"]}
+
+
+def test_rule_learn_uses_own_results_once_ready(env):
+    """규칙 추천의 과거 성적 가산점: 자기 성적이 단타 최소 건수만큼 쌓이면 그것으로 센다 → AI가 꺼져 있어도 새 기록(피봇 조건)이 순위에 반영된다."""
+    ap = env.rt.aipick
+    AP._init_outcomes(env.rt.db)
+    AP._ensure_cols(env.rt.db)
+    good, bad = {"pvo": 1, "hi20": 1.0, "chg": 8}, {"pvo": 0, "hi20": -5.0, "chg": 2}
+    assert ap.learn_score(good, "day", model=AP.RULE_MODEL) is None                  # 아무 성적도 없으면 가산점 없음
+    for i in range(12):
+        f = good if i % 2 else bad
+        env.rt.db.x("INSERT INTO ai_outcomes(pick_id,idx,ts,mkt,model,sym,status,result,net_pct,score,horizon,lite,feat) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (2000 + i, 0, f"2026-11-{10 + i % 9:02d}T10:00:00", "kr", AP.RULE_MODEL, f"S{i}", "done", "익절" if i % 2 else "손절",
+                     2.0 if i % 2 else -1.5, 80, "day", 0, json.dumps(f)))
+    hi, lo = ap.learn_score(good, "day", model=AP.RULE_MODEL), ap.learn_score(bad, "day", model=AP.RULE_MODEL)
+    assert hi > 0 > lo                                                                # 잘 통한 피봇 조건이 위로
+    assert ap.learn_score(good, "day") is None and AP._done_rows(ap, None, "day") == []   # AI 학습에는 여전히 섞지 않는다
+    labels = {b["group"] for b in AP._buckets(AP._done_rows(ap, None, "day", model=AP.RULE_MODEL), "day")}
+    assert {"시가 피봇 위치", "20일 최고 종가", "피봇 단타 조건"} <= labels
+
+
+def test_pivot_variant_buys_only_setup(env):
+    """실험 '피봇 돌파만'(pivot_only): 시가 1~2차 저항 사이·20일 최고 종가·+7% 이상을 모두 갖춘 종목만 산다. 기본 플랜은 그대로."""
+    from moa.autotrade import VARIANTS, apply_variant, variant_ok
+    assert VARIANTS["pivot"][2] == {"pivot_only": True} and variant_ok("pivot", "day") and not variant_ok("pivot", "swing")
+    rid = env.run()
+    p = apply_variant(env.at._run(rid)["params"], "pivot")
+    env.rt.db.x("UPDATE at_runs SET params=? WHERE id=?", (json.dumps(p), rid))
+    env.enter(rid, [env.pick("005930", feat={"pvo": 1, "hi20": 0.4, "chg": 8.2}), env.pick("000660", feat={"pvo": 2, "hi20": 1.0, "chg": 9.0}),
+                    env.pick("035420", feat={"vwap": 0.3})])
+    dec = json.loads(env.rt.db.q("SELECT data FROM at_log WHERE kind='cycle'")[-1]["data"])["decisions"]
+    assert [(x["sym"], x["act"], x.get("code")) for x in dec] == [("005930", "buy", None), ("000660", "skip", "pivot"), ("035420", "skip", "pivot")]
+    env.rt.db.x("UPDATE at_runs SET params=json_set(params,'$.pivot_only',json('false')) WHERE id=?", (rid,))
+    env.enter(rid, [env.pick("000660", feat={"pvo": 2, "hi20": 1.0, "chg": 9.0})])
+    assert sorted(t["sym"] for t in env.at._open(rid)) == ["000660", "005930"]        # 꺼져 있으면(기본 플랜) 거르지 않는다
+
+
+def test_junk_drops_ex_rights():
+    from moa.trading.universe import junk_reason
+    assert junk_reason("kr", "005930", "삼성전자", {"state": "권리락|증거금20%"}) == "권리락"
+    assert junk_reason("kr", "005930", "삼성전자", {"state": "증거금20%"}) == ""

@@ -36,8 +36,8 @@ US_SLIP = 0.0005       # 모의 체결 슬리피지(미국)
 # 추천받은 종목을 사지 않은 이유(기회 분석에 쓴다)
 SKIP = {"winprob": "승률 기준 미달", "score": "점수 기준 미달", "rr": "손익비 기준 미달", "fee": "목표가 비용보다 작음",
         "chase": "추천가보다 올라 쫓지 않음", "qty": "배정 금액으로 1주를 못 삼", "full": "보유 자리 없음", "dup": "오늘 이미 거래",
-        "auto": "앱이 고른 예비 종목", "junk": "경고·특수 종목", "crowd": "같은 업종·테마가 이미 있음", "counter": "반대 의견에 걸림", "riskcap": "나쁜 날 손실이 하루 한도를 넘음", "watch": "AI가 관망 권함", "wait": "조건 기다리는 중", "quote": "시세 없음", "fail": "매수 실패", "market": "지수가 약해 쉼", "etc": "기타"}
-_SKIP_TEXT = (("경고·특수", "junk"), ("쏠림", "crowd"), ("반대 의견", "counter"), ("나쁜 날 손실", "riskcap"), ("승률", "winprob"), ("점수", "score"), ("손익비", "rr"), ("비용", "fee"), ("쫓아가지", "chase"), ("1주를 못", "qty"),
+        "auto": "앱이 고른 예비 종목", "junk": "경고·특수 종목", "crowd": "같은 업종·테마가 이미 있음", "counter": "반대 의견에 걸림", "riskcap": "나쁜 날 손실이 하루 한도를 넘음", "watch": "AI가 관망 권함", "wait": "조건 기다리는 중", "quote": "시세 없음", "fail": "매수 실패", "market": "지수가 약해 쉼", "pivot": "피봇 돌파 조건 미달", "etc": "기타"}
+_SKIP_TEXT = (("경고·특수", "junk"), ("피봇", "pivot"), ("쏠림", "crowd"), ("반대 의견", "counter"), ("나쁜 날 손실", "riskcap"), ("승률", "winprob"), ("점수", "score"), ("손익비", "rr"), ("비용", "fee"), ("쫓아가지", "chase"), ("1주를 못", "qty"),
               ("꽉 참", "full"), ("기다", "wait"), ("이미 거래", "dup"), ("예비 종목", "auto"), ("시세", "quote"), ("매수 실패", "fail"))
 # 파는 이유 전부. 매매 규칙 대장(moa/evolution.py RULES)과 항상 같아야 한다(테스트가 확인)
 EXITS = ("익절", "손절", "추적 익절", "시간 정리", "기간 정리", "종료 정리", "분할 익절", "이익 지키기", "본전 정리", "재료 무효")
@@ -119,6 +119,7 @@ PLAN_KEYS = {
     "pull_wait": (None, None, bool, "눌림 기다리기: 추천가보다 올라 있으면 추천가 근처로 내려올 때까지 기다렸다 삼"),
     "trigger_buy": (None, None, bool, "조건 걸어 두고 사기: AI가 낸 지정가·돌파가에 닿을 때 삼"),
     "early_call": (None, None, bool, "급변 때 일찍 묻기: 지수가 크게 움직이면 간격 전이라도 빠른 재추천"),
+    "pivot_only": (None, None, bool, "피봇 돌파만(단타): 시가가 1~2차 저항 사이 + 20일 최고 종가 + 당일 +7% 이상인 종목만 삼"),
 }
 
 
@@ -208,6 +209,7 @@ VARIANTS = {
     "trigger": ("조건 걸어 두고 사기", "AI가 지금 값보다 낮은 지정가를 내면 그 값까지 내려올 때, 돌파가를 내면 그 값을 넘을 때 삼(유효 시간 안에서)", {"trigger_buy": True}),
     "early": ("급변 때 일찍 묻기", "지수가 직전 추천 때보다 크게 움직이면(단타 0.8%p·스윙 1.2%p) 간격을 기다리지 않고 바로 빠른 재추천을 받아 이 플랜만 씀(하루 4번까지)", {"early_call": True}),
     "vol": ("흔들림 맞춤 손절", "최근 봉의 평균 흔들림(ATR)에 맞춰 손절을 넓히고, 잃는 돈은 같도록 수량을 줄임", {"vol_stop": True}),
+    "pivot": ("피봇 돌파만", "시가가 피봇 1~2차 저항 사이에서 시작해 20일 최고 종가를 넘고 당일 +7% 이상인 종목만 삼(유튜브 '피봇 단타' 강의 조건 검증)", {"pivot_only": True}),
 }
 # 분할 매도·매수는 '힘'(0~1: 보정 승률·지수·오른 속도·남은 시간)으로 비율과 시점을 그때그때 정한다 → AutoTrade._strength
 SCALE_OUT_AT = (0.4, 0.6)      # 1차 매도 시점: 목표의 40%(약함) ~ 60%(강함)
@@ -225,7 +227,7 @@ WAIT_MAX = 4                                         # 플랜마다 동시에 �
 EARLY_IDX = {"day": 0.8, "swing": 1.2, "month": 1.5}  # 직전 추천 때보다 지수가 이만큼(%p) 움직이면 일찍 묻는다
 EARLY_GAP_MIN = 5                                    # 직전 추천·일찍 묻기에서 이만큼(분)은 지나야
 EARLY_MAX = 4                                        # 하루에 일찍 묻는 횟수
-VARIANT_STYLES = {"hold": ("swing", "month"), "counter": ("swing", "month")}      # 이 방식에서만 뜻이 있는 실험(단타는 보유가 하루를 넘지 않는다)
+VARIANT_STYLES = {"hold": ("swing", "month"), "counter": ("swing", "month"), "pivot": ("day",)}      # 이 방식에서만 뜻이 있는 실험(단타는 보유가 하루를 넘지 않는다)
 
 
 def variant_ok(key, style):
@@ -2123,6 +2125,11 @@ class AutoTrade:
             if jr:
                 skip("junk", f"경고·특수 종목이라 사지 않음({jr})")
                 continue
+            if p.get("pivot_only") and run["style"] == "day":
+                pv = AP._pivot_setup({"f": x.get("feat") or {}})
+                if pv != "모두 충족":
+                    skip("pivot", "피봇 돌파 조건(시가 1~2차 저항 사이·20일 최고 종가·+7% 이상)을 다 갖추지 못함" if pv else "피봇 자료가 없어 사지 않음")
+                    continue
             if cv.get(sym, {}).get("verdict") == "반대":
                 skip("counter", f"반대 의견: {cv[sym].get('why') or ''}"[:160])
                 continue
@@ -4192,7 +4199,7 @@ class AutoTrade:
     GATES = (("closed", "장이 열렸나"), ("over", "기간 안인가"), ("time", "매수 시간인가"), ("full", "자리가 있나"), ("dayloss", "오늘 손실 한도 안인가"),
              ("streak", "연속 손절 아닌가"), ("cash", "현금이 있나"), ("turn", "추천 받을 차례인가"), ("aicost", "오늘 AI 비용 한도 안인가"),
              ("market", "지수가 기준보다 강한가"), ("watchwait", "관망 뒤 쉬는 중이 아닌가"), ("nokey", "AI 키가 있나"), ("budget", "이번 달 AI 예산 안인가"))
-    FILTERS = (("market", "지수"), ("full", "자리"), ("watch", "관망"), ("wait", "조건 기다림"), ("auto", "AI가 고른 종목"), ("junk", "경고·특수 종목"), ("crowd", "쏠림"), ("counter", "반대 의견"), ("riskcap", "위험 한도"), ("winprob", "승률"), ("score", "점수"), ("rr", "손익비"), ("fee", "비용"), ("dup", "오늘 이미 거래"),
+    FILTERS = (("market", "지수"), ("full", "자리"), ("watch", "관망"), ("wait", "조건 기다림"), ("auto", "AI가 고른 종목"), ("junk", "경고·특수 종목"), ("pivot", "피봇 돌파"), ("crowd", "쏠림"), ("counter", "반대 의견"), ("riskcap", "위험 한도"), ("winprob", "승률"), ("score", "점수"), ("rr", "손익비"), ("fee", "비용"), ("dup", "오늘 이미 거래"),
                ("quote", "시세"), ("chase", "쫓지 않기"), ("qty", "1주 이상"), ("fail", "주문"), ("etc", "기타"))
 
     def flow(self, rid):
@@ -4248,7 +4255,8 @@ class AutoTrade:
               "ladder": [{"model": m, "label": _short_model(m), "on": m == run["model"]} for m in ENGINE_LADDER]}}
         # 3) 거르기: 오늘 받은 종목이 어디서 걸렸나
         fee = AP.FEE[mkt]
-        rule = {"full": f"보유 {p['max_positions']}종목 미만", "auto": "앱이 고른 예비 종목은 사지 않음", "junk": "경고 종목·스팩·우선주·레버리지 상품은 사지 않음",
+        rule = {"full": f"보유 {p['max_positions']}종목 미만", "auto": "앱이 고른 예비 종목은 사지 않음", "junk": "경고 종목·스팩·우선주·레버리지 상품·권리락은 사지 않음",
+                "pivot": "시가 1~2차 저항 사이 + 20일 최고 종가 + 당일 +7% 이상만 삼" if p.get("pivot_only") and run["style"] == "day" else "피봇 돌파 조건 꺼짐",
                 "riskcap": f"보유 종목 전체의 나쁜 날 손실(몬테카를로 95%)이 하루 한도 {p['daily_loss_pct']:g}%를 넘지 않게" if p.get("var_guard") else "위험 미리 막기 꺼짐",
                 "counter": "다른 AI가 반대편에서 보고 '반대'로 판정하면 사지 않음" if p.get("counter_check") and run["style"] != "day" else "반대 의견 확인 꺼짐",
                 "crowd": (f"같은 업종·테마는 {int(p.get('group_max') or 0)}종목까지" if p.get("group_max") else "쏠림 제한 꺼짐") + (f", 상관 {float(p.get('corr_max')):g} 이상은 제외" if p.get("corr_max") else ""), "winprob": f"AI 승률 {p['min_win_prob']:g}% 이상",

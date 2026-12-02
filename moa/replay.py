@@ -19,7 +19,7 @@ from . import aipick as AP
 KEYS = ("min_win_prob", "min_score", "min_rr", "tp_cap", "sl_cap", "exit_mult", "chase_pct", "entry_start", "entry_end",
         "skip_watch", "watch_mult", "max_positions", "per_trade_pct", "daily_loss_pct", "loss_streak")
 NOT_REPLAYED = ("scale_out", "scale_in", "vol_stop", "group_max", "corr_max", "var_guard", "counter_check", "hold_watch",
-                "pull_wait", "trigger_buy", "edge_size", "regime_size", "risk_pct", "idx_floor", "early_call")
+                "pull_wait", "trigger_buy", "edge_size", "regime_size", "risk_pct", "idx_floor", "early_call", "pivot_only")
 # 추천 횟수·간격(cycles_per_day·cycle_gap_min·quick_gap_min)은 그때 받은 추천을 그대로 쓰므로 바꿔 볼 수 없다
 KEEP_SKIP = ("junk", "counter", "crowd", "quote", "market")     # 플랜 값과 상관없이 그때 걸러진 이유는 그대로
 FETCH_MAX = 80                                                 # 한 번 돌릴 때 새로 받는 시세 수(키움·야후 부담)

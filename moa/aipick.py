@@ -257,6 +257,32 @@ def bar_features(bars):
             "VWAP": round(vwap, 2), "고가": hi, "저가": lo}
 
 
+def pivot_features(bars, price, today, open_=None):
+    """전일 일봉으로 계산한 오늘의 피봇 저항선(1·2차)·시가 갭·20일 최고 종가 대비(v5.71). 기록·학습용이고 사고파는 규칙이 아니다.
+
+    bars: 일봉(수정주가, 시간순). 오늘 봉이 있으면 오늘 시가를 그 봉에서, 없으면 open_(5분봉으로 짐작한 시가)을 쓴다.
+    피봇 P = (전일 고+저+종)/3, 1차 저항 = 2P − 전일 저가, 2차 저항 = P + (전일 고 − 전일 저).
+    위치: 0 = 1차 저항 아래, 1 = 1차~2차 저항 사이, 2 = 2차 저항 이상."""
+    if not bars or not price:
+        return None
+    tb = bars[-1] if str(bars[-1].get("t", ""))[:10] == today else None
+    past = bars[:-1] if tb else bars
+    if len(past) < 20:
+        return None
+    pv = past[-1]
+    H, L, C = pv.get("h"), pv.get("l"), pv.get("c")
+    if not (H and L and C):
+        return None
+    P = (H + L + C) / 3
+    r1, r2 = 2 * P - L, P + (H - L)
+    o = (tb or {}).get("o") or open_
+    hi20 = max(b["c"] for b in past[-19:] if b.get("c"))          # 앞 19일 + 오늘 = 20봉 안의 최고 종가인지
+    r = lambda a, b: round((a / b - 1) * 100, 2) if a and b else None
+    pos = lambda v: None if not v else 0 if v < r1 else 1 if v < r2 else 2
+    return {"갭%": r(o, C), "시가_피봇": pos(o), "지금_피봇": pos(price), "1차저항": round(r1, 4), "2차저항": round(r2, 4),
+            "20일최고종가대비%": r(price, hi20)}
+
+
 def daily_features(bars):
     """일봉에서 중기(1주·1달) 추천에 쓰는 특징값."""
     if not bars or len(bars) < 6:
@@ -421,6 +447,9 @@ class AIPick:
                 row["오늘_5분봉"] = bar_features(inv.candles(mkt, it["sym"], "m5").get("bars"))
             except Exception as e:
                 row["오늘_5분봉"] = f"없음({e})"
+            pv = self._pivot(mkt, it["sym"], it["price"], row.get("오늘_5분봉"))
+            if pv:
+                row["피봇·갭"] = pv
             if mkt == "kr" and len(deep) < 8:
                 try:
                     b = inv.orderbook(mkt, it["sym"])
@@ -942,27 +971,51 @@ class AIPick:
         return x
 
     # ----- 규칙 추천(v5.60): AI를 부르지 않고 같은 후보 자료를 지표 점수로 줄 세운다(비용 0)
-    def _rank_day(self, mkt, ss, learn=True):
-        """단타 후보를 지표 점수로 줄 세운다: [(점수, 후보)] 높은 순. 너무 급등·급락한 종목은 뺀다."""
+    def _pivot(self, mkt, sym, price, f5=None):
+        """단타 후보의 피봇·갭·20일 최고 종가(pivot_features). 일봉은 종목마다 하루 한 번만 받는다(오늘 봉이 생긴 뒤)."""
+        today = mkt_date(mkt)
+        cache = self.__dict__.setdefault("_pv_cache", {})
+        key = (mkt, str(sym).upper(), today)
+        bars = cache.get(key)
+        if bars is None:
+            try:
+                bars = self.rt.invest.candles(mkt, sym, "d").get("bars") or []
+            except Exception:
+                bars = []
+            if bars and str(bars[-1].get("t", ""))[:10] == today:
+                if len(cache) > 500:
+                    cache.clear()
+                cache[key] = bars
+        o5 = None
+        if isinstance(f5, dict) and f5.get("시가대비%") is not None and price:
+            o5 = price / (1 + f5["시가대비%"] / 100)
+        try:
+            return pivot_features(bars, price, today, o5)
+        except Exception:
+            return None
+
+    def _rank_day(self, mkt, ss, learn=True, model=None):
+        """단타 후보를 지표 점수로 줄 세운다: [(점수, 후보)] 높은 순. 너무 급등·급락한 종목은 뺀다.
+        model=RULE_MODEL이면 과거 성적 가산점을 규칙 추천 자신의 성적으로 센다(쌓이기 전에는 AI 추천 성적)."""
         out = []
         for c in self._cands.get(mkt) or []:
             sc = day_score(c)
             if sc is None:
                 continue
             if learn:
-                sc += (self.learn_score(_feat_of(c, ss), "day", mkt) or 0) * 0.5  # 과거에 잘 통한 조건이면 가산
+                sc += (self.learn_score(_feat_of(c, ss), "day", mkt, model=model) or 0) * 0.5  # 과거에 잘 통한 조건이면 가산
             out.append((sc, c))
         out.sort(key=lambda x: -x[0])
         return out
 
-    def _rank_swing(self, mkt, h, ss, ix, learn=True):
+    def _rank_swing(self, mkt, h, ss, ix, learn=True, model=None):
         out = []
         for c in self._cands.get(_ck(mkt, h)) or []:
             sc = swing_score(c.get("일봉"), c.get("등락률%"))
             if sc is None:
                 continue
             if learn:
-                sc += (self.learn_score(_feat_swing(c, {}, ss, ix, True), h, mkt) or 0) * 0.5
+                sc += (self.learn_score(_feat_swing(c, {}, ss, ix, True), h, mkt, model=model) or 0) * 0.5
             out.append((sc, c))
         out.sort(key=lambda x: -x[0])
         return out
@@ -1000,7 +1053,7 @@ class AIPick:
         self.context(dict(d, lite=False, web_search=False, theme=""))   # 후보·특징값을 모은다(AI를 부르지 않는다)
         ss = self._sess.get(mkt) or session(mkt)
         ix = self._idx.get(mkt) or {}
-        ranked = self._rank_swing(mkt, h, ss, ix) if swing else self._rank_day(mkt, ss)
+        ranked = self._rank_swing(mkt, h, ss, ix, model=RULE_MODEL) if swing else self._rank_day(mkt, ss, model=RULE_MODEL)
         st = self.rule_stats(None, h)
         idx = None
         try:
@@ -1773,7 +1826,27 @@ def _feat_of(c, ss):
     f = c.get("오늘_5분봉") if isinstance(c.get("오늘_5분봉"), dict) else {}
     return {"chg": c.get("등락률%"), "vwap": f.get("VWAP대비%"), "hi": f.get("고점대비%"), "m30": f.get("최근30분%"),
             "volx": f.get("최근30분_거래량배수"), "ob": c.get("호가_매수잔량/매도잔량"),
-            "left": ss.get("left_min"), "open": bool(ss.get("open")), **_flow_feat(c)}
+            "left": ss.get("left_min"), "open": bool(ss.get("open")), **_flow_feat(c), **_pivot_feat(c)}
+
+
+def _pivot_feat(c):
+    """피봇·갭·20일 최고 종가(v5.71): gap 시가 갭%, pvo 시가 위치, pvn 지금 위치(0 1차 저항 아래·1 사이·2 2차 저항 이상), hi20 20일 최고 종가 대비%."""
+    pv = c.get("피봇·갭") if isinstance(c.get("피봇·갭"), dict) else None
+    if not pv:
+        return {}
+    out = {"gap": pv.get("갭%"), "pvo": pv.get("시가_피봇"), "pvn": pv.get("지금_피봇"), "hi20": pv.get("20일최고종가대비%")}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+PV_POS = {0: "1차 저항 아래", 1: "1~2차 저항 사이", 2: "2차 저항 이상"}
+
+
+def _pivot_setup(r):
+    """강의 '피봇 단타' 조건을 모두 갖췄나: 시가가 1~2차 저항 사이 + 20일 최고 종가 + 당일 +7% 이상."""
+    f = r["f"]
+    if "pvo" not in f or "hi20" not in f or f.get("chg") is None:
+        return None
+    return "모두 충족" if f["pvo"] == 1 and f["hi20"] >= 0 and f["chg"] >= 7 else "미충족"
 
 
 def _flow_feat(c):
@@ -1913,6 +1986,11 @@ def _defs(h):
             ("호가 잔량", lambda r: None if not r["f"].get("ob") else ("매수 우위" if r["f"]["ob"] >= 1 else "매도 우위"), True),
             ("추천 시점", lambda r: None if "open" not in r["f"] else ("정규장 중" if r["f"]["open"] else "정규장 밖"), True),
             ("수급(5일)", _flow_bucket, True),
+            ("시가 갭", _split("gap", [0, 3, 7], ["갭 하락", "0~3%", "3~7%", "7% 이상"]), True),
+            ("시가 피봇 위치", lambda r: PV_POS.get(r["f"].get("pvo")), True),
+            ("지금 피봇 위치", lambda r: PV_POS.get(r["f"].get("pvn")), True),
+            ("20일 최고 종가", _split("hi20", [-3, 0], ["3% 넘게 아래", "근처(−3~0%)", "새 최고(돌파)"]), True),
+            ("피봇 단타 조건", _pivot_setup, True),
             ("뉴스 점수", _news_bucket, False),
             ("내 판단", _vote_bucket, False),
             ("내 메모", _note_bucket, False),
@@ -2045,19 +2123,31 @@ def tune(self, h="day", mkt=None):
     return out
 
 
-def learn_score(self, feat, h="day", mkt=None):
-    """후보 하나가 과거에 잘 통한 조건에 얼마나 맞는지(같은 조건 묶음의 평균 수익을 전체 평균과 견줘 더한 값)."""
+def learn_score(self, feat, h="day", mkt=None, model=None):
+    """후보 하나가 과거에 잘 통한 조건에 얼마나 맞는지(같은 조건 묶음의 평균 수익을 전체 평균과 견줘 더한 값).
+
+    model=RULE_MODEL(규칙 추천이 줄 세울 때, v5.71): 규칙 추천 자신의 끝난 성적이 충분하면 그것으로 센다.
+    AI가 꺼진 동안에도 새 기록(피봇·갭 등)이 순위에 스스로 반영되게. 모자라면 예전처럼 AI 추천 성적.
+    AI 학습(_done_rows 기본)에는 여전히 규칙 추천을 섞지 않는다."""
     h = hz(h)
-    rows = _done_rows(self, None, h)
+    rows = None
+    if model == RULE_MODEL:
+        rows = _done_rows(self, None, h, model=RULE_MODEL)
+        if len(rows) < HORIZONS[h]["min"]:
+            rows = None
+    src = RULE_MODEL if rows is not None else "ai"
+    if rows is None:
+        rows = _done_rows(self, None, h)
     if len(rows) < HORIZONS[h]["min"]:
         return None
-    key = (h, len(rows))
-    cache = getattr(self, "_ls_cache", {})
-    if cache.get("key") != key:
+    key = (h, src, len(rows))
+    caches = self.__dict__.setdefault("_ls_caches", {})       # AI 성적·규칙 추천 성적을 따로 둔다(번갈아 불려도 다시 셈하지 않게)
+    cache = caches.get(src)
+    if not cache or cache.get("key") != key:
         base = sum(r["net_pct"] for r in rows) / len(rows)
         # 표본이 적은 묶음의 평균은 우연일 수 있으니 전체 평균 쪽으로 당긴다(n건이면 n/(n+SHRINK_K)만큼만 믿는다)
         cache = {"key": key, "map": {(b["group"], b["key"]): (b["avg"] - base) * b["n"] / (b["n"] + SHRINK_K) for b in _buckets(rows, h, feat_only=True)}}
-        self._ls_cache = cache
+        caches[src] = cache
     r, sc = {"f": feat or {}}, 0.0
     for label, fn, is_feat in _defs(h):
         if not is_feat:

@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261202.1221";
+const UI_VERSION = "261202.1948";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -301,7 +301,11 @@ function seg(name, options, value, cls = "") {
 }
 // 조각 맞춰 그리기: [[열쇠, html(뿌리 하나)]]. 열쇠 순서가 그대로면 내용이 바뀐 조각만 바꿔 끼운다(깜박임·펼친 것 닫힘 방지)
 function patchParts(box, parts) {
-  const mk = ([k, h]) => { const t = document.createElement("template"); t.innerHTML = h.trim(); const el = t.content.firstElementChild; el.dataset.pk = k; el._h = h; return el; };
+  // 조각 HTML의 맨 바깥 요소가 여럿이면(제목 + 카드 묶음 등) 하나로 감싼다. 첫 요소만 쓰면 나머지가 사라진다(v5.69: 게임 테마의 직접 만든 자동매매가 안 보였음)
+  const mk = ([k, h]) => { const t = document.createElement("template"); t.innerHTML = h.trim();
+    let el = t.content.firstElementChild;
+    if (t.content.childElementCount > 1) { el = document.createElement("div"); el.className = "pp-wrap"; el.append(t.content); }
+    el.dataset.pk = k; el._h = h; return el; };
   const kids = [...box.children];
   if (kids.length !== parts.length || !parts.every(([k], i) => kids[i].dataset.pk === k)) { box.replaceChildren(...parts.map(mk)); return; }
   parts.forEach((p, i) => { if (kids[i]._h !== p[1]) kids[i].replaceWith(mk(p)); });

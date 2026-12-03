@@ -79,6 +79,18 @@ FIELDS = {   # 키: (이름, 기본값, 단위, 설명)
 }
 
 
+def man_fix(P):
+    """금액 칸에 '만원' 단위로 넣은 값(예: 실수령 510 = 510만원)을 원으로 고친다. 1만원 미만 금액은 이 계획에서 뜻이 없으니
+    0 < 값 < 10,000이면 만원으로 본다(2026-12-03: 실수령 510이 510원으로 셈돼 은퇴 전부터 자산이 바닥으로 그려졌다). 고친 키 목록을 돌려준다."""
+    fixed = []
+    for k, (_, _, unit, _) in FIELDS.items():
+        v = P.get(k)
+        if unit == "원" and isinstance(v, (int, float)) and 0 < v < 10_000:
+            P[k] = v * 10_000
+            fixed.append(k)
+    return fixed
+
+
 def _d(v):
     try:
         return date.fromisoformat(str(v)[:10]) if v else None
@@ -326,6 +338,7 @@ class Fire:
                     raise ValueError(f"{FIELDS[k][0]} 값이 숫자가 아니에요")
                 if cur[k] < 0:
                     raise ValueError(f"{FIELDS[k][0]}은(는) 0 이상이어야 해요")
+        man_fix(cur)
         if cur.get("pension_gov") and not cur.get("pension_asof"):
             cur["pension_asof"] = date.today().isoformat()        # '지금 그만두면' 값은 조회한 날 기준이다
         self.rt.db.set_setting("fire_profile", cur)
@@ -360,12 +373,14 @@ class Fire:
         raw = self.profile()
         app = self._app_data()
         P = dict(raw)
+        man = man_fix(P)
         src = {}
         for k in ("spend", "fin_assets", "home_value", "mortgage"):
             if not P.get(k) and app.get(k):
                 P[k], src[k] = app[k], "app"
         out = {"profile": raw, "used": P, "src": src, "app": app, "fields": [{"key": k, "label": v[0], "unit": v[2], "help": v[3]} for k, v in FIELDS.items()],
-               "missing": missing(raw), "facts": facts()}
+               "missing": missing(raw), "facts": facts(),
+               "man": [FIELDS[k][0] for k in man]}
         if not _d(P.get("birth")) or not P.get("salary"):
             return dict(out, ready=False)
         pl = Plan(P, today)

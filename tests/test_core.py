@@ -3335,3 +3335,16 @@ def test_fire_rules_and_plan(rt):
     g = {x["age"]: x for x in v["goals"]}
     assert g[60]["spend_max"] >= g[50]["spend_max"] and (g[50]["add_need"] or 0) >= (g[60]["add_need"] or 0)
     assert rt.fire.brief()["ready"] and v["table"][0]["age"] == 47 and v["curve_ages"][0] == 46
+
+
+def test_fire_reads_small_amounts_as_man_won():
+    """2026-12-03: 실수령 510(만원)을 510원으로 셈해 은퇴 전부터 자산이 바닥으로 그려졌다 → 1만 미만 금액은 만원으로 본다."""
+    from moa.fire import Plan, man_fix
+    from datetime import date
+    P = {"birth": "1982-06-26", "service_start": "2016-08-09", "salary": 73000000, "take_home": 510, "spend": 2000000,
+         "fin_assets": 10000000, "save_extra": 50000, "life": 95, "inflation": 2.5}
+    assert man_fix(P) == ["take_home"] and P["take_home"] == 5_100_000 and P["save_extra"] == 50000
+    pl = Plan(P, date(2026, 12, 3))
+    assert 0.8 < pl.th_rate < 0.85
+    rows = pl.run(60, 3.5)["rows"]
+    assert next(r for r in rows if r["age"] == 50)["assets"] > 10000000          # 일하는 동안 자산이 늘어야 한다

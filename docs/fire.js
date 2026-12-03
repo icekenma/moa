@@ -54,9 +54,10 @@
   }
 
   function missingBox(d) {
-    if (!d.missing.length) return "";
+    const man = (d.man || []).length ? `<section class="fi-card fi-miss"><h2>만원 단위로 보고 셈했어요</h2><ul><li>${d.man.map(esc).join(", ")}: 1만 미만 숫자라 만원으로 읽었어요. 내 자료에서 원 단위로 고쳐 넣으면 이 안내가 사라져요</li></ul></section>` : "";
+    if (!d.missing.length) return man;
     return `<section class="fi-card fi-miss"><h2>더 넣으면 정확해져요</h2><ul>${d.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
-      <a class="fi-btn" href="#fire/form">내 자료 넣기</a></section>`;
+      <a class="fi-btn" href="#fire/form">내 자료 넣기</a></section>` + man;
   }
 
   function home(d) {

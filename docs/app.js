@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261203.1318";
+const UI_VERSION = "261206.1953";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -2351,7 +2351,8 @@ pages.invest = {
     if (investState.tab !== "auto" || A.view !== "list") return;
     const bell = `<button type="button" class="at-bell" id="atBell" aria-label="자동매매 알림 설정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>알림</span></button>`;
     const paint = () => {
-      const live = O.runs.filter((r) => r.status !== "ended"), done = O.runs.filter((r) => r.status === "ended");
+      // 진짜 돈이 걸린 실전을 먼저(같은 모드끼리는 받은 순서 그대로)
+      const live = O.runs.filter((r) => r.status !== "ended").sort((x, y) => (y.mode === "real") - (x.mode === "real")), done = O.runs.filter((r) => r.status === "ended");
       const labs = (LB || {}).labs || [], oldLabs = labs.filter((L) => L.status === "ended");
       const game = gameOn(), GL = game ? this.gLobby(O, LB, live, done, oldLabs) : null;
       const sec = ["today", "runs", "check"].includes(A.sec) ? A.sec : (A.sec = "runs");
@@ -2369,8 +2370,9 @@ pages.invest = {
       if (sec === "today") parts.push(["td", this.atTodayHtml(O.today, O.runs, labs, A) || `<div class="empty small">오늘 거래가 없어요</div>`]);
       if (sec === "runs") {
         if (ready) parts.push(["ready", `<div class="ax-ready">${ready}</div>`]);
-        parts.push(["test", game ? GL.test : this.atAutoHtml(LB, O.today)]);
+        // 직접 만든 자동매매(실전 포함)를 모의 자동 테스트보다 위에: 내 돈이 도는 것을 먼저 본다
         parts.push(["own", game ? GL.own : live.length ? `<div class="ax-own"><div class="sec-title">직접 만든 자동매매</div><section class="card tight at-rows">${live.map((r) => this.atRow(r)).join("")}</section></div>` : ""]);
+        parts.push(["test", game ? GL.test : this.atAutoHtml(LB, O.today)]);
         parts.push(["old", old]);
         parts.push(["tail", `<div class="tiny" style="padding:0 3px">수익을 보장하지 않아요. 손실 한도에 닿으면 스스로 멈추지만, 급변할 때는 한도보다 더 잃을 수 있어요.</div>`]);
       }
@@ -2526,8 +2528,8 @@ pages.invest = {
     const [lbl] = this.AT_ST[r.status] || [r.status], m = r.money, n = r.now;
     return `<button type="button" class="at-row ${r.mkt}" data-run="${r.id}">
       <span class="mk-tag ${r.mkt}">${r.mkt === "kr" ? "국내" : "미국"}</span>
-      <span class="at-row-n"><b>${esc(r.name)}${r.pending ? ` <i class="tag warn">개선안 ${r.pending}</i>` : ""}</b>
-        <small>${r.mode === "real" ? "실전" : "모의"}${n && n.picker === "rule" ? " · 규칙 추천" : ""} · ${lbl}${n ? ` · ${n.busy ? (n.picker === "rule" ? "규칙으로 고르는 중" : "AI 추천 받는 중") : esc(n.next.kind === "at" ? `다음 ${n.next.text}` : n.next.label).slice(0, 30)}` : ""} · 거래 ${r.closed} · 보유 ${r.open}</small></span>
+      <span class="at-row-n"><b>${esc(r.name)}${r.mode === "real" ? `<em class="td-real">실전</em>` : ""}${r.pending ? ` <i class="tag warn">개선안 ${r.pending}</i>` : ""}</b>
+        <small>${r.mode === "real" ? "" : "모의 · "}${n && n.picker === "rule" ? "규칙 추천 · " : ""}${lbl}${n ? ` · ${n.busy ? (n.picker === "rule" ? "규칙으로 고르는 중" : "AI 추천 받는 중") : esc(n.next.kind === "at" ? `다음 ${n.next.text}` : n.next.label).slice(0, 30)}` : ""} · 거래 ${r.closed} · 보유 ${r.open}</small></span>
       <span class="at-row-v"><b>${this.atM(r.mkt, m.equity)}</b><small class="${tone(m.ret_pct)}">${pct(m.ret_pct, 2)}</small></span></button>`;
   },
   // 모의 자동 테스트: 스위치 한 줄 + 시장×방식 네 칸. 칸을 누르면 그 실험의 자세한 화면

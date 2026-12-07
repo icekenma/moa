@@ -296,6 +296,7 @@
           <a href="https://searchadvisor.naver.com/" target="_blank" rel="noopener"><b>네이버 서치어드바이저</b><small>RSS(/feeds/posts/default?alt=rss)·사이트맵 제출</small></a>
           <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener"><b>Bing 웹마스터도구</b><small>서치콘솔에서 가져오기</small></a>
         </div></section>
+      ${autoCard(v)}
       <section class="bl-card"><h2>운영 기준</h2>
         <form class="bl-form" id="blCfg">
           <label class="bl-sw"><input type="checkbox" data-on ${v.on ? "checked" : ""}><span>매일 자동으로 이슈 모으기</span></label>
@@ -304,6 +305,8 @@
           <label><span>최소 점수(30~90)</span><input class="bl-in" name="min_score" type="number" min="30" max="90" value="${c.min_score}"></label>
           <label><span>하루 발행 상한</span><input class="bl-in" name="publish_cap" type="number" min="1" max="6" value="${c.publish_cap}"></label>
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
+          <label><span>네이버 하루 발행 상한</span><input class="bl-in" name="naver_cap" type="number" min="1" max="6" value="${c.naver_cap}"></label>
+          <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="20" max="240" value="${c.naver_gap_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
           <label class="bl-sw"><input type="checkbox" name="verify_urls" ${c.verify_urls ? "checked" : ""}><span>출처 주소를 열어 값 확인</span></label>
           <label class="wide"><span>고정 대화방 주소 <small>요청문을 붙여 넣을 Claude 대화방. 비우면 새 대화</small></span>
@@ -312,6 +315,25 @@
             <textarea class="bl-in" name="links" rows="3" placeholder="연말정산 총정리 | https://… | 연말정산,세금">${esc((c.links || []).map((l) => `${l.title} | ${l.url} | ${(l.keywords || []).join(",")}`).join("\n"))}</textarea></label>
           <button type="submit" class="bl-btn main wide">기준 저장</button>
         </form></section>`;
+  }
+
+  // ---------- 자동 글쓰기(예약 작업) 설정 (v6.05) ----------
+  function autoCard(v) {
+    const a = v.auto, c = v.cfg, when = (t) => String(t || "").slice(5, 16).replace("T", " ");
+    const runs = (a.runs || []).map((r) => `<li><b>${esc(when(r.at))}</b><span>글 ${r.wrote}편 · 삽화 ${r.art}장${r.asks ? ` · 요청 ${r.asks}건` : ""}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}</li>`).join("");
+    return `<section class="bl-card bl-auto"><h2>자동 글쓰기</h2>
+        <p class="bl-sub">Claude 예약 작업이 매일 <b>${esc(a.times)}</b>에 노트북에서 요청문을 읽고 글을 써서 승인 대기에 올려요. 승인·발행은 하지 않아요.</p>
+        <div class="bl-auto-now"><div><small>오늘 쓴 글</small><b>${a.wrote}<i>/${a.posts}</i></b></div><div><small>오늘 삽화</small><b>${a.art_made}<i>/${a.art}</i></b></div><div><small>다음 실행에서</small><b>${a.on ? `글 ${a.now.posts} · 삽화 ${a.now.art}` : "쉼"}</b></div></div>
+        <form class="bl-form" id="blAuto">
+          <label class="bl-sw"><input type="checkbox" data-cfg="auto_on" ${c.auto_on ? "checked" : ""}><span>자동으로 글 쓰기</span></label>
+          <label><span>하루에 쓸 글(1~6)</span><input class="bl-in" name="auto_posts" type="number" min="1" max="6" value="${c.auto_posts}"></label>
+          <label><span>그중 오전에(1~6)</span><input class="bl-in" name="auto_morning" type="number" min="1" max="6" value="${c.auto_morning}"></label>
+          <label><span>하루 삽화(0~3) <small>fish.audio 크레딧</small></span><input class="bl-in" name="auto_art" type="number" min="0" max="3" value="${c.auto_art}"></label>
+          <label><span>그중 오전에(0~3)</span><input class="bl-in" name="auto_art_morning" type="number" min="0" max="3" value="${c.auto_art_morning}"></label>
+          <button type="submit" class="bl-btn main wide">자동 글쓰기 저장</button>
+        </form>
+        <p class="bl-sub">실행 시각(${esc(a.times)})은 앱에서 못 바꿔요. Claude 대화방에 "자동 글쓰기 시각을 ○시로 바꿔줘"라고 말하면 돼요. 이슈를 모으는 시각·점수 기준은 아래 '운영 기준'에 있어요.</p>
+        ${runs ? `<h3 class="bl-auto-h">최근 실행</h3><ul class="bl-auto-runs">${runs}</ul>` : `<p class="bl-sub">아직 실행 기록이 없어요.</p>`}</section>`;
   }
 
   // ---------- 가이드 ----------
@@ -473,11 +495,14 @@
     if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
   }
   async function onSubmit(e) {
-    if (e.target.id !== "blCfg") return;
+    if (e.target.id !== "blCfg" && e.target.id !== "blAuto") return;
     e.preventDefault();
     const f = e.target, n = (k) => Number(f.elements[k].value);
+    if (f.id === "blAuto") {
+      return void await act(() => api("PUT", "/api/blog/config", { auto_posts: n("auto_posts"), auto_morning: n("auto_morning"), auto_art: n("auto_art"), auto_art_morning: n("auto_art_morning") }), "자동 글쓰기 설정을 저장했어요. 다음 실행부터 적용돼요", true).catch(() => {});
+    }
     await act(() => api("PUT", "/api/blog/config", { daily_time: f.elements.daily_time.value, pick: n("pick"), min_score: n("min_score"), publish_cap: n("publish_cap"),
-      gap_min: n("gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
+      gap_min: n("gap_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
   }
 
   pages.blog = {

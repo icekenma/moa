@@ -80,11 +80,17 @@ DEFAULTS = {
     "naver_auto": True,         # 글을 승인하면 네이버판을 Ego Lite로 발행까지(끄면 임시저장까지만)
     "naver_cap": 5,             # 네이버 하루 발행 상한
     "naver_gap_min": 30,        # 네이버 발행 사이 최소 간격(분)
+    "auto_on": True,            # 예약 작업(Claude)이 요청문에 답해 글을 대신 쓴다. 끄면 예약 작업이 아무것도 하지 않고 끝낸다(v6.05)
+    "auto_posts": 5,            # 예약 작업이 하루에 쓰는 글 수
+    "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
+    "auto_art": 3,              # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음
+    "auto_art_morning": 2,      # 그중 오전 실행에서 만드는 수
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
 CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72),
-        "naver_cap": (1, 6), "naver_gap_min": (20, 240)}
+        "naver_cap": (1, 6), "naver_gap_min": (20, 240),
+        "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3)}
 
 # 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
 CHECKS = [
@@ -295,7 +301,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "auto_on"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -307,8 +313,35 @@ class Blog:
                 v = [{"title": str(x.get("title", ""))[:60], "url": str(x.get("url", "")), "keywords": [str(w) for w in _list(x.get("keywords"), 8)]}
                      for x in _list(v, 10) if isinstance(x, dict) and str(x.get("url", "")).startswith("http")]
             c[k] = v
+        c["auto_morning"] = min(int(c["auto_morning"]), int(c["auto_posts"]))
+        c["auto_art_morning"] = min(int(c["auto_art_morning"]), int(c["auto_art"]))
         self.db.set_setting("blog", c)
         return c
+
+    # ---------- 자동 글쓰기(예약 작업)가 읽는 설정과 남기는 기록 (v6.05) ----------
+    def _art_today(self):
+        a = self.db.get_setting("blog_art_day") or {}
+        return int(a.get("n", 0)) if a.get("d") == _now().strftime("%Y-%m-%d") else 0
+
+    def auto_state(self):
+        """예약 작업이 실행 첫머리에 읽는 값. 편수·삽화 한도는 앱 설정을 따르고, 이번 실행에서 쓸 수 있는 양(now)을 계산해 준다."""
+        c, day = self.cfg(), _now().strftime("%Y-%m-%d")
+        wrote = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE created LIKE ? AND status IN ('pending','approved','publishing','published')", (day + "%",)) or {"n": 0})["n"]
+        art, am = self._art_today(), _now().hour < 12
+        left, art_left = max(0, c["auto_posts"] - wrote), max(0, c["auto_art"] - art)
+        return {"on": bool(c["auto_on"]), "posts": c["auto_posts"], "morning": c["auto_morning"], "art": c["auto_art"], "art_morning": c["auto_art_morning"],
+                "wrote": wrote, "art_made": art, "am": am,
+                "now": {"posts": (min(left, c["auto_morning"]) if am else left) if c["auto_on"] else 0,
+                        "art": (min(art_left, c["auto_art_morning"]) if am else art_left) if c["auto_on"] else 0},
+                "times": self.db.get_setting("blog_auto_times") or "08:40, 18:40", "runs": (self.db.get_setting("blog_auto_log") or [])[:6]}
+
+    def auto_log(self, d):
+        """예약 작업이 끝날 때 남기는 실행 기록(최근 10건). 화면에 '마지막 실행'으로 보여 준다."""
+        d = d or {}
+        n = lambda k: max(0, min(99, int(d.get(k) or 0)))
+        logs = [{"at": _iso(), "wrote": n("wrote"), "art": n("art"), "asks": n("asks"), "note": str(d.get("note") or "")[:300]}] + (self.db.get_setting("blog_auto_log") or [])
+        self.db.set_setting("blog_auto_log", logs[:10])
+        return {"ok": True}
 
     def keys(self):
         return self.db.get_setting("blog_keys") or {}
@@ -1126,6 +1159,8 @@ class Blog:
         from urllib.parse import urlparse
         from . import blog_cards as BC
         self.post_row(pid)
+        if self._art_today() >= int(self.cfg()["auto_art"]):
+            raise ValueError(f"오늘 삽화 한도({self.cfg()['auto_art']}장)를 채웠어요")
         d = os.path.join(self.ego.dir, "img")
         os.makedirs(d, exist_ok=True)
         saved, errs = [], []
@@ -1146,6 +1181,7 @@ class Blog:
                 errs.append(f"{i}번: {e}"[:120])
         if not saved:
             raise ValueError("그림을 하나도 받지 못했어요: " + "; ".join(errs))
+        self.db.set_setting("blog_art_day", {"d": _now().strftime("%Y-%m-%d"), "n": self._art_today() + 1})
         return {"saved": saved, "errors": errs}
 
     def naver_img(self, pid, name):
@@ -1691,7 +1727,7 @@ class Blog:
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogger_exp": (_iso(datetime.fromtimestamp(self.blogger_exp())) if self.blogger_exp() else None), "blogs": self.keys().get("blogs", []),

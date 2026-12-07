@@ -501,3 +501,21 @@ def test_quality_rules_reach_season_and_auto_fix(env):
     b.request_rewrite = lambda pid, ins="": made.append(ins) or {"ask": 1}
     assert b._auto_fix(1, {"flags": [{"code": "short", "msg": "본문 900자"}]}, res) == "분량, 출처에서 못 찾은 값" and "F1" in made[0] and "F2" not in made[0]
     assert b._auto_fix(1, {"flags": []}, {"facts": []}) is None
+
+
+def test_auto_writing_settings_are_read_and_capped(env):
+    """자동 글쓰기(v6.05): 예약 작업이 읽는 편수·삽화 한도를 앱에서 바꾸고, 끄면 이번 실행 몫이 0이 된다. 실행 기록이 남는다."""
+    rt, _ = env
+    b = rt.blog
+    a = b.auto_state()
+    assert a["on"] and a["posts"] == 5 and a["art"] == 3 and a["now"]["posts"] <= 5
+    c = b.save_cfg({"auto_posts": 2, "auto_morning": 6, "auto_art": 9, "auto_art_morning": 3})
+    assert c["auto_posts"] == 2 and c["auto_morning"] == 2 and c["auto_art"] == 3      # 오전 몫은 하루 몫을 넘지 않고, 삽화는 3장이 상한
+    b.save_cfg({"auto_on": False})
+    assert b.auto_state()["now"] == {"posts": 0, "art": 0}
+    b.auto_log({"wrote": 2, "art": 1, "asks": 3, "note": "x" * 500})
+    r = b.auto_state()["runs"][0]
+    assert r["wrote"] == 2 and r["art"] == 1 and len(r["note"]) == 300
+    b.save_cfg({"auto_art": 0})
+    with pytest.raises(ValueError):
+        b.add_art(1, ["https://example.com/a.jpg"])

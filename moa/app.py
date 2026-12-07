@@ -1660,6 +1660,14 @@ def create_app(rt, updater=None):
     def blog_config():
         return _blog(rt.blog.save_cfg, body())
 
+    @app.get("/api/blog/auto")
+    def blog_auto():
+        return _blog(rt.blog.auto_state)
+
+    @app.post("/api/blog/auto/log")
+    def blog_auto_log():
+        return _blog(rt.blog.auto_log, body())
+
     @app.put("/api/blog/on")
     def blog_on():
         rt.db.set_setting("blog_on", bool(body().get("on")))

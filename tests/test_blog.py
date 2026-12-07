@@ -461,3 +461,24 @@ def test_voice_goes_into_prompts_and_tone_is_flagged(env):
     b.set_voice("")
     with pytest.raises(ValueError):
         b.set_voice("가" * 6001)
+
+
+def test_google_login_expiry_is_announced_a_day_before(env):
+    """구글 로그인 만료(v5.92): 풀리기 하루 전과 풀린 뒤에 알림을 보낸다. 연결을 끊으면 날짜도 지운다."""
+    import time as _t
+    rt, _ = env
+    b = rt.blog
+    assert b.blogger_exp() is None
+    sent = []
+    b.notify = lambda msg, title, key=None, link=None: sent.append((title, key))
+    k = b.keys(); k.update({"refresh_token": "r", "linked": _t.time(), "refresh_exp": _t.time() + 5 * 86400}); b._set_keys(k)
+    b._blogger_warn()
+    assert not sent
+    k = b.keys(); k["refresh_exp"] = _t.time() + 3600; b._set_keys(k)
+    b._blogger_warn()
+    assert "하루 전" in sent[-1][0]
+    k = b.keys(); k["refresh_exp"] = _t.time() - 10; b._set_keys(k)
+    b._blogger_warn()
+    assert "다시 로그인" in sent[-1][0]
+    b.disconnect("blogger")
+    assert b.blogger_exp() is None

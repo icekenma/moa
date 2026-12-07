@@ -270,6 +270,7 @@
         <div class="bl-row"><button type="button" class="bl-btn" data-voice>글투 저장</button></div></section>`;
     return `${egoCard(v)}${voice}${pix}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
         <p class="bl-sub">글은 여기에 먼저 올라가고, 다른 채널은 이 주소로 이어져요. 구글이 공식으로 열어 둔 글쓰기 통로를 써요.</p>
+        ${k.blogger_exp ? `<p class="bl-sub"><b>구글 로그인은 ${esc(k.blogger_exp.slice(5, 10).replace("-", "월 "))}일 ${esc(k.blogger_exp.slice(11, 13))}시쯤 풀려요.</b> 하루 전에 알림을 보내요. 그 전에 2단계를 다시 눌러 두면 끊기지 않아요.</p>` : ""}
         <ol class="bl-steps">
           ${step(1, k.client, "구글 클라우드에서 OAuth 클라이언트 만들기", `<p class="bl-sub">Blogger API 사용 설정 → 사용자 인증 정보 → OAuth 클라이언트 ID(데스크톱 앱) → JSON 내려받기. 가이드 4장 1단계.</p>
             <div class="bl-row"><a class="bl-btn" href="https://console.cloud.google.com/apis/library/blogger.googleapis.com" target="_blank" rel="noopener">Blogger API 열기</a><button type="button" class="bl-btn ${k.client ? "" : "main"}" data-client>JSON 붙여넣기</button></div>`)}
@@ -287,8 +288,8 @@
           <button type="button" class="bl-link" data-disc="threads">쓰레드 연결 끊기</button>`
         : `<div class="bl-row"><input class="bl-in" id="blThU" placeholder="쓰레드 사용자 ID" inputmode="numeric" autocomplete="off"><input class="bl-in" id="blThT" placeholder="장기 액세스 토큰" autocomplete="off"></div>
           <button type="button" class="bl-btn" data-thset>쓰레드 연결</button>`}</section>
-      <section class="bl-card"><h2>네이버 블로그 ${pill("직접 붙여넣기", "go")}</h2>
-        <p class="bl-sub">네이버는 글쓰기 API가 없고 허락 없는 자동 게시를 막아요. 그래서 원본 발행 뒤 글 화면에서 제목·구성이 다른 '네이버판'을 받아, ${k.ego && k.ego.ready && c.ego ? "Ego Lite가 내 로그인으로 글쓰기에 채우고 임시저장까지 해요. 발행은 네이버 블로그 앱의 임시저장 글에서 직접 눌러요." : "서식째 복사해 붙여 넣어요. Ego Lite를 켜 두면 임시저장까지 대신해요."}</p></section>
+      <section class="bl-card"><h2>네이버 블로그 ${pill(c.naver_auto && k.ego && k.ego.ready && c.ego ? "승인하면 발행" : "직접 붙여넣기", "go")}</h2>
+        <p class="bl-sub">네이버는 글쓰기 API가 없어요. 그래서 글 요청 때 제목·구성이 다른 '네이버판'을 같이 받아, ${c.naver_auto && k.ego && k.ego.ready && c.ego ? `글을 승인하면 Ego Lite가 내 로그인으로 카테고리·태그·그림까지 넣어 발행해요(하루 ${c.naver_cap}개, ${c.naver_gap_min}분 간격).` : "서식째 복사해 붙여 넣어요. Ego Lite를 켜 두면 발행까지 대신해요."}</p></section>
       <section class="bl-card"><h2>검색 등록</h2>
         <div class="bl-links">
           <a href="https://search.google.com/search-console" target="_blank" rel="noopener"><b>구글 서치콘솔</b><small>사이트맵 sitemap.xml 제출</small></a>

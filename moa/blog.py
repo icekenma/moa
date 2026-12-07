@@ -1301,13 +1301,38 @@ class Blog:
         if not r.ok or not d.get("refresh_token"):
             raise ValueError(f"토큰을 받지 못했어요: {d.get('error_description') or d.get('error') or r.status_code}")
         k.pop("oauth", None)
-        k.update({"refresh_token": d["refresh_token"], "access_token": d.get("access_token", ""), "access_exp": time.time() + int(d.get("expires_in", 3000)) - 60})
+        k.update({"refresh_token": d["refresh_token"], "access_token": d.get("access_token", ""), "access_exp": time.time() + int(d.get("expires_in", 3000)) - 60,
+                  "linked": time.time(), "refresh_exp": (time.time() + int(d["refresh_token_expires_in"])) if d.get("refresh_token_expires_in") else 0})
         self._set_keys(k)
         blogs = self.blogs(refresh=True)
         c = self.cfg()
         if len(blogs) == 1 and not c.get("blog_id"):
             self.pick_blog(blogs[0]["id"])
         return blogs
+
+    def blogger_exp(self):
+        """구글 로그인이 풀리는 때(구글 앱이 '테스트' 상태면 로그인 7일 뒤). 모르면 None."""
+        k = self.keys()
+        if not k.get("refresh_token"):
+            return None
+        if "linked" not in k:               # v5.92 전에 연결한 경우: 지금부터 7일로 본다(늦게 알리는 것보다 이르게)
+            k.update({"linked": time.time(), "refresh_exp": time.time() + 7 * 86400})
+            self._set_keys(k)
+        return k.get("refresh_exp") or None
+
+    def _blogger_warn(self):
+        """풀리기 하루 전과 풀린 날에 한 번씩 알린다."""
+        exp = self.blogger_exp()
+        if not exp:
+            return
+        left = exp - time.time()
+        day = datetime.fromtimestamp(exp).strftime("%m월 %d일 %H시")
+        if left <= 0:
+            self.notify("블로그스팟 구글 로그인이 풀렸어요. 채널 › 원본 블로그 2단계 '구글 로그인'을 다시 눌러 주세요", "블로그 · 다시 로그인",
+                        key=f"blog:gexp:{int(exp)}:0", link="#blog/chan")
+        elif left <= 86400:
+            self.notify(f"블로그스팟 구글 로그인이 {day}쯤 풀려요. 미리 채널 › 원본 블로그 2단계 '구글 로그인'을 다시 눌러 두면 끊기지 않아요", "블로그 · 로그인 만료 하루 전",
+                        key=f"blog:gexp:{int(exp)}:1", link="#blog/chan")
 
     def _token(self):
         k = self.keys()
@@ -1347,7 +1372,7 @@ class Blog:
     def disconnect(self, what):
         k = self.keys()
         if what == "blogger":
-            for x in ("refresh_token", "access_token", "access_exp", "blogs", "oauth"):
+            for x in ("refresh_token", "access_token", "access_exp", "blogs", "oauth", "linked", "refresh_exp"):
                 k.pop(x, None)
             c = self.cfg()
             c.update({"blog_id": "", "blog_url": "", "blog_name": "", "target": "local"})
@@ -1465,6 +1490,10 @@ class Blog:
         except Exception as e:
             self.db.log("system", "error", f"블로그 네이버 발행 줄 오류: {e}", _iso())
         self._threads_refresh()
+        try:
+            self._blogger_warn()
+        except Exception:
+            pass
 
     # ---------- 화면 ----------
     def brief(self):
@@ -1506,7 +1535,7 @@ class Blog:
                 "asks": asks, "cands": cands, "posts": posts, "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
-                "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogs": self.keys().get("blogs", []),
+                "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogger_exp": (_iso(datetime.fromtimestamp(self.blogger_exp())) if self.blogger_exp() else None), "blogs": self.keys().get("blogs", []),
                          "threads": self.threads_ready(), "threads_user": th.get("user_id", ""), "threads_set": th.get("set"),
                          "ego": self.ego_status()}}
 

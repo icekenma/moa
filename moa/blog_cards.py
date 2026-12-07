@@ -251,39 +251,70 @@ def compare(path, title, head, rows):
     return path
 
 
-def cover_art(path, art, lines):
-    """삽화 위에 큰 제목을 얹은 대표 그림(정사각형): 위쪽 그림, 아래쪽 남색 바탕에 흰 큰 글 + 노란 띠 강조 글."""
+# 글 갈래별 색(대표 그림이 글마다 달라 보이게): (바탕, 띠, 띠 글자)
+PALETTES = {"tax": ("#0A1230", "#FFE600", "#0A1230"), "welfare": ("#0A1230", "#FFE600", "#0A1230"), "policy": ("#14213D", "#FCA311", "#14213D"),
+            "finance": ("#0B3D2E", "#7CF2C4", "#06281E"), "telecom": ("#102A43", "#6CD4FF", "#0B1F33"), "housing": ("#3B1F2B", "#FFB4A2", "#2A141D"),
+            "tech": ("#2A1245", "#FFB020", "#1C0B30"), "consumer": ("#4A1D1D", "#FFD166", "#331212"), "transport": ("#1E2329", "#6CD4FF", "#12161A"),
+            "weather": ("#0F2F4A", "#9BE7FF", "#0A2033"), "travel": ("#123C3A", "#FFD27D", "#0B2625"), "other": ("#1E2329", "#C6F432", "#12161A")}
+
+
+def cover_art(path, art, lines, category="other", variant=0):
+    """그림(삽화·사진) 위에 큰 제목을 얹은 대표 그림(정사각형). 갈래마다 색이, 글마다 짜임(variant 0~2)이 다르다.
+    0 = 위쪽 그림 + 아래 제목, 1 = 그림을 꽉 채우고 아래에 제목, 2 = 왼쪽 색 판에 제목 + 오른쪽 그림."""
     F = _fonts()
     lines = [_plain(x)[:14] for x in (lines or []) if _plain(x)][:2]
     if not F or not lines or not os.path.isfile(art):
         return None
     from PIL import Image, ImageDraw
+    bg, band, ink = PALETTES.get(category or "other", PALETTES["other"])
     S = 1200
-    im = Image.new("RGB", (S, S), "#0A1230")
+    im = Image.new("RGB", (S, S), bg)
     src = Image.open(art).convert("RGB")
-    ph = 640
-    k = max(S / src.width, ph / src.height)
-    src = src.resize((int(src.width * k) + 1, int(src.height * k) + 1))
-    x0, y0 = (src.width - (S - 120)) // 2, (src.height - ph) // 2
-    im.paste(src.crop((x0, y0, x0 + S - 120, y0 + ph)), (60, 60))
+
+    def fill(w, h):
+        k = max(w / src.width, h / src.height)
+        t = src.resize((int(src.width * k) + 1, int(src.height * k) + 1))
+        x0, y0 = (t.width - w) // 2, (t.height - h) // 2
+        return t.crop((x0, y0, x0 + w, y0 + h))
     d = ImageDraw.Draw(im)
 
     def fit(text, size, width):
         f = F(size, True)
-        while size > 60 and d.textlength(text, font=f) > width:
+        while size > 56 and d.textlength(text, font=f) > width:
             size -= 6
             f = F(size, True)
         return f
-    y = 60 + ph + 24
-    f1 = fit(lines[0], 128, S - 160)
-    w1 = d.textlength(lines[0], font=f1)
-    d.text(((S - w1) / 2, y), lines[0], font=f1, fill="#FFFFFF")
-    if len(lines) > 1:
-        y += f1.size + 70
-        f2 = fit(lines[1], 118, S - 240)
-        w2 = d.textlength(lines[1], font=f2)
-        d.rectangle([(S - w2) / 2 - 40, y - 14, (S + w2) / 2 + 40, y + f2.size + 40], fill="#FFE600")
-        d.text(((S - w2) / 2, y), lines[1], font=f2, fill="#0A1230")
+
+    def title(x, y, width, center, s1=128, s2=118):
+        f1 = fit(lines[0], s1, width)
+        w1 = d.textlength(lines[0], font=f1)
+        d.text((x + (width - w1) / 2 if center else x, y), lines[0], font=f1, fill="#FFFFFF")
+        if len(lines) > 1:
+            y += f1.size + 70
+            f2 = fit(lines[1], s2, width - 80)
+            w2 = d.textlength(lines[1], font=f2)
+            bx = x + (width - w2) / 2 if center else x + 40
+            d.rectangle([bx - 40, y - 14, bx + w2 + 40, y + f2.size + 40], fill=band)
+            d.text((bx, y), lines[1], font=f2, fill=ink)
+    v = int(variant) % 3
+    if v == 0:
+        im.paste(fill(S - 120, 640), (60, 60))
+        title(80, 724, S - 160, True)
+    elif v == 1:
+        im.paste(fill(S, S), (0, 0))
+        shade = Image.new("RGB", (S, S), bg)
+        mask = Image.new("L", (S, S), 0)
+        md = ImageDraw.Draw(mask)
+        for yy in range(S):
+            md.line([0, yy, S, yy], fill=int(max(0, min(235, (yy - 380) * 0.42))))
+        im.paste(shade, (0, 0), mask)
+        d = ImageDraw.Draw(im)
+        title(70, 760, S - 140, False, 120, 108)
+    else:
+        pw = 680
+        im.paste(fill(S - pw, S), (pw, 0))
+        d.rectangle([pw - 14, 0, pw, S], fill=band)
+        title(56, 420, pw - 120, False, 110, 96)
     im.save(path, "JPEG", quality=90)
     return path
 

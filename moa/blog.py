@@ -1091,17 +1091,22 @@ class Blog:
                 self.db.log("system", "error", f"블로그 그림 만들기 실패({what}): {e}", _iso())
                 return None
         arts = self.art_files(pid)
-        if arts:                                 # AI 삽화가 있으면 그 위에 큰 제목을 얹어 대표 그림으로
-            cover = safe("대표(삽화)", lambda: BC.cover_art(pre + "-coverart.jpg", arts[0], nv.get("cover") or [(p["keyword"] or nv.get("title", ""))[:12]]))
+        cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
+        photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
+                                               text=f"{p['keyword'] or ''} {nv.get('title', '')}")) or []
+        base = arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진
+        if base:
+            words = (p["keyword"] or nv.get("title", "")).split()
+            lines = nv.get("cover") or [" ".join(words[:max(1, len(words) // 2)])[:12], " ".join(words[max(1, len(words) // 2):])[:12]]
+            cover = safe("대표(그림)", lambda: BC.cover_art(pre + "-coverart.jpg", base, lines, cat, int(pid)))
+            if cover and not arts:
+                photos = photos[1:]                                       # 대표에 쓴 사진은 본문에 다시 넣지 않는다
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
         table = safe("표", lambda: BC.table(pre + "-table.png", "한눈에 보기", rows or []))      # 원본 글의 핵심 표(출처 대조를 거친 값)
         if not table:                            # 표 카드가 있으면 체크리스트는 글로 둔다(검색에 잡히는 글자를 남기고, 같은 모양 카드가 겹치지 않게)
             check = safe("체크리스트", lambda: BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or []))
-        cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
-        photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
-                                               text=f"{p['keyword'] or ''} {nv.get('title', '')}")) or []
         photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
         extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),

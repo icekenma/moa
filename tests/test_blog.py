@@ -200,7 +200,7 @@ def test_naver_version_and_channel_texts(env):
                                    "checklist_title": "신청 전 준비물", "checklist": ["신분증"], "outro": "자세한 순서는 원문에서", "tags": ["지원금"]}}
     rt.blog.answer(ask, json.dumps(nv, ensure_ascii=False))
     d = rt.blog.detail(p1)
-    assert d["naver_full"]["title"].startswith("고유가") and "■ 신청 순서" in d["naver_text"] and "<h3>" in d["naver_html"]
+    assert d["naver_full"]["title"].startswith("고유가") and "■ 신청 순서" in d["naver_text"] and "▌ 신청 순서" in d["naver_html"] and "font-size:24px" in d["naver_html"]
     assert len(d["channels"]["threads"]) <= 500 and d["channels"]["threads"].startswith(d["title"])
     rt.blog.naver_done(p1, "https://blog.naver.com/x/1")
     assert rt.blog.view()["naver_next"] is None or rt.blog.view()["naver_next"]["id"] != p1

@@ -111,29 +111,42 @@ def document(title, body, desc=""):
 
 
 # ---------- 네이버판: 스마트에디터에 붙여 넣을 글(서식 있는 HTML + 글자만) ----------
+# 네이버 글쓰기(스마트에디터)는 붙여 넣을 때 h3·문단 간격을 버리고 글자 크기·색·굵기·빈 줄만 남긴다(2026-12-07 실제 발행 화면).
+# 그래서 소제목은 큰 글자+색, 구역 사이는 빈 줄, 본문은 16px로 직접 준다.
+_NV_GAP = "<p><br></p>"
+
+
+def _nv(text, size=16, color="", bold=False):
+    st = f"font-size:{size}px;" + (f"color:{color};" if color else "")
+    body = f"<b>{text}</b>" if bold else text
+    return f'<p style="line-height:1.8"><span style="{st}">{body}</span></p>'
+
+
 def naver_parts(n, url):
     """(html, text). 링크는 앱이 붙인다(원본이 발행된 뒤)."""
     hs, ts = [], []
     for line in n.get("intro", []):
-        hs.append(f"<p><b>{t(line)}</b></p>")
+        hs.append(_nv("✔ " + t(line), 19, "#1f2d3d", True))
         ts.append(plain(line))
     for s in n.get("sections", []):
-        hs.append(f"<h3>{t(s.get('heading', ''))}</h3>")
+        hs += [_NV_GAP, _NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP]
         ts += ["", f"■ {plain(s.get('heading', ''))}"]
         for ln in s.get("lines", []):
-            hs.append(f"<p>{t(ln)}</p>")
+            hs.append(_nv(t(ln)))
             ts.append(plain(ln))
     if n.get("checklist"):
         title = n.get("checklist_title") or "체크리스트"
-        hs.append(f"<h3>{t(title)}</h3><ul>" + "".join(f"<li>{t(x)}</li>" for x in n["checklist"]) + "</ul>")
+        hs += [_NV_GAP, _NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP]
+        hs += [_nv("☑ " + t(x)) for x in n["checklist"]]
         ts += ["", f"■ {plain(title)}", *[f"✓ {plain(x)}" for x in n["checklist"]]]
-    outro = n.get("outro") or "자세한 신청 순서와 출처는 원문에서 확인하세요"
-    hs.append(f"<p>{t(outro)}</p>")
-    ts += ["", plain(outro)]
+    outro = n.get("outro") or ("자세한 신청 순서와 출처는 원문에서 확인하세요" if url else "")
+    if outro:
+        hs += [_NV_GAP, _nv(t(outro))]
+        ts += ["", plain(outro)]
     if url:
         hs.append(f'<p><a href="{escape(url)}">{escape(url)}</a></p>')
         ts.append(url)
-    hs.append(f"<p><small>{escape(DISCLOSURE)}</small></p>")
+    hs += [_NV_GAP, _nv(escape(DISCLOSURE), 13, "#8a8f98")]
     ts += ["", DISCLOSURE]
     return "".join(hs), "\n".join(ts).strip()
 

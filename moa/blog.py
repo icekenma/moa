@@ -780,7 +780,7 @@ class Blog:
         html, text = R.naver_parts(nv, p["url"])
         tags = " ".join("#" + re.sub(r"\s+", "", x) for x in nv.get("tags", []) if x)
         if tags:                     # 본문의 #단어는 네이버가 태그로 바꿔 준다
-            html, text = html + f"<p>{tags}</p>", text + "\n\n" + tags
+            html, text = html + f'<p><br></p><p><span style="font-size:15px">{tags}</span></p>', text + "\n\n" + tags
         wurl, wcat = self.naver_write_url(pid)
         self._naver_state(pid, {"state": "running", "at": _iso()})
         shot = self.naver_shot(pid)

@@ -212,7 +212,11 @@
     const step = (n, done, title, body) => `<li class="bl-step${done ? " done" : ""}"><span class="bl-sn">${done ? "✓" : n}</span><div><b>${title}</b>${body}</div></li>`;
     const onLaptop = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
     const egoReady = !!(k.ego && k.ego.ready && c.ego);
-    return `${egoCard(v)}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
+    const pix = `<section class="bl-card"><h2>글 사이 그림 ${pill(k.pixabay ? "카드 + 무료 사진" : "카드만", k.pixabay ? "done" : "wait")}</h2>
+        <p class="bl-sub">네이버에 임시저장할 때 대표 카드와 체크리스트 카드를 직접 그려 넣어요. Pixabay 키를 넣으면 글 갈래에 맞는 무료 사진도 두 장 넣어요(pixabay.com 가입 → API 문서 화면에 내 키가 보여요).</p>
+        <div class="bl-row"><input class="bl-in" id="blPix" type="password" autocomplete="off" placeholder="${k.pixabay ? "키가 들어 있어요(바꾸려면 새 키)" : "Pixabay API 키"}"><button type="button" class="bl-btn" data-pix>넣기</button>
+        <a class="bl-btn" href="https://pixabay.com/api/docs/" target="_blank" rel="noopener">키 받는 곳</a></div></section>`;
+    return `${egoCard(v)}${pix}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
         <p class="bl-sub">글은 여기에 먼저 올라가고, 다른 채널은 이 주소로 이어져요. 구글이 공식으로 열어 둔 글쓰기 통로를 써요.</p>
         <ol class="bl-steps">
           ${step(1, k.client, "구글 클라우드에서 OAuth 클라이언트 만들기", `<p class="bl-sub">Blogger API 사용 설정 → 사용자 인증 정보 → OAuth 클라이언트 ID(데스크톱 앱) → JSON 내려받기. 가이드 4장 1단계.</p>
@@ -371,6 +375,7 @@
       openSheet("Ego Lite가 채운 화면", `<img class="bl-shot" src="${u}" alt="네이버 글쓰기 화면">`);
       return;
     }
+    if ((b = t("[data-pix]"))) { await act(() => api("PUT", "/api/blog/pixabay", { key: ($("#blPix") || {}).value || "" }), "넣었어요. 다음 임시저장부터 사진도 들어가요"); await reload(); return; }
     if ((b = t("[data-egotest]"))) { b.disabled = true; b.textContent = "확인하는 중…"; const r = await act(() => api("POST", "/api/blog/ego/test")); toast(r.ok ? "Ego Lite와 연결돼 있어요" : r.msg, !r.ok); reload().catch(() => {}); return; }
     if ((b = t("[data-ndone]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_done`, { url: ($("#blNurl") || {}).value || "" }), "네이버에 올림으로 표시했어요"); return; }
     if ((b = t("[data-ccopy]"))) {

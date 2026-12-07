@@ -359,7 +359,7 @@ class EgoLite:
   out.state = out.after === out.want ? 'done' : 'not saved';"""
         return self.run(self.script("naver blog topic", {"blog": blog_id, "seq": str(seq)}, body), timeout=180)
 
-    def naver_draft(self, title, text, html, shot, write_url=None):
+    def naver_draft(self, title, text, html, shot, write_url=None, blocks=None):
         """네이버 블로그 글쓰기 화면을 열어 제목·본문(서식)을 채우고 '저장'(임시저장)까지만 누른다. 발행은 사람이.
         반환: {state: saved|filled|login, title_ok, body_len, shot, url}"""
         body = r"""
@@ -383,7 +383,37 @@ class EgoLite:
   await page.click('.se-documentTitle .se-text-paragraph', { label: 'title field' });
   await page.keyboard.insertText(D.title);
   await page.click('.se-component.se-text .se-text-paragraph', { label: 'body field' });
-  await page.keyboard.paste({ text: D.text, html: D.html });
+  out.imgs = 0; out.img_log = [];
+  const nImg = () => page.evaluate(() => document.querySelectorAll('.se-component.se-image').length);
+  // 글 맨 끝 문단을 눌러 커서를 문서 끝에 둔다(그림을 넣은 뒤에는 그림이 선택돼 있다)
+  const toEnd = async () => {
+    const r = await page.evaluate(() => { const ps = document.querySelectorAll('.se-main-container .se-component.se-text .se-text-paragraph'); const el = ps[ps.length - 1];
+      if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.right - 6, y: b.top + b.height / 2 }; });
+    if (r) { await page.mouse.click(r.x, r.y, { label: 'end of body' }); await page.keyboard.press('Control+End'); await page.waitForTimeout(200); } };
+  const addImage = async (file) => {
+    const n0 = await nImg();
+    const btn = await page.evaluate(() => { const b = document.querySelector('button.se-image-toolbar-button') || document.querySelector('button[data-name="image"]');
+      if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    if (!btn) { out.img_log.push('no image button'); return false; }
+    const chooser = page.waitForFileChooser({ timeout: 10000 });
+    await page.mouse.click(btn.x, btn.y, { label: 'add photo' });
+    const fc = await chooser; await fc.setFiles(file);
+    for (let i = 0; i < 40; i++) { await page.waitForTimeout(500); if ((await nImg()) > n0) { await page.waitForTimeout(1200); return true; } }
+    out.img_log.push('upload timeout'); return false; };
+  if (D.blocks && D.blocks.length) {
+    let first = true;
+    for (const b of D.blocks) {
+      if (b.img) {
+        try { if (await addImage(b.img)) out.imgs += 1; } catch (e) { out.img_log.push(String((e && e.message) || e).slice(0, 120)); }
+        await toEnd(); first = false; continue;
+      }
+      if (!first) await toEnd();
+      await page.keyboard.paste({ text: b.text, html: b.html });
+      await page.waitForTimeout(700); first = false;
+    }
+  } else {
+    await page.keyboard.paste({ text: D.text, html: D.html });
+  }
   await page.waitForTimeout(1500);
   const st = await page.evaluate(() => ({
     title: (document.querySelector('.se-documentTitle') || {}).innerText || '',
@@ -402,4 +432,5 @@ class EgoLite:
   try { out.shot = await page.screenshot({ path: D.shot }); } catch (e) {}
   out.url = await page.url();
   if (out.state !== 'saved') out.keep = ['p1'];"""
-        return self.run(self.script("naver blog draft", {"title": title, "text": text, "html": html, "shot": shot.replace("\\", "/"), "write": write_url}, body), timeout=240)
+        return self.run(self.script("naver blog draft", {"title": title, "text": text, "html": html, "shot": shot.replace("\\", "/"), "write": write_url,
+                                                          "blocks": [({"img": b["img"].replace("\\", "/")} if b.get("img") else b) for b in (blocks or [])]}, body), timeout=420)

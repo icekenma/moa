@@ -782,15 +782,16 @@ class Blog:
         if tags:                     # 본문의 #단어는 네이버가 태그로 바꿔 준다
             html, text = html + f'<p><br></p><p><span style="font-size:15px">{tags}</span></p>', text + "\n\n" + tags
         wurl, wcat = self.naver_write_url(pid)
+        blocks = self.naver_blocks(pid, nv, p, tags, wcat)
         self._naver_state(pid, {"state": "running", "at": _iso()})
         shot = self.naver_shot(pid)
         os.makedirs(self.ego.dir, exist_ok=True)
 
         def work():
             try:
-                r = self.ego.naver_draft(nv["title"], text, html, shot, wurl)
+                r = self.ego.naver_draft(nv["title"], text, html, shot, wurl, blocks)
                 st = r.get("state") or "filled"
-                msg = {"saved": (f"'{wcat}' 카테고리로 " if wcat else "") + "네이버 블로그에 임시저장했어요. 네이버 블로그 앱 › 글쓰기 › 임시저장 글에서 확인하고 발행하세요",
+                msg = {"saved": (f"'{wcat}' 카테고리로 " if wcat else "") + (f"그림 {r.get('imgs', 0)}장과 함께 " if r.get("imgs") else "") + "네이버 블로그에 임시저장했어요. 네이버 블로그 앱 › 글쓰기 › 임시저장 글에서 확인하고 발행하세요",
                        "login": "노트북 Ego Lite에서 네이버에 로그인해 주세요. 로그인한 뒤 다시 누르면 돼요",
                        "filled": "글쓰기 화면에 채웠지만 저장 버튼을 못 눌렀어요. 노트북 Ego Lite 화면에서 확인해 주세요"}.get(st, st)
                 self._naver_state(pid, {"state": st, "at": _iso(), "msg": msg, "shot": bool(r.get("shot")) and os.path.exists(shot)})
@@ -799,6 +800,41 @@ class Blog:
                 self._naver_state(pid, {"state": "fail", "at": _iso(), "msg": f"Ego Lite 작업 실패: {e}"[:300]})
         self.ego.job(work)
         return {"msg": "Ego Lite가 네이버 글쓰기에 채우는 중이에요(1분쯤). 끝나면 알림이 와요"}
+
+    def naver_blocks(self, pid, nv, p, tags, chip):
+        """글쓰기에 넣을 조각(글·그림). 그림: 직접 그린 카드 2장 + (키가 있으면) 무료 사진. 그림을 못 만들면 글만."""
+        from . import blog_cards as BC
+        d = os.path.join(self.ego.dir, "img")
+        cover = check = None
+        photos = []
+        try:
+            os.makedirs(d, exist_ok=True)
+            pre = os.path.join(d, f"p{int(pid)}")
+            cover = BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", []))
+            check = BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or [])
+            cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
+            photos = BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid))
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 그림 만들기 실패: {e}", _iso())
+        return R.naver_blocks(nv, p["url"], cover, check, photos, tags)
+
+    def set_pixabay(self, key):
+        key = str(key or "").strip()
+        if key and not re.fullmatch(r"[0-9A-Za-z-]{20,60}", key):
+            raise ValueError("Pixabay 키 모양이 아니에요")
+        k = self.keys()
+        k["pixabay"] = key
+        self._set_keys(k)
+        if key:                          # 바로 한 번 찾아 봐서 키가 맞는지 알려 준다
+            try:
+                r = self.http("GET", "https://pixabay.com/api/", params={"key": key, "q": "money", "per_page": 3}, timeout=15)
+                if r.status_code != 200:
+                    raise ValueError(f"Pixabay가 키를 받지 않았어요({r.status_code})")
+            except ValueError:
+                raise
+            except Exception as e:
+                raise ValueError(f"Pixabay에 연결하지 못했어요: {e}")
+        return {"ok": True, "on": bool(key)}
 
     def _naver_state(self, pid, st):
         p = self.post_row(pid)
@@ -1210,7 +1246,7 @@ class Blog:
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(),
-                "conn": {"client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogs": self.keys().get("blogs", []),
+                "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogs": self.keys().get("blogs", []),
                          "threads": self.threads_ready(), "threads_user": th.get("user_id", ""), "threads_set": th.get("set"),
                          "ego": self.ego_status()}}
 

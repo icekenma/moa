@@ -151,6 +151,46 @@ def naver_parts(n, url):
     return "".join(hs), "\n".join(ts).strip()
 
 
+def naver_blocks(n, url, cover=None, check=None, photos=(), tags=""):
+    """네이버 글쓰기에 차례로 넣을 조각: {"html","text"} 또는 {"img": 경로}. 대표 카드 → 요약 → 구역(사이사이 사진) → 체크리스트 카드 → 맺음."""
+    out, ph = [], list(photos)
+
+    def txt(hs, ts):
+        if hs:
+            out.append({"html": "".join(hs), "text": "\n".join(ts)})
+    if cover:
+        out.append({"img": cover})
+    txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])], [plain(x) for x in n.get("intro", [])])
+    secs = n.get("sections", [])
+    for i, s in enumerate(secs):
+        if i and ph and (i % 2 == 1 or len(secs) <= 2):      # 구역 두 개마다(짧은 글은 구역마다) 사진 한 장
+            out.append({"img": ph.pop(0)})
+        txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [_nv(t(x)) for x in s.get("lines", [])],
+            ["", "■ " + plain(s.get("heading", ""))] + [plain(x) for x in s.get("lines", [])])
+    if n.get("checklist"):
+        title = n.get("checklist_title") or "체크리스트"
+        txt([_NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(title)])
+        if check:
+            out.append({"img": check})
+        else:
+            txt([_nv("☑ " + t(x)) for x in n["checklist"]], ["✓ " + plain(x) for x in n["checklist"]])
+    hs, ts = [], []
+    outro = n.get("outro") or ("자세한 신청 순서와 출처는 원문에서 확인하세요" if url else "")
+    if outro:
+        hs += [_NV_GAP, _nv(t(outro))]
+        ts += ["", plain(outro)]
+    if url:
+        hs.append(f'<p><a href="{escape(url)}">{escape(url)}</a></p>')
+        ts.append(url)
+    hs += [_NV_GAP, _nv(escape(DISCLOSURE), 13, "#8a8f98")]
+    ts += ["", DISCLOSURE]
+    if tags:
+        hs += [_NV_GAP, f'<p><span style="font-size:15px">{escape(tags)}</span></p>']
+        ts += ["", tags]
+    txt(hs, ts)
+    return out
+
+
 # ---------- 채널별 짧은 문구(AI 없이 원본에서 만든다) ----------
 def channel_texts(c, url):
     title, bl = c.get("title", ""), [plain(b) for b in c.get("bottom_line", [])][:3]

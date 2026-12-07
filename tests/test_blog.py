@@ -331,3 +331,20 @@ def test_ego_script_is_valid_module():
     from moa.egolite import EgoLite
     js = EgoLite.script("x", {"t": "한글"}, "  out.a = 1; return;")
     assert "\\ud55c" in js and "await (async () => {" in js and js.rstrip().endswith('JSON.stringify(out));')
+
+
+def test_naver_blocks_put_images_between_text(tmp_path):
+    """네이버 글쓰기 조각: 대표 카드 → 요약 → 구역 사이 사진 → 체크리스트 카드 → 맺음. 카드는 Pillow로 직접 그린다."""
+    from moa import blog_render as R, blog_cards as BC
+    nv = {"title": "제목", "intro": ["요약 하나"], "sections": [{"heading": f"구역{i}", "lines": ["줄"]} for i in range(4)],
+          "checklist_title": "준비물", "checklist": ["신분증", "통장"]}
+    cover = BC.cover(str(tmp_path / "c.png"), "생활 이슈", nv["title"], nv["intro"])
+    check = BC.checklist(str(tmp_path / "k.png"), "준비물", nv["checklist"])
+    assert cover and check and (tmp_path / "c.png").stat().st_size > 3000
+    b = R.naver_blocks(nv, "", cover, check, ["p1.jpg", "p2.jpg"], "#태그")
+    kinds = ["img" if x.get("img") else "txt" for x in b]
+    assert kinds[0] == "img" and b[0]["img"] == cover and kinds.count("img") == 4 and kinds[-1] == "txt"
+    assert "☑" not in "".join(x.get("html", "") for x in b) and "#태그" in b[-1]["html"]      # 카드가 있으면 체크리스트 글은 겹쳐 넣지 않는다
+    assert BC.photos(None, "", "tech", str(tmp_path), "p1") == []                              # 키가 없으면 사진은 건너뛴다
+    plain = R.naver_blocks(nv, "", None, None, [], "")
+    assert all("img" not in x for x in plain) and "☑ 신분증" in "".join(x["html"] for x in plain)

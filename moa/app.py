@@ -1730,6 +1730,10 @@ def create_app(rt, updater=None):
     def blog_check():
         return _blog(rt.blog.set_check, body().get("key"), body().get("done"))
 
+    @app.put("/api/blog/pixabay")
+    def blog_pixabay():
+        return _blog(rt.blog.set_pixabay, body().get("key"))
+
     @app.put("/api/blog/client")
     def blog_client():
         return _blog(rt.blog.set_client, body().get("json", ""))

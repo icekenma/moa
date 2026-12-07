@@ -1753,6 +1753,10 @@ def create_app(rt, updater=None):
     def blog_pixabay():
         return _blog(rt.blog.set_pixabay, body().get("key"))
 
+    @app.post("/api/blog/post/<int:pid>/art")
+    def blog_post_art(pid):
+        return _blog(rt.blog.add_art, pid, body().get("urls") or [])
+
     @app.put("/api/blog/voice")
     def blog_voice():
         return _blog(rt.blog.set_voice, body().get("text"))

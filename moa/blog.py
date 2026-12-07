@@ -726,6 +726,7 @@ class Blog:
         return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 15)],
+                "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
                 "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
@@ -1089,7 +1090,10 @@ class Blog:
             except Exception as e:
                 self.db.log("system", "error", f"블로그 그림 만들기 실패({what}): {e}", _iso())
                 return None
-        cover = safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
+        arts = self.art_files(pid)
+        if arts:                                 # AI 삽화가 있으면 그 위에 큰 제목을 얹어 대표 그림으로
+            cover = safe("대표(삽화)", lambda: BC.cover_art(pre + "-coverart.jpg", arts[0], nv.get("cover") or [(p["keyword"] or nv.get("title", ""))[:12]]))
+        cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
         table = safe("표", lambda: BC.table(pre + "-table.png", "한눈에 보기", rows or []))      # 원본 글의 핵심 표(출처 대조를 거친 값)
@@ -1098,10 +1102,44 @@ class Blog:
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
         photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
                                                text=f"{p['keyword'] or ''} {nv.get('title', '')}")) or []
+        photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
         extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or ""))}
         return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table, extra)
+
+    def art_files(self, pid):
+        d = os.path.join(self.ego.dir, "img")
+        return [f for f in (os.path.join(d, f"p{int(pid)}-art{i}.jpg") for i in (1, 2, 3)) if os.path.isfile(f)]
+
+    def add_art(self, pid, urls):
+        """AI로 만든 삽화를 주소로 받아 이 글의 그림으로 저장한다(v6.0). 공개 https 주소의 그림 파일만, 장당 12MB까지, 최대 3장."""
+        import ipaddress
+        import socket
+        from urllib.parse import urlparse
+        from . import blog_cards as BC
+        self.post_row(pid)
+        d = os.path.join(self.ego.dir, "img")
+        os.makedirs(d, exist_ok=True)
+        saved, errs = [], []
+        for i, u in enumerate([str(x) for x in (urls or []) if x][:3], 1):
+            try:
+                h = urlparse(u)
+                if h.scheme != "https" or not h.hostname:
+                    raise ValueError("https 주소만 받아요")
+                for info in socket.getaddrinfo(h.hostname, 443):
+                    ip = ipaddress.ip_address(info[4][0])
+                    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                        raise ValueError("안쪽 주소는 받지 않아요")
+                r = self.http("GET", u, timeout=30)
+                if not r.ok or len(r.content) > 12_000_000:
+                    raise ValueError(f"받지 못했어요({r.status_code})")
+                saved.append(os.path.basename(BC.save_art(r.content, os.path.join(d, f"p{int(pid)}-art{i}.jpg"))))
+            except Exception as e:
+                errs.append(f"{i}번: {e}"[:120])
+        if not saved:
+            raise ValueError("그림을 하나도 받지 못했어요: " + "; ".join(errs))
+        return {"saved": saved, "errors": errs}
 
     def naver_img(self, pid, name):
         if not re.fullmatch(rf"p{int(pid)}-[a-z0-9-]+\.(png|jpg)", str(name)):

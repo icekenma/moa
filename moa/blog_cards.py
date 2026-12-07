@@ -251,6 +251,62 @@ def compare(path, title, head, rows):
     return path
 
 
+def cover_art(path, art, lines):
+    """삽화 위에 큰 제목을 얹은 대표 그림(정사각형): 위쪽 그림, 아래쪽 남색 바탕에 흰 큰 글 + 노란 띠 강조 글."""
+    F = _fonts()
+    lines = [_plain(x)[:14] for x in (lines or []) if _plain(x)][:2]
+    if not F or not lines or not os.path.isfile(art):
+        return None
+    from PIL import Image, ImageDraw
+    S = 1200
+    im = Image.new("RGB", (S, S), "#0A1230")
+    src = Image.open(art).convert("RGB")
+    ph = 640
+    k = max(S / src.width, ph / src.height)
+    src = src.resize((int(src.width * k) + 1, int(src.height * k) + 1))
+    x0, y0 = (src.width - (S - 120)) // 2, (src.height - ph) // 2
+    im.paste(src.crop((x0, y0, x0 + S - 120, y0 + ph)), (60, 60))
+    d = ImageDraw.Draw(im)
+
+    def fit(text, size, width):
+        f = F(size, True)
+        while size > 60 and d.textlength(text, font=f) > width:
+            size -= 6
+            f = F(size, True)
+        return f
+    y = 60 + ph + 24
+    f1 = fit(lines[0], 128, S - 160)
+    w1 = d.textlength(lines[0], font=f1)
+    d.text(((S - w1) / 2, y), lines[0], font=f1, fill="#FFFFFF")
+    if len(lines) > 1:
+        y += f1.size + 70
+        f2 = fit(lines[1], 118, S - 240)
+        w2 = d.textlength(lines[1], font=f2)
+        d.rectangle([(S - w2) / 2 - 40, y - 14, (S + w2) / 2 + 40, y + f2.size + 40], fill="#FFE600")
+        d.text(((S - w2) / 2, y), lines[1], font=f2, fill="#0A1230")
+    im.save(path, "JPEG", quality=90)
+    return path
+
+
+def save_art(data, path, max_side=1600):
+    """받은 그림 파일을 확인해 JPG로 저장한다(그림이 아니면 ValueError)."""
+    import io
+    from PIL import Image
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except Exception:
+        raise ValueError("그림 파일이 아니에요")
+    if im.width < 400 or im.height < 300:
+        raise ValueError("그림이 너무 작아요")
+    im = im.convert("RGB")
+    k = max_side / max(im.size)
+    if k < 1:
+        im = im.resize((int(im.width * k), int(im.height * k)))
+    im.save(path, "JPEG", quality=90)
+    return path
+
+
 # 제목·키워드에 이런 말이 있으면 그 물건·장면 사진을 먼저 찾는다(상표 이름으로는 찾지 않고, 무슨 종류인지로만)
 TOPIC_Q = (("게임|플레이스테이션|닌텐도|PS5|엑스박스|콘솔", "game controller gaming"), ("휴대폰|스마트폰|갤럭시|아이폰|요금제", "smartphone hand"),
            ("노트북|컴퓨터|태블릿|PC", "laptop computer desk"), ("전기요금|가스요금|난방|전기세", "light bulb electricity bill"),

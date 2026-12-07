@@ -70,3 +70,6 @@ html[data-sec="world"] main{padding:0 0 calc(28px + var(--safe-b));gap:0;max-wid
 .wd-tb:focus-visible,.wd-go:focus-visible{outline:3px solid #1F55D6;outline-offset:2px}
 .wd-cs{display:grid;gap:10px}
 .wd-cs p{margin:0}
+a.wd-tb,a.wd-go{display:inline-flex;align-items:center;text-decoration:none}
+.wd-tl li{grid-template-columns:58px minmax(0,1fr) auto}
+.wd-sw{padding:6px 0;border:0;background:none;color:#44586E;font:inherit;font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}

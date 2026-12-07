@@ -60,8 +60,35 @@
       if (d.version && $("#wdFoot")) $("#wdFoot").textContent = `앱 ${APPS.length}개 · v${d.version}`;
       this.todo().catch(() => {});
     },
-    // 챙길 일: 앱들이 아는 날짜 있는 일을 모아 보여 주고, 한 줄씩 AI 비서(피클 등)에 맡길 문구로 넘긴다
+    // 첫 화면 아래: 블로그 현황(메인 기능). '챙길 일'은 아래 작은 단추로 바꿔 볼 수 있다.
     async todo() {
+      const box = $("#wdTodo");
+      if (!box) return;
+      if (store.get("wdLow") === "agenda") return this.agenda();
+      let v;
+      try { v = await GET("/api/blog"); } catch (e) { return this.agenda(); }      // 블로그가 없는 예전 서버
+      const c = v.cfg, P = v.posts || {}, asks = v.asks || [], pend = P.pending || [], queue = P.queue || [], done = P.done || [];
+      const hm = (t) => (t ? t.slice(11, 16) : ""), md = (t) => (t ? `${Number(t.slice(5, 7))}월 ${Number(t.slice(8, 10))}일` : "");
+      const nvWait = done.filter((p) => p.naver && !p.naver.posted && p.naver.want).length;
+      const rows = [];
+      if (asks.length) rows.push(["now", "지금", `대화창에 붙여 넣을 요청 ${asks.length}건`, asks.map((a) => a.kind_name).join(" · "), "#blog/today"]);
+      if (pend.length) rows.push(["now", "지금", `승인 기다리는 글 ${pend.length}편`, pend[0].title, pend.length === 1 ? `#blog/post?id=${pend[0].id}` : "#blog/posts"]);
+      if (!asks.length && !pend.length) rows.push(["", "지금", "할 일 없음", v.last && v.last.at ? `마지막 이슈 모음 ${md(v.last.at)} ${hm(v.last.at)} · 매일 ${c.daily_time}에 모아요` : `매일 ${c.daily_time}에 이슈를 모아요`, "#blog/today"]);
+      rows.push(["", "오늘", `원본 ${v.today}/${c.publish_cap}편 · 네이버 ${v.naver ? v.naver.today : 0}/${c.naver_cap}편 발행`,
+        [queue.length ? `발행 대기 ${queue.length}편${v.next_slot ? `(${hm(v.next_slot)} 이후)` : ""}` : "", nvWait ? `네이버 대기 ${nvWait}편` : "", c.target === "local" ? "원본은 테스트 저장 중" : ""].filter(Boolean).join(" · "), "#blog/posts"]);
+      if (v.conn && v.conn.blogger_exp) rows.push(["", md(v.conn.blogger_exp), "구글 로그인이 풀리는 날", `${hm(v.conn.blogger_exp)}쯤 · 그 전에 채널 탭에서 다시 로그인`, "#blog/chan"]);
+      if (v.conn && !v.conn.blogger) rows.push(["now", "연결", "블로그스팟이 연결돼 있지 않아요", "채널 탭에서 구글 로그인", "#blog/chan"]);
+      if (v.conn && v.conn.ego && !v.conn.ego.ready) rows.push(["now", "연결", "노트북 Ego Lite가 꺼져 있어요", "켜야 네이버에 올라가요", "#blog/chan"]);
+      done.slice(0, 2).forEach((p) => rows.push(["", md(p.published), p.title, p.naver && p.naver.posted ? "네이버에도 올림" : p.naver ? "네이버는 아직" : "원본만", `#blog/post?id=${p.id}`]));
+      box.hidden = false;
+      box.innerHTML = `<div class="wd-th"><h2>블로그 현황</h2><a class="wd-tb" href="#blog">블로그 열기</a></div>
+        <ul class="wd-tl">${rows.map(([cl, when, title, note, href]) => `<li class="${cl}"><time>${esc(when)}</time><span><b>${esc(title)}</b>${note ? `<small>${esc(note)}</small>` : ""}</span>
+          <a class="wd-go" href="${esc(href)}" aria-label="${esc(title)} 보기">보기</a></li>`).join("")}</ul>
+        <p class="wd-tm"><button type="button" class="wd-sw" id="wdSw">챙길 일(납부·운동) 보기</button></p>`;
+      box.onclick = (e) => { if (e.target.closest("#wdSw")) { store.set("wdLow", "agenda"); this.todo(); } };
+    },
+    // 챙길 일: 앱들이 아는 날짜 있는 일을 모아 보여 주고, 한 줄씩 AI 비서(피클 등)에 맡길 문구로 넘긴다
+    async agenda() {
       const box = $("#wdTodo");
       if (!box) return;
       const d = await GET("/api/agenda");
@@ -75,8 +102,10 @@
           ${d.share ? `<button type="button" class="wd-tb" id="wdAll">오늘·내일 맡기기</button>` : ""}<button type="button" class="wd-tb ghost" id="wdCal">캘린더 연결</button></div>
         ${d.items.length ? `<ul class="wd-tl">${d.items.map((x, i) => `<li class="${x.dday === 0 ? "now" : ""}"><time>${esc(x.when)}</time><span><b>${esc(x.title)}</b>${x.note ? `<small>${esc(x.note)}</small>` : ""}</span>
             ${x.ask ? `<button type="button" class="wd-go" data-i="${i}" aria-label="${esc(x.title)} 맡기기">맡기기</button>` : ""}</li>`).join("")}</ul>${d.more ? `<p class="wd-tm">그 밖에 ${d.more}건은 캘린더에서 볼 수 있어요</p>` : ""}`
-          : `<p class="wd-tm">앞으로 7일 동안 챙길 일이 없어요</p>`}`;
+          : `<p class="wd-tm">앞으로 7일 동안 챙길 일이 없어요</p>`}
+        <p class="wd-tm"><button type="button" class="wd-sw" id="wdSw">블로그 현황 보기</button></p>`;
       box.onclick = (e) => {
+        if (e.target.closest("#wdSw")) { store.set("wdLow", "blog"); return this.todo(); }
         const b = e.target.closest("[data-i]");
         if (b) return hand(d.items[Number(b.dataset.i)].ask);
         if (e.target.closest("#wdAll")) return hand(d.share);
@@ -96,7 +125,7 @@
           <p class="tiny">이 주소는 읽기 전용이고 앱 접속 토큰과 다른 값이에요. 주소를 아는 사람은 위 일정을 볼 수 있으니, 새어 나갔다 싶으면 새로 만드세요. 금액과 건강 일정은 기본으로 빼 뒀어요. 노트북과 같은 Tailscale에 연결된 기기에서만 열려요. 그래서 구독할 때 저장 위치를 iCloud가 아니라 '나의 iPhone'으로 골라 주세요(iCloud는 애플 서버가 대신 받아 와서 이 주소에 닿지 못해요).</p>
           <button type="button" class="btn wide" id="wdRenew">주소 새로 만들기(예전 주소 끊기)</button></div>`;
       const mount = (el) => {
-        el.querySelectorAll("[data-k]").forEach((c) => { c.onchange = async () => { d = await api("PUT", "/api/agenda", { [c.dataset.k]: c.checked }); this.todo(); }; });
+        el.querySelectorAll("[data-k]").forEach((c) => { c.onchange = async () => { d = await api("PUT", "/api/agenda", { [c.dataset.k]: c.checked }); this.agenda(); }; });
         $("#wdCopy").onclick = async () => { try { await navigator.clipboard.writeText(url()); toast("주소를 복사했어요"); } catch (e) { toast("복사하지 못했어요", true); } };
         $("#wdRenew").onclick = async () => { d = await api("PUT", "/api/agenda", { renew: true }); $("#wdSub").href = cal(); toast("새 주소를 만들었어요. 캘린더에서 다시 구독해 주세요"); };
       };

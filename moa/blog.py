@@ -831,13 +831,18 @@ class Blog:
         key3 = [{"title": str(x.get("title", ""))[:30], "points": [str(y)[:60] for y in _list(x.get("points"), 3)]} for x in _list(n.get("key3"), 3) if isinstance(x, dict) and x.get("title")]
         cmp_ = n.get("compare") if isinstance(n.get("compare"), dict) else None
         cmp_ = {"head": [str(x)[:24] for x in _list(cmp_.get("head"), 3)], "rows": [[str(c)[:60] for c in r[:3]] for r in _list(cmp_.get("rows"), 7) if isinstance(r, list) and len(r) >= 3]} if cmp_ else None
-        extra = " ".join([*(f"{x['title']} {' '.join(x['points'])}" for x in key3), *(" ".join(r) for r in (cmp_ or {}).get("rows", [])), str(n.get("one_line") or "")])
+        fl = n.get("flow") if isinstance(n.get("flow"), dict) else None
+        fl = {"title": str(fl.get("title") or "")[:30], "sub": str(fl.get("sub") or "")[:44],
+              "steps": [{"title": str(x.get("title"))[:20], "desc": str(x.get("desc") or "")[:60], "icon": str(x.get("icon") or "")[:12]}
+                        for x in _list(fl.get("steps"), 4) if isinstance(x, dict) and x.get("title")]} if fl else None
+        fl = fl if fl and fl["title"] and len(fl["steps"]) >= 3 else None
+        extra = " ".join([*(f"{x['title']} {' '.join(x['points'])}" for x in key3), *([fl["title"], fl["sub"], *(f"{x['title']} {x['desc']}" for x in fl["steps"])] if fl else []), *(" ".join(r) for r in (cmp_ or {}).get("rows", [])), str(n.get("one_line") or "")])
         full += " " + extra                       # 카드에 들어가는 숫자도 근거 검사를 받는다
         return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 15)],
                 "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
-                "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
+                "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
 
@@ -1193,6 +1198,7 @@ class Blog:
     def naver_blocks(self, pid, nv, p, tags, chip):
         """글쓰기에 넣을 조각(글·그림). 그림: 직접 그린 카드 2장 + (키가 있으면) 무료 사진. 그림을 못 만들면 글만."""
         from . import blog_cards as BC
+        from . import blog_flow as BF
         d = os.path.join(self.ego.dir, "img")
         cover = check = table = None
         photos = []
@@ -1233,6 +1239,7 @@ class Blog:
         photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
         extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
+                 "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or ""))}
         return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 

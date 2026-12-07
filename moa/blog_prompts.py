@@ -88,6 +88,8 @@ ARTICLE = """[우석World 블로그 · 글 작성 요청 - 이슈 번호 {issue_
   목록은 "- **라벨:** 내용" 꼴로, 순서는 "1. **단계 이름:** 할 일" 꼴로 씁니다(구역의 절반 이상은 문장만 나열하지 말고 이런 목록을 섞습니다).
 - key3: 글 전체의 핵심 3가지. 각각 title(12자 안쪽)과 points 2~3줄(한 줄 20자 안쪽). 그림 카드로 그려집니다.
 - compare: 두 경우를 견주는 표가 맞는 주제면 head 3칸(구분, 경우 A, 경우 B)과 rows 3~6줄. 맞지 않으면 null.
+- flow: 판단·신청 순서를 한 장으로 보여 주는 흐름도. title(18자 안쪽, 예: "자동차세 연납 판단 흐름도"), sub(한 줄 설명 30자 안쪽), steps 3~4개. 각 step 은 title(10자 안쪽), desc(무엇을 확인·하는지 36자 안쪽), icon.
+  icon 은 다음 가운데 하나: building, calc, chart, check, doc, calendar, money, person, alert, search, phone, car, shield, clock, home. 순서가 없는 주제면 null.
 - one_line: 글을 한 문장으로 줄인 결론(35자 안쪽). 그림 카드로 그려집니다.
 - photo_q: 이 글에 어울리는 무료 사진을 찾을 영어 검색어 2개(각 2~4낱말). 글의 핵심 사물·장면으로 구체적으로 씁니다(예: 최저임금 글이면 "paycheck envelope cash", "part time worker cafe"). 상표·인물 이름은 쓰지 않습니다.
 - cover: 대표 그림에 크게 얹을 글 2줄. 첫 줄은 주제(10자 안쪽), 둘째 줄은 독자가 얻는 것(10자 안쪽). 예: ["우박 자동차 피해", "자차 특약 확인법"].
@@ -128,7 +130,7 @@ ARTICLE = """[우석World 블로그 · 글 작성 요청 - 이슈 번호 {issue_
   "faq":[{{"q":"질문","a":"답"}}],"caution":"주의사항"}},
 "naver": {{"title":"네이버판 제목","intro":["결론 1","결론 2","결론 3"],
   "sections":[{{"heading":"소제목","lines":["짧은 문단 또는 목록 한 줄"]}}],
-  "key3":[{{"title":"핵심 1","points":["짧은 줄","짧은 줄"]}}],"compare":{{"head":["구분","경우 A","경우 B"],"rows":[["항목","A일 때","B일 때"]]}},"one_line":"한 문장 결론","photo_q":["english words","english words"],"cover":["주제","얻는 것"],"art":[{{"prompt":"대표 그림 설명"}},{{"prompt":"본문 삽화 설명"}}],
+  "key3":[{{"title":"핵심 1","points":["짧은 줄","짧은 줄"]}}],"compare":{{"head":["구분","경우 A","경우 B"],"rows":[["항목","A일 때","B일 때"]]}},"flow":{{"title":"○○ 판단 흐름도","sub":"한 줄 설명","steps":[{{"title":"단계","desc":"할 일","icon":"check"}}]}},"one_line":"한 문장 결론","photo_q":["english words","english words"],"cover":["주제","얻는 것"],"art":[{{"prompt":"대표 그림 설명"}},{{"prompt":"본문 삽화 설명"}}],
   "checklist_title":"신청 전 준비물","checklist":["항목"],"faq":[{{"q":"질문","a":"답"}}],"outro":"마무리 한 줄","tags":["태그1","태그2","태그3"]}}}}"""
 
 
@@ -173,6 +175,8 @@ NAVER = """[우석World 블로그 · 네이버판 요청 - 글 번호 {post_id}]
   목록은 "- **라벨:** 내용" 꼴로, 순서는 "1. **단계 이름:** 할 일" 꼴로 씁니다(구역의 절반 이상은 문장만 나열하지 말고 이런 목록을 섞습니다).
 - key3: 글 전체의 핵심 3가지. 각각 title(12자 안쪽)과 points 2~3줄(한 줄 20자 안쪽). 그림 카드로 그려집니다.
 - compare: 두 경우를 견주는 표가 맞는 주제면 head 3칸(구분, 경우 A, 경우 B)과 rows 3~6줄. 맞지 않으면 null.
+- flow: 판단·신청 순서를 한 장으로 보여 주는 흐름도. title(18자 안쪽, 예: "자동차세 연납 판단 흐름도"), sub(한 줄 설명 30자 안쪽), steps 3~4개. 각 step 은 title(10자 안쪽), desc(무엇을 확인·하는지 36자 안쪽), icon.
+  icon 은 다음 가운데 하나: building, calc, chart, check, doc, calendar, money, person, alert, search, phone, car, shield, clock, home. 순서가 없는 주제면 null.
 - one_line: 글을 한 문장으로 줄인 결론(35자 안쪽). 그림 카드로 그려집니다.
 - photo_q: 이 글에 어울리는 무료 사진을 찾을 영어 검색어 2개(각 2~4낱말). 글의 핵심 사물·장면으로 구체적으로 씁니다(예: 최저임금 글이면 "paycheck envelope cash", "part time worker cafe"). 상표·인물 이름은 쓰지 않습니다.
 - cover: 대표 그림에 크게 얹을 글 2줄. 첫 줄은 주제(10자 안쪽), 둘째 줄은 독자가 얻는 것(10자 안쪽). 예: ["우박 자동차 피해", "자차 특약 확인법"].
@@ -196,7 +200,7 @@ NAVER = """[우석World 블로그 · 네이버판 요청 - 글 번호 {post_id}]
 {{"post_id": {post_id},
 "naver": {{"title":"네이버판 제목","intro":["결론 1","결론 2","결론 3"],
   "sections":[{{"heading":"소제목","lines":["짧은 문단 또는 목록 한 줄"]}}],
-  "key3":[{{"title":"핵심 1","points":["짧은 줄","짧은 줄"]}}],"compare":{{"head":["구분","경우 A","경우 B"],"rows":[["항목","A일 때","B일 때"]]}},"one_line":"한 문장 결론","photo_q":["english words","english words"],"cover":["주제","얻는 것"],"art":[{{"prompt":"대표 그림 설명"}},{{"prompt":"본문 삽화 설명"}}],
+  "key3":[{{"title":"핵심 1","points":["짧은 줄","짧은 줄"]}}],"compare":{{"head":["구분","경우 A","경우 B"],"rows":[["항목","A일 때","B일 때"]]}},"flow":{{"title":"○○ 판단 흐름도","sub":"한 줄 설명","steps":[{{"title":"단계","desc":"할 일","icon":"check"}}]}},"one_line":"한 문장 결론","photo_q":["english words","english words"],"cover":["주제","얻는 것"],"art":[{{"prompt":"대표 그림 설명"}},{{"prompt":"본문 삽화 설명"}}],
   "checklist_title":"신청 전 준비물","checklist":["항목"],"faq":[{{"q":"질문","a":"답"}}],"outro":"마무리 한 줄","tags":["태그1","태그2","태그3"]}}}}"""
 
 

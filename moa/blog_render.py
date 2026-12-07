@@ -218,6 +218,10 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         out.append({"img": table})
     secs = hl_sections(n)
     mid = {1: extra.get("key3"), 2: extra.get("compare")}        # 첫 구역 뒤에 핵심 3가지, 둘째 구역 뒤에 비교 표
+    if extra.get("flow") and len(secs) > 1:      # 흐름도는 셋째 구역 뒤(구역이 적으면 마지막 구역 앞, 비어 있는 자리)
+        k = next((i for i in (3, 2, 1, len(secs) - 1) if 0 < i < len(secs) and not mid.get(i)), None)
+        if k:
+            mid[k] = extra["flow"]
     for i, s in enumerate(secs):
         if i and mid.get(i):
             out.append({"img": mid[i]})

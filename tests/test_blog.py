@@ -668,3 +668,18 @@ def test_naver_highlight_and_font():
     nv["sections"][1]["lines"][1] = "==직접 그은 문장입니다=="
     html, _ = R.naver_parts(nv, "")
     assert html.count("background-color") == 1 and "직접 그은" in html.split("background-color")[1][:60]
+
+
+def test_flow_card_is_drawn_and_placed(tmp_path):
+    """흐름도 카드(v6.14): 3~4칸을 그리고, 글에서는 비어 있는 구역 사이에 한 번 들어간다."""
+    from moa import blog_flow as FL, blog_render as R
+    steps = [{"title": f"단계 {i}", "desc": "확인할 것", "icon": ic} for i, ic in enumerate(FL.ICONS[:4], 1)]
+    f = FL.flow(str(tmp_path / "f.png"), "청약 판단 흐름도", "순서대로 검토하기", steps)
+    if f:                                                       # 글꼴이 없는 곳에서는 그리지 않는다
+        from PIL import Image
+        assert Image.open(f).size == (1200, 880)
+    assert FL.flow(str(tmp_path / "g.png"), "t", "", steps[:2]) is None
+    nv = {"title": "t", "intro": ["a"], "faq": [], "tags": [], "sections": [{"heading": f"h{i}", "lines": ["x"]} for i in range(5)]}
+    out = R.naver_blocks(nv, "", None, None, [], "", None, {"key3": "k.png", "flow": "flow.png"})
+    imgs = [x["img"] for x in out if "img" in x]
+    assert imgs.count("flow.png") == 1 and imgs.index("k.png") < imgs.index("flow.png")

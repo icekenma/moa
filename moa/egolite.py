@@ -236,7 +236,7 @@ class EgoLite:
     const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; };
   const clickText = (sel, text, label) => clickAt(byText, [sel, text], label);
   // 저장 뒤 틀이 다시 불렸는지(표시 __mk가 사라짐) 본다
-  const settled = async () => { for (let i = 0; i < 12; i++) { await page.waitForTimeout(700); let mk = 0; try { mk = await pe(() => window.__mk || 0); } catch (e) { mk = 0; } if (!mk) return true; } return false; };
+  const settled = async () => { for (let i = 0; i < 30; i++) { await page.waitForTimeout(700); let mk = 0; try { mk = await pe(() => window.__mk || 0); } catch (e) { mk = 0; } if (!mk) return true; } return false; };
   out.log = [];
   // ---- 1) 카테고리
   await page.goto(base + 'AdminMain.naver?blogId=' + D.blog + '&Redirect=Categoryinfo', { timeout: 40000 });
@@ -282,11 +282,7 @@ class EgoLite:
     await clickAt(okBtn, null, 'save categories');
     out.cat_reloaded = await settled();
     out.alerts_cat = await alerts();
-    if (!out.cat_reloaded && !out.alerts_cat.length) {       // 눌러도 반응이 없으면 화면의 저장 함수를 직접 부른다
-      out.log.push('save fallback: continueWork()');
-      await pe(() => { if (typeof continueWork === 'function') { continueWork(); return 1; } return 0; });
-      out.cat_reloaded = await settled(); out.alerts_cat = await alerts();
-    }
+    // 저장은 한 번만 누른다: 반응이 늦다고 다시 저장하면 새 카테고리가 두 번 만들어진다(2026-12-07 실제로 겹쳐 만들어짐)
   }
   await page.goto(base + 'AdminMain.naver?blogId=' + D.blog + '&Redirect=Categoryinfo', { timeout: 40000 });
   await waitTree(); await page.waitForTimeout(1000);

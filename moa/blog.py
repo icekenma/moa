@@ -1035,6 +1035,9 @@ class Blog:
             raise ValueError("네이버판이 아직 없어요")
         if nv.get("posted") and not dry:
             raise ValueError("이미 네이버에 올린 글이에요")
+        om = self.own.meta(p["issue_id"])
+        if om and om["photos"] and not nv.get("own_ok") and not dry:
+            raise ValueError(f"내 사진 {len(om['photos'])}장을 아직 확인하지 않았어요. 글 화면의 '내 사진 확인'에서 사람이 찍힌 사진을 빼고 확정해 주세요")
         if nv.get("warn") and not dry and not ack:
             raise ValueError(f"근거를 확인할 숫자가 있어요({', '.join(nv['warn'])}). 다시 쓰기를 요청하거나 직접 고쳐 올려 주세요")
         if not (self.db.get_setting("blog_naver") or {}).get("blog"):
@@ -1145,8 +1148,10 @@ class Blog:
         arts = self.art_files(pid)
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
         mine = safe("내 사진", lambda: self.own.photo_files(pid, p["issue_id"], d)) or []      # 내 자료 글이면 내 사진(얼굴 없는 것, 촬영 정보 지움)
-        caps = {f: note for f, note in mine if note}
-        photos = [f for f, _ in mine] or safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
+        drop = self.own.dropped(nv, (self.own.meta(p["issue_id"]) or {}).get("photos") or []) if mine else set()
+        mine = [x for x in mine if x[2] not in drop]                      # 사람이 뺀 사진, 메모에 사람이 적힌 사진은 넣지 않는다
+        caps = {f: note for f, note, _ in mine if note}
+        photos = [f for f, _, _ in mine] or safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
                                                                      text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q"))) or []
         if mine:
             arts = []                             # 내 사진이 있으면 그것이 대표 그림
@@ -1778,6 +1783,13 @@ class Blog:
             ncat["sub_new"] = due[1] if due else None
             for b in self.naver_blocks(pid, nv, p, "", ncat["sub_new"] or ncat["name"]):
                 nprev.append({"img": os.path.basename(b["img"])} if b.get("img") else {"html": b["html"]})
+        om = self.own.meta(p["issue_id"])
+        if om and om["photos"] and nv:            # 내 사진: 글에 넣기 전에 사람이 한 장씩 보고 고른다
+            drop = self.own.dropped(nv, om["photos"])
+            have = {i for _, _, i in (self.own.photo_files(pid, p["issue_id"], os.path.join(self.ego.dir, "img")) or [])}
+            out["own_photos"] = [{"id": int(x["id"]), "note": x.get("note") or "", "name": f"p{int(pid)}-own{i}.jpg", "drop": int(x["id"]) in drop}
+                                 for i, x in enumerate(om["photos"], 1) if int(x["id"]) in have]
+            out["own_ok"] = nv.get("own_ok")
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,

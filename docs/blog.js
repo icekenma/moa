@@ -149,6 +149,7 @@
         <button type="button" class="bl-btn" data-rewrite>다시 쓰기 요청</button><button type="button" class="bl-btn ghost" data-reject>반려</button></div>
         ${nvGo(p) ? `<p class="bl-sub">승인하면 아래 '네이버에 올라갈 모습' 그대로 노트북의 Ego Lite가 네이버 블로그에 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.</p>`
           : p.naver_full && p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">네이버판에 근거 자료에서 못 찾은 숫자가 있어요: ${esc(p.naver_full.warn.join(", "))}. 승인한 뒤 아래 '숫자 확인하고 발행'으로 올려요</p>` : ""}</section>` : ""}
+      ${ownPick(p)}
       ${editable ? nvPrev(p) : ""}
       ${pub && p.target === "local" && B.v && B.v.conn.blogger ? `<section class="bl-card"><h2>원본 블로그로 다시 보내기</h2><p class="bl-sub">테스트 저장으로 나간 글이에요. 연결한 블로그스팟에 올릴 수 있어요.</p><button type="button" class="bl-btn main" data-republish>블로그스팟에 발행</button></section>` : ""}
       ${pub ? `<section class="bl-card"><h2>다른 채널</h2>
@@ -183,6 +184,17 @@
 
   // ---------- 네이버 발행(v5.87): 글마다 사람이 승인해야만 올린다 ----------
   const nvGo = (p) => !!(B.v && B.v.cfg.naver_auto && p.naver_full && !p.naver_full.posted && !(p.naver_full.warn || []).length);
+  // 내 사진 확인(v6.07): 얼굴 찾기는 멀리 찍힌 사람을 놓친다. 그래서 글에 넣을 사진은 사람이 한 번 보고 확정한다
+  const ownNeed = (p) => !!((p.own_photos || []).length && !p.own_ok && p.naver_full && !p.naver_full.posted);
+  function ownPick(p) {
+    const ph = p.own_photos || [];
+    if (!ph.length || !p.naver_full || p.naver_full.posted) return "";
+    return `<section class="bl-card bl-ownp"><h2>내 사진 확인 <small>${p.own_ok ? "확정함" : "확인 전"}</small></h2>
+      <p class="bl-sub">${p.own_ok ? "체크된 사진이 글에 들어가요. 바꾸려면 다시 고르고 확정해요." : "글에 넣을 사진을 골라 주세요. <b>사람 얼굴이 보이는 사진은 체크를 풀어 주세요.</b> 확정하기 전에는 네이버에 올리지 않아요."}</p>
+      <div class="bl-ownp-g">${ph.map((x) => `<label><input type="checkbox" data-ownph="${x.id}" ${x.drop ? "" : "checked"}><img alt="" data-nimg="${esc(x.name)}"><span>${esc(x.note || "메모 없음")}</span></label>`).join("")}</div>
+      <div class="bl-row"><button type="button" class="bl-btn ${p.own_ok ? "" : "main"}" data-ownok>${p.own_ok ? "다시 확정" : "이 사진으로 확정"}</button></div></section>`;
+  }
+  const ownKeep = () => [...document.querySelectorAll("[data-ownph]:checked")].map((x) => Number(x.dataset.ownph));
   function nvPrev(p) {
     if (!p.naver_full || !(p.naver_prev || []).length) return "";
     const c = p.naver_cat || {};
@@ -445,8 +457,15 @@
       await act(() => api("POST", "/api/blog/articles", { ids }), `글 요청 ${ids.length}건을 만들었어요`, true); window.scrollTo(0, 0); return;
     }
     if ((b = t("[data-tab]")) && b.closest(".bl-seg")) { B.tab = b.dataset.tab; return draw(); }
+    if ((b = t("[data-ownok]"))) {
+      const keep = ownKeep();
+      if (!confirm(keep.length ? `체크한 사진 ${keep.length}장을 글에 넣어요. 사람 얼굴이 보이는 사진은 없나요?` : "내 사진 없이 올릴까요? 무료 사진이 대신 들어가요.")) return;
+      B.nimg = {};
+      return void await act(() => api("POST", `/api/blog/post/${B.post.id}/own_photos`, { keep }), "사진을 확정했어요").catch(() => {});
+    }
     if ((b = t("[data-own-sync]")) && !b.disabled) { b.disabled = true; return void await act(() => api("POST", "/api/blog/own/sync"), "내 자료에서 글감을 찾아 올렸어요", true).catch(() => {}); }
     if ((b = t("[data-approve]"))) {
+      if (ownNeed(B.post)) { toast("먼저 '내 사진 확인'에서 글에 넣을 사진을 확정해 주세요"); const c = $(".bl-ownp"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
       const title = ($("input[name=blTitle]:checked") || {}).value;
       b.disabled = true;
       const r = await run(() => api("POST", `/api/blog/post/${B.post.id}/approve`, { title })).catch(() => null);
@@ -470,6 +489,7 @@
       return copyRich(B.post.naver_html, B.post.naver_text, "본문을 서식째 복사했어요. 스마트에디터에 붙여 넣어 주세요");
     }
     if ((b = t("[data-npub]"))) {
+      if (ownNeed(B.post)) { toast("먼저 '내 사진 확인'에서 글에 넣을 사진을 확정해 주세요"); return; }
       const w = (B.post.naver_full.warn || []).join(", ");
       if (!confirm(w ? `근거 자료에서 찾지 못한 숫자가 있어요: ${w}\n이 숫자가 맞는지 확인했다면 발행할까요? 발행하면 바로 공개돼요.` : "이 글을 네이버 블로그에 발행할까요? 발행하면 바로 공개돼요.")) return;
       b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_publish`, { ack: !!w })); toast(r.msg); return; }

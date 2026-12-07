@@ -18,6 +18,7 @@ import urllib.request
 SOURCE = "내 자료"
 KINDS = ("diary", "recipe", "gear")
 KIND_NAME = {"recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+PERSON = re.compile(r"사람|인물|얼굴|셀카|친구|가족|아이|아기|여자|남자|커플|우리|일행|부모|엄마|아빠|동료|손님")   # 사진 메모·제목에 이런 말이 있으면 기본으로 뺀다
 GENERIC_SRC = "많이 해 먹는 집밥"                 # 처음부터 들어 있던 일반 레시피(직접 넣은 것보다 뒤에 쓴다)
 
 
@@ -180,8 +181,31 @@ class Own:
             o = {}
         return {"kind": o.get("kind") or "recipe", "photos": o.get("photos") or [], "material": r["summary"] or ""}
 
+    def dropped(self, nv, photos):
+        """글에 넣지 않을 사진 번호. 사람이 확정했으면 그 선택, 아니면 메모에 사람을 가리키는 말이 있는 사진."""
+        if (nv or {}).get("own_ok"):
+            return {int(x) for x in (nv.get("own_drop") or [])}
+        return {int(p["id"]) for p in photos if PERSON.search(str(p.get("note") or ""))}
+
+    def confirm(self, pid, keep):
+        """사람이 글에 넣을 내 사진을 확정한다(v6.07). 얼굴 찾기는 멀리 찍힌 사람을 놓치므로, 확정 전에는 네이버에 올리지 않는다."""
+        from .blog import _iso
+        p = self.b.post_row(pid)
+        nv = json.loads(p["naver"] or "null")
+        m = self.meta(p["issue_id"])
+        if not nv or not m or not m["photos"]:
+            raise ValueError("내 사진이 들어가는 글이 아니에요")
+        if nv.get("posted"):
+            raise ValueError("이미 네이버에 올린 글이에요")
+        keep = {int(x) for x in (keep or [])}
+        nv["own_drop"] = [int(x["id"]) for x in m["photos"] if int(x["id"]) not in keep]
+        nv["own_ok"] = _iso()
+        self.b.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        n = len(m["photos"]) - len(nv["own_drop"])
+        return {"ok": True, "msg": f"내 사진 {n}장을 넣기로 했어요" if n else "내 사진 없이 올리기로 했어요(무료 사진이 들어가요)"}
+
     def photo_files(self, pid, issue_id, out_dir):
-        """이 글에 넣을 내 사진을 받아 저장한다(다시 저장하면서 촬영 정보는 지워진다). [(파일, 메모)]. 받아 둔 것은 다시 받지 않는다."""
+        """이 글의 내 사진을 받아 저장한다(다시 저장하면서 촬영 정보는 지워진다). [(파일, 메모, 사진 번호)]. 받아 둔 것은 다시 받지 않는다."""
         from . import blog_cards as BC
         m = self.meta(issue_id)
         out = []
@@ -194,5 +218,5 @@ class Own:
                     BC.save_art(self.fetch_img(ph["id"]), f)
                 except Exception:
                     continue
-            out.append((f, str(ph.get("note") or "")))
+            out.append((f, str(ph.get("note") or ""), int(ph["id"])))
         return out

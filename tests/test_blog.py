@@ -556,7 +556,24 @@ def test_own_material_becomes_issue_and_keeps_its_numbers(env, tmp_path):
     assert b.own.sync(force=True)["added"] == ["단풍과 기와"]
     did = rt.db.one("SELECT id FROM bl_issues WHERE link='own:diary:2026-11-21'")["id"]
     files = b.own.photo_files(77, did, str(tmp_path))
-    assert [os.path.basename(f) for f, _ in files] == ["p77-own1.jpg", "p77-own2.jpg"] and files[0][1] == "호수"
+    assert [os.path.basename(f) for f, _, _ in files] == ["p77-own1.jpg", "p77-own2.jpg"] and files[0][1:] == ("호수", 5)
+    # 내 사진은 사람이 확정하기 전에는 네이버에 올리지 않는다(얼굴 찾기는 멀리 찍힌 사람을 놓친다)
+    assert b.own.dropped({}, [{"id": 1, "note": "마당에 서 있는 사람"}, {"id": 2, "note": "호수"}]) == {1}
+    assert b.own.dropped({"own_ok": "x", "own_drop": [2]}, [{"id": 1, "note": "사람"}, {"id": 2, "note": "호수"}]) == {2}
+    b.request_articles([did])
+    ask = next(a for a in b.asks() if a["kind"] == "article")
+    assert "주인의 사진 3장" in ask["prompt"]
+    body = json.loads(article_answer(did, "단풍과 기와가 어우러진 문의문산관 나들이 기록"))
+    body["naver"] = {"title": "문의문산관 단풍 나들이, 사진으로 보는 한옥 마당", "intro": ["a"], "sections": [{"heading": "h", "lines": ["x"]}], "art": []}
+    b.answer(ask["id"], json.dumps(body, ensure_ascii=False))
+    dp = rt.db.one("SELECT id FROM bl_posts ORDER BY id DESC LIMIT 1")["id"]
+    det = b.detail(dp)
+    assert [x["id"] for x in det["own_photos"]] == [5, 6] and det["own_ok"] is None and sum("own" in (x.get("img") or "") or "coverart" in (x.get("img") or "") for x in det["naver_prev"]) >= 1
+    with pytest.raises(ValueError, match="내 사진"):
+        b.naver_want(dp)
+    assert b.own.confirm(dp, [5])["ok"] and b.detail(dp)["own_photos"][1]["drop"] is True
+    with pytest.raises(ValueError, match="네이버 블로그 아이디"):       # 사진 확인은 지나갔고, 다음 관문에서 멈춘다
+        b.naver_want(dp)
     nv = {"title": "t", "intro": ["a"], "sections": [{"heading": f"h{i}", "lines": ["x"]} for i in range(3)], "faq": [], "tags": []}
     out = R.naver_blocks(nv, "", None, None, ["a.jpg", "b.jpg", "c.jpg"], "", None, {}, dense=True, caps={"a.jpg": "호수"})
     assert [x["img"] for x in out if "img" in x] == ["a.jpg", "b.jpg", "c.jpg"] and any("호수" in x.get("text", "") for x in out)

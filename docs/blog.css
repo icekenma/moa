@@ -217,3 +217,12 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-own-list li b{font-size:11.5px;color:var(--ink2);white-space:nowrap}
 .bl-own-list li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bl-own-list li small{color:var(--ink2);white-space:nowrap}
+
+/* 내 사진 확인 (v6.07) */
+.bl-ownp-g{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}
+.bl-ownp-g label{position:relative;display:block;border-radius:12px;overflow:hidden;border:2px solid transparent;background:var(--bg2,rgba(127,127,127,.09));min-width:0}
+.bl-ownp-g label:has(input:checked){border-color:var(--brand,#00a86b)}
+.bl-ownp-g label:has(input:not(:checked)) img{opacity:.35;filter:grayscale(1)}
+.bl-ownp-g img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.bl-ownp-g input{position:absolute;top:8px;left:8px;width:22px;height:22px;accent-color:var(--brand,#00a86b)}
+.bl-ownp-g span{display:block;padding:6px 8px;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

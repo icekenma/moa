@@ -78,13 +78,13 @@ DEFAULTS = {
     "ego": True,                # Ego Lite가 있으면 기본으로 쓴다(출처 재확인·네이버 임시저장·구글 로그인 띄우기)
     "ego_naver": True,          # 네이버판을 받으면 Ego Lite로 네이버 블로그에 바로 임시저장
     "naver_auto": True,         # 글을 승인하면 네이버판을 Ego Lite로 발행까지(끄면 임시저장까지만)
-    "naver_cap": 3,             # 네이버 하루 발행 상한
+    "naver_cap": 5,             # 네이버 하루 발행 상한
     "naver_gap_min": 30,        # 네이버 발행 사이 최소 간격(분)
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
 CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72),
-        "naver_cap": (1, 4), "naver_gap_min": (20, 240)}
+        "naver_cap": (1, 6), "naver_gap_min": (20, 240)}
 
 # 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
 CHECKS = [

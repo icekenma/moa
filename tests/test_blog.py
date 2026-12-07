@@ -442,3 +442,22 @@ def test_number_check_accepts_source_pages_and_simple_sums(env):
         b.naver_want(pid)                                   # 그냥은 안 올라간다
     assert "msg" in b.naver_want(pid, ack=True)            # 사람이 숫자를 확인했다고 하면 줄을 선다
     assert json.loads(b.post_row(pid)["naver"]).get("want")
+
+
+def test_voice_goes_into_prompts_and_tone_is_flagged(env):
+    """글투(v5.91): 저장한 글투 안내가 글 작성·네이버판 요청문에 들어가고, 기계가 쓴 티 나는 말은 검수에서 알려 준다."""
+    rt, _ = env
+    b = rt.blog
+    b.collect()
+    tri = next(a for a in b.asks() if a["kind"] == "triage")
+    assert "글투" not in tri["prompt"]
+    b.set_voice("결론과 숫자부터 쓴다. 문장은 짧게.")
+    assert b.view()["voice"].startswith("결론과 숫자부터")
+    b.answer(tri["id"], triage_answer(tri["prompt"]))
+    b.request_articles([c["id"] for c in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted'")])
+    art = next(a for a in b.asks() if a["kind"] == "article")
+    assert "■ 글투" in art["prompt"] and "결론과 숫자부터 쓴다" in art["prompt"] and "{voice}" not in art["prompt"]
+    assert b._tone("오늘은 신청 방법을 알아보겠습니다!") == ["알아보겠습니다", "느낌표"] and b._tone("신청은 15일부터입니다.") == []
+    b.set_voice("")
+    with pytest.raises(ValueError):
+        b.set_voice("가" * 6001)

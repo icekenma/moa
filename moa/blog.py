@@ -42,6 +42,8 @@ BLOCKED = ("사망", "숨져", "살해", "살인", "성폭행", "성범죄", "�
            "찌라시", "음주운전", "마약", "실종", "학폭", "부고", "별세")
 OFFICIAL = ("go.kr", "or.kr", "re.kr", "korea.kr", "fss.or.kr", "nts.go.kr", "bok.or.kr", "kostat.go.kr")
 STYLE_WORDS = ("충격", "대박", "무조건", "꼭 보세요", "경악", "소름", "난리", "역대급", "필독")
+AI_WORDS = ("알아보겠습니다", "살펴보겠습니다", "알아볼까요", "해볼까요", "궁금하시죠", "궁금하신가요", "꿀팁", "놓치지 마세요", "함께 알아", "도움이 되셨",
+            "라고 할 수 있습니다", "결론적으로", "마지막으로,", "이처럼 ", "다양한 ")     # 기계가 쓴 티·블로그 상투어(글투 검사)
 FAKE_EXP = re.compile(r"제가 직접|직접 해보니|직접 써보니|써봤는데|다녀왔는데|해봤더니")
 GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급일", "지급", "총정리", "정리", "조회", "안내", "일정", "적용일",
            "변경점", "변경", "대처요령", "요령", "한눈에", "보기", "순서", "확인", "언제", "얼마", "누가", "어떻게", "올해", "내년", "이번"}
@@ -297,6 +299,22 @@ class Blog:
     def keys(self):
         return self.db.get_setting("blog_keys") or {}
 
+    def voice(self):
+        """글쓴이 글투 안내(사용자 것). 공개 저장소가 아니라 서버 DB에만 둔다."""
+        return str(self.db.get_setting("blog_voice") or "")
+
+    def set_voice(self, text):
+        t = str(text or "").strip()
+        if len(t) > 6000:
+            raise ValueError("글투 안내는 6,000자까지예요")
+        self.db.set_setting("blog_voice", t)
+        return {"ok": True, "len": len(t)}
+
+    @staticmethod
+    def _tone(text):
+        """기계가 쓴 티가 나는 상투어(막지는 않고 알려 주기만 한다)."""
+        return [w.strip() for w in AI_WORDS if w in text] + (["느낌표"] if "!" in text else [])
+
     def _set_keys(self, k):
         self.db.set_setting("blog_keys", k)
 
@@ -452,7 +470,7 @@ class Blog:
                 continue
             rel = json.loads(iss["related"] or "[]")
             ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
-            p = PR.ARTICLE.format(issue_id=iss["id"], now=_now().strftime("%Y-%m-%d %H:%M"), keyword=iss["keyword"] or iss["title"],
+            p = PR.ARTICLE.format(voice=PR.voice_block(self.voice()), issue_id=iss["id"], now=_now().strftime("%Y-%m-%d %H:%M"), keyword=iss["keyword"] or iss["title"],
                                   angle_type=iss["angle"] or "", title=iss["title_s"] or iss["title"], context=ctx)
             self.db.x("UPDATE bl_issues SET status='drafting' WHERE id=?", (iss["id"],))
             made.append(self._ask("article", p, iss["id"]))
@@ -603,7 +621,7 @@ class Blog:
             return {"ask": old["id"]}
         res, chk = json.loads(p["research"]), json.loads(p["chk"] or "{}")
         fb = ([instruction] if instruction else []) + [f["msg"] for f in chk.get("flags", [])] or ["더 간결하고 두괄식으로, 검색자가 바로 행동할 수 있게"]
-        prompt = PR.REWRITE.format(post_id=p["id"], feedback="\n".join(f"- {x}" for x in fb), facts=facts_block(res["facts"]),
+        prompt = PR.REWRITE.format(voice=PR.voice_block(self.voice()), post_id=p["id"], feedback="\n".join(f"- {x}" for x in fb), facts=facts_block(res["facts"]),
                                    unknowns="\n".join(f"- {u}" for u in res.get("unknowns", [])) or "- 없음", previous=p["content"])
         return {"ask": self._ask("rewrite", prompt, p["id"])}
 
@@ -630,7 +648,7 @@ class Blog:
         if old:
             return {"ask": old["id"]}
         res = json.loads(p["research"])
-        prompt = PR.NAVER.format(post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]), original=p["content"])
+        prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]), original=p["content"])
         return {"ask": self._ask("naver", prompt, p["id"])}
 
     def _naver_from(self, n, c, res):
@@ -645,7 +663,7 @@ class Blog:
         return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 10)],
-                "warn": self._num_warn(full, res), "made": _iso(), "posted": None}
+                "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
 
     def _answer_naver(self, a, data):
         p = self.post_row(a["ref"])
@@ -1117,6 +1135,9 @@ class Blog:
         hits = [w for w in STYLE_WORDS if w in full]
         if hits:
             flag("warn", "style", f"과장 표현: {', '.join(hits)}")
+        tone = self._tone(full)
+        if tone:
+            flag("warn", "tone", f"기계가 쓴 티 나는 표현: {', '.join(tone)}")
         if FAKE_EXP.search(full):
             flag("fail", "fake", "지어낸 경험담 같은 표현")
         if not any(f.get("official") for f in res["facts"]):
@@ -1483,7 +1504,7 @@ class Blog:
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "today": self.published_today(), "next_slot": self.next_slot(),
-                "naver_next": naver_next, "checks": self.checklist(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
+                "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogs": self.keys().get("blogs", []),
                          "threads": self.threads_ready(), "threads_user": th.get("user_id", ""), "threads_set": th.get("set"),

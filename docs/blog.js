@@ -155,7 +155,7 @@
         <div class="bl-ch"><div class="bl-chh"><b>네이버 블로그</b>${p.naver_full ? (p.naver_full.posted ? pill(`${md(p.naver_full.posted)} 올림`, "done") : pill("원고 준비됨", "go")) : pill("원고 없음", "wait")}</div>
           ${!p.naver_full ? `<p class="bl-sub">네이버는 자동으로 올리지 않아요. 원본과 제목·구성이 다른 원고를 받아 직접 붙여 넣어요.</p>
             ${p.asks.includes("naver") ? "" : `<button type="button" class="bl-btn main" data-naver>네이버판 요청 만들기</button>`}`
-          : `<p class="bl-nt">${esc(p.naver_full.title)}</p>${p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">근거 확인할 숫자: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}
+          : `<p class="bl-nt">${esc(p.naver_full.title)}</p>${p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">근거 확인할 숫자: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}${(p.naver_full.tone || []).length ? `<p class="bl-sub">기계가 쓴 티 나는 표현: ${esc(p.naver_full.tone.join(", "))}</p>` : ""}
             ${p.naver_full.posted && p.naver_full.url ? `<a class="bl-url" href="${esc(p.naver_full.url)}" target="_blank" rel="noopener">${esc(p.naver_full.url)}</a>` : ""}
             ${nvPub(p)}
             ${B.v && B.v.cfg.naver_auto ? `<details class="bl-more"><summary>직접 올릴 때 쓰는 도구</summary>` : ""}
@@ -264,7 +264,11 @@
         <p class="bl-sub">네이버에 임시저장할 때 대표 카드와 체크리스트 카드를 직접 그려 넣어요. Pixabay 키를 넣으면 글 갈래에 맞는 무료 사진도 두 장 넣어요(pixabay.com 가입 → API 문서 화면에 내 키가 보여요).</p>
         <div class="bl-row"><input class="bl-in" id="blPix" type="password" autocomplete="off" placeholder="${k.pixabay ? "키가 들어 있어요(바꾸려면 새 키)" : "Pixabay API 키"}"><button type="button" class="bl-btn" data-pix>넣기</button>
         <a class="bl-btn" href="https://pixabay.com/api/docs/" target="_blank" rel="noopener">키 받는 곳</a></div></section>`;
-    return `${egoCard(v)}${pix}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
+    const voice = `<section class="bl-card"><h2>내 글투 ${pill(v.voice ? "적용 중" : "비어 있음", v.voice ? "done" : "wait")}</h2>
+        <p class="bl-sub">글 작성·다시 쓰기·네이버판 요청문에 그대로 들어가요. 내가 쓴 글처럼 읽히게 하는 안내예요. 고치면 다음 요청문부터 적용돼요.</p>
+        <textarea class="bl-in bl-voice" id="blVoice" rows="9" placeholder="예: 결론과 숫자부터 쓴다. 문장은 짧게, '~입니다'로 끝낸다. '알아보겠습니다' 같은 말은 쓰지 않는다.">${esc(v.voice || "")}</textarea>
+        <div class="bl-row"><button type="button" class="bl-btn" data-voice>글투 저장</button></div></section>`;
+    return `${egoCard(v)}${voice}${pix}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
         <p class="bl-sub">글은 여기에 먼저 올라가고, 다른 채널은 이 주소로 이어져요. 구글이 공식으로 열어 둔 글쓰기 통로를 써요.</p>
         <ol class="bl-steps">
           ${step(1, k.client, "구글 클라우드에서 OAuth 클라이언트 만들기", `<p class="bl-sub">Blogger API 사용 설정 → 사용자 인증 정보 → OAuth 클라이언트 ID(데스크톱 앱) → JSON 내려받기. 가이드 4장 1단계.</p>
@@ -431,6 +435,7 @@
       openSheet("Ego Lite가 채운 화면", `<img class="bl-shot" src="${u}" alt="네이버 글쓰기 화면">`);
       return;
     }
+    if ((b = t("[data-voice]"))) { await act(() => api("PUT", "/api/blog/voice", { text: ($("#blVoice") || {}).value || "" }), "글투를 저장했어요. 다음 요청문부터 들어가요"); await reload(); return; }
     if ((b = t("[data-pix]"))) { await act(() => api("PUT", "/api/blog/pixabay", { key: ($("#blPix") || {}).value || "" }), "넣었어요. 다음 임시저장부터 사진도 들어가요"); await reload(); return; }
     if ((b = t("[data-egotest]"))) { b.disabled = true; b.textContent = "확인하는 중…"; const r = await act(() => api("POST", "/api/blog/ego/test")); toast(r.ok ? "Ego Lite와 연결돼 있어요" : r.msg, !r.ok); reload().catch(() => {}); return; }
     if ((b = t("[data-ndone]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_done`, { url: ($("#blNurl") || {}).value || "" }), "네이버에 올림으로 표시했어요"); return; }

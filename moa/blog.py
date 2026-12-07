@@ -1011,11 +1011,12 @@ class Blog:
         if not table:                            # 표 카드가 있으면 체크리스트는 글로 둔다(검색에 잡히는 글자를 남기고, 같은 모양 카드가 겹치지 않게)
             check = safe("체크리스트", lambda: BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or []))
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
-        photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid))) or []
+        photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
+                                               text=f"{p['keyword'] or ''} {nv.get('title', '')}")) or []
         return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table)
 
     def naver_img(self, pid, name):
-        if not re.fullmatch(rf"p{int(pid)}-[a-z0-9]+\.(png|jpg)", str(name)):
+        if not re.fullmatch(rf"p{int(pid)}-[a-z0-9-]+\.(png|jpg)", str(name)):
             raise ValueError("없는 그림이에요")
         return os.path.join(self.ego.dir, "img", name)
 

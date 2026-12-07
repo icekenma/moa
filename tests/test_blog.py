@@ -351,7 +351,7 @@ def test_naver_blocks_put_images_between_text(tmp_path):
     kinds = ["img" if x.get("img") else "txt" for x in b]
     assert kinds[0] == "img" and b[0]["img"] == cover and kinds.count("img") == 4 and kinds[-1] == "txt"
     assert "☑" not in "".join(x.get("html", "") for x in b) and "#태그" in b[-1]["html"]      # 카드가 있으면 체크리스트 글은 겹쳐 넣지 않는다
-    assert BC.photos(None, "", "tech", str(tmp_path), "p1") == []                              # 키가 없으면 사진은 건너뛴다
+    assert BC.photos(None, "", "tech", str(tmp_path), "p1") == [] and BC.photo_queries("consumer", "PS5 가격")[0].startswith("game")                              # 키가 없으면 사진은 건너뛴다
     plain = R.naver_blocks(nv, "", None, None, [], "")
     assert all("img" not in x for x in plain) and "☑ 신분증" in "".join(x["html"] for x in plain)
 

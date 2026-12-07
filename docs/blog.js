@@ -157,9 +157,12 @@
             ${p.asks.includes("naver") ? "" : `<button type="button" class="bl-btn main" data-naver>네이버판 요청 만들기</button>`}`
           : `<p class="bl-nt">${esc(p.naver_full.title)}</p>${p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">근거 확인할 숫자: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}
             ${p.naver_full.posted && p.naver_full.url ? `<a class="bl-url" href="${esc(p.naver_full.url)}" target="_blank" rel="noopener">${esc(p.naver_full.url)}</a>` : ""}
-            ${nvPub(p)}${egoNaver(p)}
+            ${nvPub(p)}
+            ${B.v && B.v.cfg.naver_auto ? `<details class="bl-more"><summary>직접 올릴 때 쓰는 도구</summary>` : ""}
+            ${egoNaver(p)}
             <div class="bl-row"><button type="button" class="bl-btn" data-ncopy="title">제목 복사</button><button type="button" class="bl-btn ${egoOn(p) ? "" : "main"}" data-ncopy="body">본문 복사(서식)</button><button type="button" class="bl-btn" data-ncopy="tags">태그 복사</button></div>
-            ${p.naver_full.posted ? "" : `<div class="bl-row"><input class="bl-in" id="blNurl" type="url" placeholder="올린 네이버 글 주소(없어도 돼요)"><button type="button" class="bl-btn" data-ndone>올렸어요</button></div>`}`}
+            ${p.naver_full.posted ? "" : `<div class="bl-row"><input class="bl-in" id="blNurl" type="url" placeholder="올린 네이버 글 주소(없어도 돼요)"><button type="button" class="bl-btn" data-ndone>올렸어요</button></div>`}
+            ${B.v && B.v.cfg.naver_auto ? `</details>` : ""}`}
         </div>
         ${p.url ? chRow("threads", "쓰레드", `<pre class="bl-pre">${esc(ch.threads)}</pre><div class="bl-row"><button type="button" class="bl-btn" data-ccopy="threads">복사</button>${B.v && B.v.conn.threads && !cd.threads ? `<button type="button" class="bl-btn main" data-thpost>지금 게시</button>` : ""}</div>`)
           + chRow("pin", "핀터레스트", `<pre class="bl-pre">${esc(ch.pin.title)}\n\n${esc(ch.pin.desc)}</pre><div class="bl-row"><button type="button" class="bl-btn" data-ccopy="pin">제목·설명 복사</button><a class="bl-btn" href="https://www.pinterest.com/pin-creation-tool/" target="_blank" rel="noopener">핀 만들기</a></div>`)
@@ -222,6 +225,7 @@
     const S = { saved: ["임시저장됨", "done"], filled: ["채움 · 저장 전", "wait"], login: ["네이버 로그인 필요", "bad"], fail: ["실패", "bad"] };
     const [lb, cl] = S[e.state] || [];
     if (p.naver_full.posted) return "";
+    if (["dry", "publish_unknown", "published"].includes(e.state)) e.msg = "";
     return `<div class="bl-egobox">
       <div class="bl-chh"><b>임시저장만 하기</b>${lb ? pill(lb, cl) : ""}</div>
       <p class="bl-sub">${e.state === "running" ? `<span class="bl-dot"></span>노트북 Ego Lite가 네이버 글쓰기에 제목·본문·태그를 채우는 중이에요`

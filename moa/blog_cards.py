@@ -151,27 +151,45 @@ def table(path, title, rows):
     return path
 
 
-def photos(http, key, category, out_dir, prefix, n=2, seed=0):
-    """Pixabay에서 갈래에 맞는 가로 사진 n장을 받아 저장한다. 키가 없거나 실패하면 []."""
-    have = [f for f in (os.path.join(out_dir, f"{prefix}-photo{i + 1}.jpg") for i in range(n)) if os.path.isfile(f)]
-    if have or not key or n <= 0:
-        return have
-    q = PHOTO_Q.get(category or "other", PHOTO_Q["other"])
-    try:
-        r = http("GET", "https://pixabay.com/api/", params={"key": key, "q": q, "image_type": "photo", "orientation": "horizontal",
-                                                           "safesearch": "true", "per_page": 30, "min_width": 1000}, timeout=15)
-        hits = (r.json() or {}).get("hits", [])
-    except Exception:
-        return []
+# 제목·키워드에 이런 말이 있으면 그 물건·장면 사진을 먼저 찾는다(상표 이름으로는 찾지 않고, 무슨 종류인지로만)
+TOPIC_Q = (("게임|플레이스테이션|닌텐도|PS5|엑스박스|콘솔", "game controller gaming"), ("휴대폰|스마트폰|갤럭시|아이폰|요금제", "smartphone hand"),
+           ("노트북|컴퓨터|태블릿|PC", "laptop computer desk"), ("전기요금|가스요금|난방|전기세", "light bulb electricity bill"),
+           ("연말정산|세금|환급|종합소득|부가세", "tax calculator documents"), ("카드|대출|금리|예금|적금|이자", "bank credit card coins"),
+           ("지원금|수당|바우처|복지|장려금", "piggy bank family savings"), ("아파트|전세|월세|청약|임대", "apartment building keys"),
+           ("기차|KTX|버스|지하철|교통카드|택시", "train station subway"), ("항공|비행기|여권|여행|숙박", "airplane travel suitcase"),
+           ("자동차|전기차|주유|기름값|하이패스", "car road driving"), ("택배|배달|배송", "delivery box parcel"),
+           ("병원|건강보험|실손|검진|약", "health insurance stethoscope"), ("한파|폭설|눈|태풍|장마|폭염|미세먼지", "weather storm sky"),
+           ("쇼핑|할인|세일|쿠폰|가격", "shopping bags sale"))
+
+
+def photo_queries(category, text):
+    """사진 두 장의 검색어: 첫 장은 제목에 맞는 장면(있으면), 둘째 장은 글 갈래."""
+    cat = PHOTO_Q.get(category or "other", PHOTO_Q["other"])
+    hit = next((q for pat, q in TOPIC_Q if re.search(pat, text or "", re.I)), None)
+    return [hit, cat] if hit and hit != cat else [cat, PHOTO_Q["other"] if cat != PHOTO_Q["other"] else "notebook desk coffee"]
+
+
+def photos(http, key, category, out_dir, prefix, n=2, seed=0, text=""):
+    """Pixabay에서 가로 사진 n장을 받아 저장한다(검색어마다 한 장). 받아 둔 것이 있으면 다시 받지 않는다. 키가 없거나 실패하면 []."""
+    import hashlib
     out = []
-    for i in range(min(n, len(hits))):
-        h = hits[(seed * 7 + i * 5) % len(hits)]          # 글마다 다른 사진이 나오게 글 번호로 고른다
-        url = h.get("largeImageURL") or h.get("webformatURL")
+    for i, q in enumerate(photo_queries(category, text)[:max(0, n)]):
+        f = os.path.join(out_dir, f"{prefix}-photo{i + 1}-{hashlib.md5(q.encode()).hexdigest()[:6]}.jpg")
+        if os.path.isfile(f):
+            out.append(f)
+            continue
+        if not key:
+            continue
         try:
-            b = http("GET", url, timeout=20).content
+            r = http("GET", "https://pixabay.com/api/", params={"key": key, "q": q, "image_type": "photo", "orientation": "horizontal",
+                                                               "safesearch": "true", "per_page": 30, "min_width": 1000}, timeout=15)
+            hits = (r.json() or {}).get("hits", [])
+            if not hits:
+                continue
+            h = hits[(seed * 7 + i * 5) % len(hits)]       # 글마다 다른 사진이 나오게 글 번호로 고른다
+            b = http("GET", h.get("largeImageURL") or h.get("webformatURL"), timeout=20).content
             if len(b) < 5000:
                 continue
-            f = os.path.join(out_dir, f"{prefix}-photo{i + 1}.jpg")
             with open(f, "wb") as fh:
                 fh.write(b)
             out.append(f)

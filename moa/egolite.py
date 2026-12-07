@@ -65,7 +65,8 @@ class EgoLite:
 
     def status(self, fresh=False):
         """{installed, ready, path, msg} — 10분 동안 기억(확인할 때마다 노드 프로세스가 뜨므로)."""
-        if not fresh and self._st and time.time() - self._st_at < 600:
+        keep = 600 if (self._st or {}).get("ready") else 30      # 안 된다는 결과는 30초만 기억(켠 뒤 10분 동안 꺼진 것으로 보이던 것)
+        if not fresh and self._st and time.time() - self._st_at < keep:
             return self._st
         if self.runner:
             st = {"installed": True, "ready": True, "path": "(test)", "msg": "준비됨"}

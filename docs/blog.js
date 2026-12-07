@@ -183,8 +183,9 @@
     return `<div class="bl-egobox">
       <div class="bl-chh"><b>Ego Lite로 임시저장</b>${lb ? pill(lb, cl) : ""}</div>
       <p class="bl-sub">${e.state === "running" ? `<span class="bl-dot"></span>노트북 Ego Lite가 네이버 글쓰기에 제목·본문·태그를 채우는 중이에요`
-        : e.msg ? esc(e.msg) : on ? "내 네이버 로그인으로 글쓰기 화면에 채우고 '저장'까지 눌러요. 발행은 네이버 블로그 앱의 임시저장 글에서 직접 해요" : p.ego && !p.ego.installed ? "노트북에 Ego Lite를 깔면 이 단계를 대신해 줘요(채널 탭)" : "노트북의 Ego Lite를 켜면 이 단계를 대신해 줘요"}</p>
+        : e.msg ? esc(e.msg) : on ? "내 네이버 로그인으로 글쓰기 화면에 채우고 '저장'까지 눌러요. 발행은 네이버 블로그 앱의 임시저장 글에서 직접 해요" : p.ego && !p.ego.installed ? "노트북에 Ego Lite를 깔면 이 단계를 대신해 줘요(채널 탭)" : `Ego Lite와 아직 연결되지 않았어요${p.ego && p.ego.msg ? `: ${esc(p.ego.msg)}` : ""}. 켜 둔 상태면 '연결 확인'을 눌러 주세요`}</p>
       <div class="bl-row">${e.state !== "running" ? `<button type="button" class="bl-btn ${on ? "main" : ""}" data-negov ${on ? "" : "disabled"}>${e.state ? "다시 채우기" : "임시저장 맡기기"}</button>` : ""}
+        ${!on && p.ego && p.ego.installed && e.state !== "running" ? `<button type="button" class="bl-btn" data-egotest>연결 확인</button>` : ""}
         ${e.shot ? `<button type="button" class="bl-btn" data-nshot>채운 화면 보기</button>` : ""}
         ${e.state === "saved" ? `<a class="bl-btn" href="https://m.blog.naver.com/" target="_blank" rel="noopener">네이버 블로그 열기</a>` : ""}</div></div>`;
   }
@@ -370,7 +371,7 @@
       openSheet("Ego Lite가 채운 화면", `<img class="bl-shot" src="${u}" alt="네이버 글쓰기 화면">`);
       return;
     }
-    if ((b = t("[data-egotest]"))) { b.disabled = true; b.textContent = "확인하는 중…"; const r = await act(() => api("POST", "/api/blog/ego/test")); toast(r.ok ? "Ego Lite와 연결돼 있어요" : r.msg, !r.ok); return; }
+    if ((b = t("[data-egotest]"))) { b.disabled = true; b.textContent = "확인하는 중…"; const r = await act(() => api("POST", "/api/blog/ego/test")); toast(r.ok ? "Ego Lite와 연결돼 있어요" : r.msg, !r.ok); reload().catch(() => {}); return; }
     if ((b = t("[data-ndone]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_done`, { url: ($("#blNurl") || {}).value || "" }), "네이버에 올림으로 표시했어요"); return; }
     if ((b = t("[data-ccopy]"))) {
       const c = B.post.channels, k = b.dataset.ccopy;

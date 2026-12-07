@@ -641,7 +641,8 @@ class Blog:
     def ego_status(self):
         """화면용: 확인한 지 오래면 뒤에서 다시 확인하고, 그동안은 지난 값(또는 '확인 중')을 준다."""
         st = self.ego._st
-        if (not st or time.time() - self.ego._st_at > 600) and not self._ego_checking:
+        keep = 600 if (st or {}).get("ready") else 30
+        if (not st or time.time() - self.ego._st_at > keep) and not self._ego_checking:
             self._ego_checking = True
 
             def chk():

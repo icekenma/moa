@@ -708,3 +708,20 @@ def test_queue_eta_and_cancel_fixes(env):
     assert d["expires"] > B._iso() and d["pending_ids"] == [p1]
     b.request_rewrite(p1, "짧게")
     assert b.cancel_fixes()["n"] >= 1 and not [a for a in b.asks() if a["kind"] in ("rewrite", "naver")]
+
+
+def test_today_flow_summary_and_nudges(env):
+    """오늘 화면 요약(v6.17): 단계별 건수와 다음 자동 글쓰기 시각이 나가고, 곧 닫히는 대기 글은 한 번 알린다."""
+    rt, _ = env
+    b = rt.blog
+    p1 = flow(rt)[0]
+    f = b.view()["flow"]
+    assert f["pending"] >= 1 and f["next_auto"] > B._iso() and f["naver"] == 0
+    b.save_cfg({"auto_on": False})
+    assert b.view()["flow"]["next_auto"] is None
+    sent = []
+    b.notify = lambda msg, title, key=None, link=None: sent.append((title, key))
+    rt.db.x("UPDATE bl_posts SET created=? WHERE id=?", (B._iso(B._now() - timedelta(hours=int(b.cfg()["expire_h"]) - 2)), p1))
+    b._nudges()
+    if 7 <= B._now().hour <= 23:
+        assert ("블로그 · 곧 닫히는 글", f"blog:exp:{p1}") in sent

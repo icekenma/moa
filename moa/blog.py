@@ -1820,6 +1820,10 @@ class Blog:
             except Exception as e:
                 self.db.log("system", "error", f"블로그 내 자료 글감 넣기 실패: {e}", _iso())
         try:
+            self._nudges()
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 미리 알림 실패: {e}", _iso())
+        try:
             if self.stats.due():                  # 네이버 조회수: 하루 몇 번만 읽어 적어 둔다
                 self.stats_pull_bg()
         except Exception as e:
@@ -1846,6 +1850,41 @@ class Blog:
         pend = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE status='pending'") or {"n": 0})["n"]
         return {"asks": open_n, "pending": pend, "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
                 "target": self.cfg()["target"]}
+
+    def _thumb(self, pid):
+        d = os.path.join(self.ego.dir, "img")
+        return next((n for n in (f"p{int(pid)}-coverart.jpg", f"p{int(pid)}-cover.png") if os.path.isfile(os.path.join(d, n))), None)
+
+    def _next_auto(self):
+        """다음 자동 글쓰기(예약 작업) 시각. 표시용 — 실제 시각은 예약 작업 쪽에 있다."""
+        if not self.cfg()["auto_on"]:
+            return None
+        now, out = _now(), []
+        for m in re.findall(r"(\d{1,2}):(\d{2})", self.db.get_setting("blog_auto_times") or "08:40, 18:40"):
+            t = now.replace(hour=int(m[0]) % 24, minute=int(m[1]) % 60, second=0, microsecond=0)
+            out.append(t if t > now else t + timedelta(days=1))
+        return _iso(min(out)) if out else None
+
+    def _nudges(self):
+        """미리 알림(v6.17): 닫히기 3시간 전인 승인 대기 글, 월요일 아침 한 주 요약. 글마다·주마다 한 번만."""
+        now, h = _now(), int(self.cfg()["expire_h"])
+        for p in self.db.q("SELECT id, title, created FROM bl_posts WHERE status='pending'"):
+            left = datetime.fromisoformat(p["created"]) + timedelta(hours=h) - now
+            if timedelta(0) < left <= timedelta(hours=3) and 7 <= now.hour <= 23:
+                self.notify(f"{p['title']} — {int(left.total_seconds() // 3600)}시간 {int(left.total_seconds() % 3600 // 60)}분 뒤 닫혀요. 승인할지 봐 주세요",
+                            "블로그 · 곧 닫히는 글", key=f"blog:exp:{p['id']}", link=f"#blog/post?id={p['id']}")
+        wk = now.strftime("%G-W%V")
+        if now.weekday() == 0 and now.hour >= 9 and self.db.get_setting("blog_week_note") != wk:
+            self.db.set_setting("blog_week_note", wk)
+            v = self.stats.view()
+            if v.get("total"):
+                nd = v.get("nd") or []
+                cv = sum(d.get("cv", 0) for d in nd[-8:-1])
+                ref = [r for d in nd[-8:-1] for r in d.get("ref") or []]
+                tot, se = sum(r["cv"] for r in ref), sum(r["cv"] for r in ref if r.get("search"))
+                best = v["posts"][0] if v["posts"] else None
+                self.notify(f"지난 7일 네이버 조회 {cv}회" + (f", 검색 유입 {round(se / tot * 100)}%" if tot else "") + (f". 가장 많이 본 글: {best['title']}({best['views']}회)" if best and best["views"] else ""),
+                            "블로그 · 한 주 요약", key=f"blog:week:{wk}", link="#blog/stats")
 
     def _post_lite(self, p):
         c = json.loads(p["content"] or "{}")
@@ -1880,13 +1919,21 @@ class Blog:
                 p["eta"] = eta.get(p["id"])
         for p in posts["pending"]:
             p["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=exp_h))
+        for k in posts:
+            for p in posts[k]:
+                p["thumb"] = self._thumb(p["id"])
+        nq = sorted((p for p in posts["done"] if (p.get("eta") or {}).get("naver")), key=lambda p: p["eta"]["naver"])
+        nday = self.stats._day(_now().strftime("%Y-%m-%d"))
+        flow = {"cands": len(cands), "asks": len(asks), "pending": len(posts["pending"]), "queue": len(posts["queue"]), "naver": len(nq),
+                "next_auto": self._next_auto(), "next_blog": min((p["eta"]["blog"] for p in posts["queue"] if (p.get("eta") or {}).get("blog")), default=None),
+                "next_naver": nq[0]["eta"]["naver"] if nq else None, "views_today": nday.get("cv"), "naver_today": self.naver_today()}
         nviews = self.stats.by_pid()
         for p in posts["done"]:
             p["views"] = (nviews.get(p["id"]) or {}).get("views")
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogger_exp": (_iso(datetime.fromtimestamp(self.blogger_exp())) if self.blogger_exp() else None), "blogs": self.keys().get("blogs", []),

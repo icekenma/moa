@@ -174,12 +174,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   function postCard(p) {
     const [st, sc] = STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
     const when = p.status === "published" ? `${md(p.published)} ${hm(p.published)}` : p.status === "approved" ? `승인 ${hm(p.approved)}` : `${md(p.created)} ${hm(p.created)}`;
-    const nv = p.status !== "published" ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : pill("네이버 전", "wait");
+    const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 전", "wait");
     return `<a class="bl-post${p.thumb ? " has-th" : ""} st-${p.status}" href="#blog/post?id=${p.id}">
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
       <div class="bl-pt">${pill(st, sc)}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
-      ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그 발행 ${whenLeft(p.eta.blog)}</small>` : ""}
+      ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그스팟 발행 ${whenLeft(p.eta.blog)}${p.eta.after_naver ? " (네이버 뒤)" : ""}</small>` : ""}
       ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
       ${p.status === "pending" && p.expires ? `<small class="bl-eta${new Date(p.expires) - Date.now() < 4 * 3600e3 ? " soon" : ""}">${leftOnly(p.expires)} 뒤 닫혀요</small>` : ""}
       ${p.views != null ? `<small class="bl-views">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b></small>` : ""}
@@ -415,6 +415,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>최소 점수(30~90)</span><input class="bl-in" name="min_score" type="number" min="30" max="90" value="${c.min_score}"></label>
           <label><span>하루 발행 상한</span><input class="bl-in" name="publish_cap" type="number" min="1" max="6" value="${c.publish_cap}"></label>
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="naver_first" ${c.naver_first ? "checked" : ""}><span>네이버에 먼저 올리기 <small>블로그스팟은 그 뒤에</small></span></label>
+          <label><span>네이버 뒤 블로그스팟까지(분)</span><input class="bl-in" name="blog_after_min" type="number" min="0" max="2880" value="${c.blog_after_min}"></label>
           <label><span>네이버 하루 발행 상한</span><input class="bl-in" name="naver_cap" type="number" min="1" max="6" value="${c.naver_cap}"></label>
           <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="20" max="240" value="${c.naver_gap_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
@@ -783,7 +785,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       return void await act(() => api("PUT", "/api/blog/config", { auto_posts: n("auto_posts"), auto_morning: n("auto_morning"), auto_art: n("auto_art"), auto_art_morning: n("auto_art_morning") }), "자동 글쓰기 설정을 저장했어요. 다음 실행부터 적용돼요", true).catch(() => {});
     }
     await act(() => api("PUT", "/api/blog/config", { daily_time: f.elements.daily_time.value, pick: n("pick"), min_score: n("min_score"), publish_cap: n("publish_cap"),
-      gap_min: n("gap_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
+      gap_min: n("gap_min"), blog_after_min: n("blog_after_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
   }
 
   pages.blog = {

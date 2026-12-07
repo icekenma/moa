@@ -778,3 +778,30 @@ def test_one_post_flow_naver_is_the_post(env):
     p2 = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (p["id"],))
     assert "보강 반영" in msg and len(json.loads(p2["content"])["sections"]) == 6 and p2["rewrites"] == 1 and json.loads(p2["naver"])["chars"] >= 2200
     assert not [a for a in b.asks() if a["kind"] in ("naver", "rewrite")]
+
+
+def test_naver_first_holds_blogspot_until_after(env):
+    """네이버 먼저(v6.22): 승인하면 네이버 줄에 먼저 서고, 블로그스팟은 네이버에 올라간 뒤 정한 시간이 지나야 나간다."""
+    rt, _ = env
+    b = rt.blog
+    p1, p2 = flow(rt)[:2]
+    rt.db.set_setting("blog_naver", {"blog": "me"})
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps({"title": "n", "sections": [{"heading": "h", "lines": ["x"]}], "warn": []}), p1))
+    assert b.cfg()["naver_first"] is True
+    r = b.approve(p1)
+    row = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (p1,))
+    assert row["status"] == "approved" and json.loads(row["naver"])["want"] and "블로그스팟은 네이버에 올라간 뒤" in r["msg"]
+    e = b.etas()[p1]
+    assert e["naver"] and e["after_naver"] and e["blog"] > e["naver"]
+    b.approve(p2)                                                            # 네이버 글이 없는 글은 예전처럼 바로
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p2,))["status"] == "published"
+    nv = json.loads(row["naver"])
+    nv.pop("want")
+    nv["posted"] = B._iso(B._now() - timedelta(minutes=30))
+    rt.db.x("UPDATE bl_posts SET naver=?, published=NULL WHERE id=?", (json.dumps(nv), p1))
+    rt.db.x("UPDATE bl_posts SET published=? WHERE id=?", (B._iso(B._now() - timedelta(hours=3)), p2))
+    b.publish_due()
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p1,))["status"] == "approved"          # 아직 180분이 안 됨
+    b.save_cfg({"blog_after_min": 20})
+    b.publish_due()
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p1,))["status"] == "published"

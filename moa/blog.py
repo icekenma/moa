@@ -87,6 +87,8 @@ DEFAULTS = {
     "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
     "auto_art": 3,              # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음
     "auto_art_morning": 2,      # 그중 오전 실행에서 만드는 수
+    "naver_first": True,        # 승인하면 네이버에 먼저 올리고, 블로그스팟은 그 뒤에(v6.22, 사용자 결정: 네이버 글이 원본)
+    "blog_after_min": 180,      # 네이버에 올라간 뒤 이만큼 지나서 블로그스팟에 올린다
     "auto_approve": False,      # 검수를 통과한 글을 사람 승인 없이 승인한다(v6.19, 사용자 요청으로 넣은 선택 기능. 기본 꺼짐)
     "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
@@ -99,7 +101,7 @@ DEFAULTS = {
 CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72),
         "naver_cap": (1, 6), "naver_gap_min": (20, 240),
         "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3),
-        "own_day": (0, 3), "own_score": (50, 99)}
+        "own_day": (0, 3), "own_score": (50, 99), "blog_after_min": (0, 2880)}
 
 # 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
 CHECKS = [
@@ -342,7 +344,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -1479,12 +1481,6 @@ class Blog:
     def etas(self):
         """글 번호 → 예정 시각(v6.15). blog: 원본 블로그 발행 예정, naver: 네이버 발행 예정. 상한·간격 기준 어림값."""
         c, now, out = self.cfg(), _now(), {}
-        q = self.db.q("SELECT id FROM bl_posts WHERE status='approved' ORDER BY approved")
-        if q:
-            last = (self.db.one("SELECT MAX(published) m FROM bl_posts WHERE status='published'") or {}).get("m")
-            start = max(now, datetime.fromisoformat(last) + timedelta(minutes=int(c["gap_min"]))) if last else now
-            for r, t in zip(q, self._slots(start, int(c["gap_min"]), self.published_today(), int(c["publish_cap"]), len(q))):
-                out.setdefault(r["id"], {})["blog"] = _iso(t)
         rows = [(r["id"], json.loads(r["naver"])) for r in self.db.q("SELECT id, naver FROM bl_posts WHERE naver LIKE '%\"want\"%'")]
         rows = sorted(((i, nv) for i, nv in rows if nv.get("want") and not nv.get("posted")), key=lambda x: x[1]["want"])
         if rows:
@@ -1493,6 +1489,23 @@ class Blog:
             hold = "" if (c["ego"] and self.ego.ready()) else "노트북의 Ego Lite가 켜져야 올라가요"
             for (i, _), t in zip(rows, self._slots(start, int(c["naver_gap_min"]), self.naver_today(), int(c["naver_cap"]), len(rows))):
                 out.setdefault(i, {}).update(naver=_iso(t), hold=hold)
+        q, free = self.db.q("SELECT * FROM bl_posts WHERE status='approved' ORDER BY approved"), []
+        for r in q:
+            h = self._hold_for_naver(r, c)
+            if h is True:                             # 네이버를 기다리는 글: 네이버 예정 시각 + 간격
+                nt = out.get(r["id"], {}).get("naver")
+                if nt:
+                    out[r["id"]]["blog"] = _iso(datetime.fromisoformat(nt) + timedelta(minutes=int(c["blog_after_min"])))
+                    out[r["id"]]["after_naver"] = True
+            elif h:
+                out.setdefault(r["id"], {}).update(blog=_iso(h), after_naver=True)
+            else:
+                free.append(r)
+        if free:
+            last = (self.db.one("SELECT MAX(published) m FROM bl_posts WHERE status='published'") or {}).get("m")
+            start = max(now, datetime.fromisoformat(last) + timedelta(minutes=int(c["gap_min"]))) if last else now
+            for r, t in zip(free, self._slots(start, int(c["gap_min"]), self.published_today(), int(c["publish_cap"]), len(free))):
+                out.setdefault(r["id"], {})["blog"] = _iso(t)
         return out
 
     def cancel_fixes(self):
@@ -1547,6 +1560,11 @@ class Blog:
             self.notify(f"{p['title']} — {r['msg']}", "블로그 · 자동 승인했어요", key=f"blog:auto_ok:{p['id']}", link=f"#blog/post?id={p['id']}")
         return n
 
+    @staticmethod
+    def _mins(m):
+        m = int(m)
+        return f"{m // 60}시간" + (f" {m % 60}분" if m % 60 else "") if m >= 60 else f"{m}분"
+
     def approve(self, pid, title=None, naver=True):
         p = self.post_row(pid)
         if p["status"] not in ("pending", "rejected", "expired", "failed"):
@@ -1554,6 +1572,15 @@ class Blog:
         t = (title or "").strip()[:120]
         self.db.x("UPDATE bl_posts SET status='approved', approved=?, error=NULL, title=COALESCE(NULLIF(?, ''), title), updated=? WHERE id=?",
                   (_iso(), t, _iso(), p["id"]))
+        c, nv0 = self.cfg(), json.loads(p["naver"] or "null")
+        if c["naver_first"] and c["naver_auto"] and naver and nv0 and not nv0.get("posted"):      # 네이버 먼저: 이 승인이 네이버 발행 승인이다
+            try:
+                m = self.naver_want(pid)["msg"]
+                self.publish_due()
+                return {"msg": f"{m} · 블로그스팟은 네이버에 올라간 뒤 {self._mins(c['blog_after_min'])} 지나서 나가요"}
+            except ValueError as e:
+                self.publish_due()
+                return {"msg": f"승인했어요. 네이버는 못 올렸어요: {e} · 블로그스팟은 순서대로 나가요"}
         self.publish_due()
         p = self.post_row(pid)
         if p["status"] == "published":
@@ -1590,10 +1617,27 @@ class Blog:
         p = self.post_row(pid)
         return {"msg": "다시 보냈어요" if p["status"] == "published" else f"대기열에 넣었어요({p['status']})", "url": p["url"]}
 
+    NAVER_WAIT_H = 48           # 네이버 먼저: 네이버가 이 시간 안에 안 올라가면 블로그스팟을 더 기다리지 않는다
+
+    def _hold_for_naver(self, p, c=None):
+        """네이버 먼저(v6.22): 이 승인 글의 블로그스팟 발행을 아직 미뤄야 하나. 미룬다면 풀리는 시각(네이버 발행 + 간격) 또는 True(네이버 대기 중)."""
+        c = c or self.cfg()
+        if not (c["naver_first"] and c["naver_auto"]):
+            return False
+        nv = json.loads(p["naver"] or "null")
+        if not nv:
+            return False
+        if nv.get("posted"):
+            t = datetime.fromisoformat(nv["posted"]) + timedelta(minutes=int(c["blog_after_min"]))
+            return t if t > _now() else False
+        if nv.get("want") and p["approved"] and datetime.fromisoformat(p["approved"]) + timedelta(hours=self.NAVER_WAIT_H) > _now():
+            return True
+        return False
+
     def publish_due(self):
         c, done = self.cfg(), 0
         while self.published_today() < int(c["publish_cap"]) and not self.next_slot():
-            p = self.db.one("SELECT * FROM bl_posts WHERE status='approved' ORDER BY approved LIMIT 1")
+            p = next((r for r in self.db.q("SELECT * FROM bl_posts WHERE status='approved' ORDER BY approved") if not self._hold_for_naver(r, c)), None)
             if not p:
                 break
             self.db.x("UPDATE bl_posts SET status='publishing' WHERE id=?", (p["id"],))
@@ -2008,7 +2052,7 @@ class Blog:
         for k in posts:
             for p in posts[k]:
                 p["thumb"] = self._thumb(p["id"])
-        nq = sorted((p for p in posts["done"] if (p.get("eta") or {}).get("naver")), key=lambda p: p["eta"]["naver"])
+        nq = sorted((p for p in posts["queue"] + posts["done"] if (p.get("eta") or {}).get("naver")), key=lambda p: p["eta"]["naver"])
         nday = self.stats._day(_now().strftime("%Y-%m-%d"))
         flow = {"cands": len(cands), "asks": len(asks), "pending": len(posts["pending"]), "queue": len(posts["queue"]), "naver": len(nq),
                 "next_auto": self._next_auto(), "next_blog": min((p["eta"]["blog"] for p in posts["queue"] if (p.get("eta") or {}).get("blog")), default=None),

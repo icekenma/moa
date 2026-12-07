@@ -208,6 +208,97 @@ class EgoLite:
   }), D.n);"""
         return self.run(self.script("woosuk world peek", {"url": url, "n": n}, body), timeout=90)
 
+    def naver_menu(self, blog_id, cats, renames=None, off=("prologueUseYN", "mapviewUseYN", "libraryUseYN", "memologUseYN")):
+        """네이버 블로그 관리 화면에서 카테고리를 만들고(있으면 그대로) 상단 메뉴에 올린다. 지우는 일은 하지 않는다.
+        cats: [{name, seq(주제분류 번호, 없으면 0)}] 순서대로. renames: {옛 이름: 새 이름}. off: 끌 메뉴 체크 상자 id.
+        알림창(alert·confirm)은 페이지 안에서 받아 적어 out.alerts로 돌려준다(브라우저 창이 뜨면 작업이 멈춘다)."""
+        body = r"""
+  const base = 'https://admin.blog.naver.com/';
+  const quiet = () => page.evaluate(() => { window.__al = window.__al || []; window.alert = (m) => { window.__al.push(String(m)); };
+    window.confirm = (m) => { window.__al.push('confirm: ' + m); return true; }; });
+  const alerts = () => page.evaluate(() => window.__al || []);
+  const names = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].map((x) => (x.childNodes[0] ? x.childNodes[0].textContent : x.innerText).trim()), sel);
+  const clickText = async (sel, text, label) => {
+    const r = await page.evaluate(([q, t]) => { const el = [...document.querySelectorAll(q)].find((x) => (x.childNodes[0] ? x.childNodes[0].textContent : x.innerText).trim() === t);
+      if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + Math.min(b.width / 2, 30), y: b.top + b.height / 2 }; }, [sel, text]);
+    if (!r) return false;
+    await page.mouse.click(r.x, r.y, { label }); await page.waitForTimeout(500); return true; };
+  out.log = [];
+  // ---- 1) 카테고리
+  await page.goto(base + 'AdminCategoryView.naver?blogId=' + D.blog, { timeout: 40000 });
+  if (/nid\.naver\.com/.test(await page.url())) { out.state = 'login'; out.handoff = true; await task.handOff(); return; }
+  await page.waitForSelector('#tree', { timeout: 20000 });
+  await page.waitForTimeout(1200); await quiet();
+  const CAT = '#tree span._categoryName';
+  out.before = await names(CAT);
+  const setName = async (name) => {
+    await page.click('#category_name', { label: 'category name' });
+    await page.evaluate(() => { const i = document.getElementById('category_name'); i.select(); });
+    await page.keyboard.insertText(name);
+    await page.evaluate(() => { const i = document.getElementById('category_name'); if (typeof onKeyUp === 'function') onKeyUp(i.value);
+      i.dispatchEvent(new Event('keyup', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); });
+    await page.waitForTimeout(400); };
+  let changed = false;
+  for (const [from, to] of Object.entries(D.renames || {})) {
+    const cur = await names(CAT);
+    if (cur.includes(from) && !cur.includes(to) && await clickText(CAT, from, 'category ' + from)) { await setName(to); changed = true; out.log.push('rename ' + from + ' > ' + to); }
+  }
+  for (const c of D.cats) {
+    let cur = await names(CAT);
+    if (!cur.includes(c.name)) {
+      await clickText('#tree li.first-child span', '카테고리 전체보기', 'all categories');
+      const n0 = cur.length;
+      await page.click('img._addCategoryView', { label: 'add category' });
+      await page.waitForTimeout(700);
+      cur = await names(CAT);
+      if (cur.length !== n0 + 1) { out.log.push('add failed ' + c.name); continue; }
+      await setName(c.name); changed = true; out.log.push('add ' + c.name);
+    } else { await clickText(CAT, c.name, 'category ' + c.name); }
+    if (c.seq) {
+      const ok = await page.evaluate((id) => { const r = document.getElementById('seq' + id); if (!r) return 'none'; if (r.checked) return 'same'; r.click(); return 'set'; }, c.seq);
+      if (ok === 'set') { changed = true; out.log.push('topic ' + c.name + ' ' + c.seq); }
+      await page.waitForTimeout(300);
+    }
+  }
+  out.staged = await names(CAT);
+  if (changed) {
+    await page.click('loc=role:button[name="확인"]', { label: 'save categories' });
+    await page.waitForTimeout(3500);
+    out.alerts_cat = await alerts().catch(() => ['(page reloaded)']);
+  }
+  await page.goto(base + 'AdminCategoryView.naver?blogId=' + D.blog, { timeout: 40000 });
+  await page.waitForSelector('#tree', { timeout: 20000 }); await page.waitForTimeout(1000);
+  out.cats = await names(CAT);
+  // ---- 2) 상단 메뉴
+  await page.goto(base + 'MenuUseConfigureView.naver?blogId=' + D.blog, { timeout: 40000 });
+  await page.waitForSelector('#tree', { timeout: 20000 }); await page.waitForTimeout(1200); await quiet();
+  const SEL = 'ul.admin_selected_category li';
+  const picked = () => page.evaluate((q) => [...document.querySelectorAll(q)].map((x) => x.innerText.replace(/[×xX✕]\s*$/, '').trim()), SEL);
+  let tchanged = false;
+  for (const id of D.off) {
+    const r = await page.evaluate((i) => { const c = document.getElementById(i); if (!c || !c.checked) return false; c.click(); return true; }, id);
+    if (r) { tchanged = true; out.log.push('off ' + id); }
+  }
+  for (const c of D.cats) {
+    const cur = await picked();
+    if (cur.some((t) => t.includes(c.name)) || !out.cats.includes(c.name)) continue;
+    if (!(await clickText('#tree li:not(.first-child) span', c.name, 'menu category ' + c.name))) { out.log.push('menu not found ' + c.name); continue; }
+    await page.click('a.btnSelect', { label: 'select for top menu' });
+    await page.waitForTimeout(500); tchanged = true; out.log.push('menu ' + c.name);
+  }
+  out.menu_staged = await picked();
+  if (tchanged) {
+    await page.click('a.submit', { label: 'save top menu' });
+    await page.waitForTimeout(3500);
+    out.alerts_menu = await alerts().catch(() => ['(page reloaded)']);
+  }
+  await page.goto(base + 'MenuUseConfigureView.naver?blogId=' + D.blog, { timeout: 40000 });
+  await page.waitForSelector('#tree', { timeout: 20000 }); await page.waitForTimeout(1000);
+  out.menu = await picked();
+  out.checks = await page.evaluate((ids) => Object.fromEntries(ids.concat(['tagUseYN']).map((i) => [i, !!(document.getElementById(i) || {}).checked])), D.off);
+  out.state = 'done';"""
+        return self.run(self.script("naver blog menu", {"blog": blog_id, "cats": cats, "renames": renames or {}, "off": list(off)}, body), timeout=300)
+
     def naver_draft(self, title, text, html, shot):
         """네이버 블로그 글쓰기 화면을 열어 제목·본문(서식)을 채우고 '저장'(임시저장)까지만 누른다. 발행은 사람이.
         반환: {state: saved|filled|login, title_ok, body_len, shot, url}"""

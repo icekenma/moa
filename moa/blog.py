@@ -215,6 +215,15 @@ def value_in(value, page):
     return bool(words) and sum(1 for w in words if w in page) >= max(1, len(words) // 2)
 
 
+
+# 네이버 블로그 카테고리(= 상단 메뉴 4개): (이름, 네이버 주제분류 번호, 앱의 글 갈래). 수익 순(2026-12-07 사용자와 정함)
+NAVER_MENU = (
+    ("지원금·세금", 33, ("tax", "welfare", "policy")),
+    ("금융·생활비", 33, ("finance", "telecom", "housing")),
+    ("신제품·가격", 30, ("tech", "consumer")),
+    ("생활 이슈", 14, ("transport", "weather", "travel", "other")),
+)
+
 class Blog:
     def __init__(self, rt, data_dir=None, http=None):
         self.rt = rt
@@ -672,6 +681,18 @@ class Blog:
             return self.ego.peek(url)
         except Exception as e:
             raise ValueError(f"Ego Lite 읽기 실패: {e}")
+
+    def naver_menu(self, blog_id, renames=None):
+        """네이버 블로그 카테고리·상단 메뉴를 NAVER_MENU대로 맞춘다(만들기·이름 바꾸기·상단 지정만, 지우지 않음). 사용자가 누를 때만."""
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9_-]{3,30}", str(blog_id or "")):
+            raise ValueError("네이버 블로그 아이디를 확인해 주세요")
+        if not self.ego.ready():
+            raise ValueError("Ego Lite와 연결되지 않았어요")
+        try:
+            return self.ego.naver_menu(blog_id, [{"name": n, "seq": q} for n, q, _ in NAVER_MENU], renames or {})
+        except Exception as e:
+            raise ValueError(f"Ego Lite 작업 실패: {e}")
 
     def ego_test(self):
         st = self.ego.status(fresh=True)

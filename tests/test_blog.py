@@ -420,3 +420,25 @@ def test_naver_publish_only_after_approval_with_caps_and_subcategory(env):
     extra = rt.db.x("INSERT INTO bl_posts(issue_id,keyword,title,content,html,research,chk,level,status,created,updated,naver) SELECT issue_id,keyword,title||'z',content,html,research,chk,level,'published',created,updated,? FROM bl_posts WHERE id=?",
                     (json.dumps({**nvj, "title": "다른 제목", "warn": [], "posted": None}, ensure_ascii=False), p1))
     assert "상한" in b.naver_want(extra)["msg"]
+
+
+def test_number_check_accepts_source_pages_and_simple_sums(env):
+    """숫자 검사(v5.90): 열어 본 출처 페이지에 있거나 근거 숫자 둘을 더하고 뺀 값은 통과. 그래도 남으면 사람이 확인해야 네이버에 올라간다."""
+    rt, _ = env
+    b = rt.blog
+    res = {"summary": "", "unknowns": [], "facts": [{"claim": "시간급 10,700원, 올해보다 380원 올랐다", "value": "10,700원"}], "pages": ["수습은 9,630원까지"]}
+    assert b._num_warn("올해까지는 10,320원, 내년은 10,700원, 수습 9,630원", res) == []      # 10700-380, 페이지의 9630
+    assert b._num_warn("갑자기 12,345원", res) == ["12345"]
+    rt.db.set_setting("blog_naver", {"blog": "me", "cats": {}})
+    b.save_cfg({"ego": False})
+    nvj = {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
+           "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청", "근거 없는 숫자 98,765원"]}], "faq": [{"q": "언제부터?", "a": "15일부터"}], "tags": ["신청"]}
+    pid = flow(rt, naver=nvj)[0]
+    assert "네이버는 못 올렸어요" in b.approve(pid)["msg"]
+    nv = json.loads(b.post_row(pid)["naver"])
+    assert nv["warn"] == ["98765"]
+    b.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    with pytest.raises(ValueError):
+        b.naver_want(pid)                                   # 그냥은 안 올라간다
+    assert "msg" in b.naver_want(pid, ack=True)            # 사람이 숫자를 확인했다고 하면 줄을 선다
+    assert json.loads(b.post_row(pid)["naver"]).get("want")

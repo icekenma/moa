@@ -148,7 +148,7 @@
         <div class="bl-row"><button type="button" class="bl-btn main" data-approve>${nvGo(p) ? "승인하고 네이버에 발행" : B.v && B.v.cfg.target === "blogger" ? "승인하고 발행" : "승인(테스트 저장)"}</button>
         <button type="button" class="bl-btn" data-rewrite>다시 쓰기 요청</button><button type="button" class="bl-btn ghost" data-reject>반려</button></div>
         ${nvGo(p) ? `<p class="bl-sub">승인하면 아래 '네이버에 올라갈 모습' 그대로 노트북의 Ego Lite가 네이버 블로그에 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.</p>`
-          : p.naver_full && p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">네이버판에 근거를 확인할 숫자가 있어 자동 발행하지 않아요: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}</section>` : ""}
+          : p.naver_full && p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">네이버판에 근거 자료에서 못 찾은 숫자가 있어요: ${esc(p.naver_full.warn.join(", "))}. 승인한 뒤 아래 '숫자 확인하고 발행'으로 올려요</p>` : ""}</section>` : ""}
       ${editable ? nvPrev(p) : ""}
       ${pub && p.target === "local" && B.v && B.v.conn.blogger ? `<section class="bl-card"><h2>원본 블로그로 다시 보내기</h2><p class="bl-sub">테스트 저장으로 나간 글이에요. 연결한 블로그스팟에 올릴 수 있어요.</p><button type="button" class="bl-btn main" data-republish>블로그스팟에 발행</button></section>` : ""}
       ${pub ? `<section class="bl-card"><h2>다른 채널</h2>
@@ -213,7 +213,7 @@
       <div class="bl-row"><button type="button" class="bl-btn" data-ncancel>대기 취소</button></div></div>`;
     return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${e.state === "dry" ? pill("직전까지 확인함", "done") : e.state === "publish_unknown" ? pill("확인 필요", "bad") : ""}</div>
       <p class="bl-sub">${e.msg && ["dry", "publish_unknown", "fail", "filled", "login"].includes(e.state) ? esc(e.msg) : `누르면 노트북의 Ego Lite가 카테고리·태그·그림까지 넣어 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.`}</p>
-      <div class="bl-row"><button type="button" class="bl-btn main" data-npub ${(n.warn || []).length ? "disabled" : ""}>네이버에 발행</button>
+      <div class="bl-row"><button type="button" class="bl-btn main" data-npub>${(n.warn || []).length ? "숫자 확인하고 발행" : "네이버에 발행"}</button>
         <button type="button" class="bl-btn" data-ndry ${on ? "" : "disabled"}>올리기 직전까지만 해 보기</button>
         ${e.shot ? `<button type="button" class="bl-btn" data-nshot>채운 화면 보기</button>` : ""}</div></div>`;
   }
@@ -418,8 +418,9 @@
       return copyRich(B.post.naver_html, B.post.naver_text, "본문을 서식째 복사했어요. 스마트에디터에 붙여 넣어 주세요");
     }
     if ((b = t("[data-npub]"))) {
-      if (!confirm("이 글을 네이버 블로그에 발행할까요? 발행하면 바로 공개돼요.")) return;
-      b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_publish`)); toast(r.msg); return; }
+      const w = (B.post.naver_full.warn || []).join(", ");
+      if (!confirm(w ? `근거 자료에서 찾지 못한 숫자가 있어요: ${w}\n이 숫자가 맞는지 확인했다면 발행할까요? 발행하면 바로 공개돼요.` : "이 글을 네이버 블로그에 발행할까요? 발행하면 바로 공개돼요.")) return;
+      b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_publish`, { ack: !!w })); toast(r.msg); return; }
     if ((b = t("[data-ndry]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_dry`)); toast(r.msg); return; }
     if ((b = t("[data-ncancel]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_cancel`), "대기를 취소했어요"); return; }
     if ((b = t("[data-negov]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_ego`)); toast(r.msg); return; }

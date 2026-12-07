@@ -890,15 +890,17 @@ class Blog:
         ts = [str((json.loads(r["naver"]) or {}).get("posted") or "") for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'")]
         return max([t for t in ts if t], default="")
 
-    def naver_want(self, pid, dry=False):
-        """사용자가 '네이버에 발행'을 눌렀다(승인). 줄을 세우고, 지금 올릴 수 있으면 바로 시작한다."""
+    def naver_want(self, pid, dry=False, ack=False):
+        """사용자가 '네이버에 발행'을 눌렀다(승인). 줄을 세우고, 지금 올릴 수 있으면 바로 시작한다.
+        ack: 확인할 숫자가 남았지만 사람이 그 숫자를 보고 그대로 올리겠다고 한 경우."""
+        self._renum(pid)
         p = self.post_row(pid)
         nv = json.loads(p["naver"] or "null")
         if not nv:
             raise ValueError("네이버판이 아직 없어요")
         if nv.get("posted") and not dry:
             raise ValueError("이미 네이버에 올린 글이에요")
-        if nv.get("warn") and not dry:
+        if nv.get("warn") and not dry and not ack:
             raise ValueError(f"근거를 확인할 숫자가 있어요({', '.join(nv['warn'])}). 다시 쓰기를 요청하거나 직접 고쳐 올려 주세요")
         if not (self.db.get_setting("blog_naver") or {}).get("blog"):
             raise ValueError("네이버 블로그 아이디를 아직 몰라요. 채널 탭에서 '네이버 메뉴 맞추기'를 한 번 해 주세요")
@@ -1053,8 +1055,32 @@ class Blog:
         corpus = " ".join([res.get("summary", ""), *res.get("unknowns", []), *[f"{f['claim']} {f['value']}" for f in res["facts"]]])
         y = _now().year
         ok = self._nums(corpus) | {str(y - 1), str(y), str(y + 1)}
+        ok |= self._nums(" ".join(res.get("pages") or []))          # 실제로 열어 본 출처 페이지에 있는 숫자
+        ints = sorted({int(n) for n in ok if n.isdigit() and len(n) <= 12})[:150]
+        ok |= {str(v) for i, x in enumerate(ints) for z in ints[i + 1:] for v in (x + z, z - x)}   # 근거 숫자 둘을 더하거나 뺀 값(작년 금액 = 올해 - 인상분)
         digits = re.sub(r"[,\s]", "", corpus)
         return sorted(n for n in self._nums(text) if n not in ok and n not in digits)
+
+    @staticmethod
+    def _naver_text(nv):
+        return " ".join([str(nv.get("title", "")), *map(str, nv.get("intro") or []), *[" ".join(x.get("lines") or []) for x in nv.get("sections") or []],
+                         *[f"{x.get('q', '')} {x.get('a', '')}" for x in nv.get("faq") or []]])
+
+    def _renum(self, pid):
+        """숫자 검사 규칙이 바뀌었을 때, 예전에 걸린 글을 지금 규칙으로 다시 본다(걸린 글만)."""
+        p = self.post_row(pid)
+        res, chk, nv = json.loads(p["research"] or "{}"), json.loads(p["chk"] or "{}"), json.loads(p["naver"] or "null")
+        if not res.get("facts"):
+            return
+        if any(f.get("code") == "numbers" for f in chk.get("flags", [])) and p["status"] != "publishing":
+            new = self.check(json.loads(p["content"]), res, exclude=p["id"])
+            if new != chk:
+                self.db.x("UPDATE bl_posts SET chk=?, level=? WHERE id=?", (json.dumps(new, ensure_ascii=False), new["level"], p["id"]))
+        if nv and nv.get("warn") and not nv.get("posted"):
+            w = self._num_warn(self._naver_text(nv), res)
+            if w != nv["warn"]:
+                nv["warn"] = w
+                self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), p["id"]))
 
     def check(self, c, res, exclude=None):
         flags = []
@@ -1464,6 +1490,7 @@ class Blog:
                          "ego": self.ego_status()}}
 
     def detail(self, pid):
+        self._renum(pid)
         p = self.post_row(pid)
         out = self._post_lite(p)
         iss = self.db.one("SELECT title, source, traffic, fetched FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}

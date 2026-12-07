@@ -7,7 +7,7 @@ from html import escape
 INK, MUTED, LINE, PANEL, ACCENT = "#1d2a36", "#5d6b78", "#dbe2e9", "#f2f6f9", "#0b6e79"
 WARN_BG, WARN_LINE = "#fff7e8", "#efd6a6"
 STEP_HINT = re.compile(r"방법|순서|단계|절차|하는 법")
-DISCLOSURE = "이 글은 AI 도구로 공식 자료와 보도를 정리한 뒤, 게시 전 사람이 검토했습니다. 최신 내용은 출처 원문을 함께 확인하세요."
+DISCLOSURE = "이 글은 작성일 기준 내용입니다. 최신 내용은 공식 안내를 함께 확인하세요."   # AI 표기는 의무가 아니라 뺐다(사용자 결정 2026-12-07)
 
 
 def t(text):

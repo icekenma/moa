@@ -78,7 +78,7 @@ class EgoLite:
                 try:
                     out = self._exec(p, f'console.log("{MARK}" + JSON.stringify({{ok: true}}));', 40)
                     ok = MARK in out
-                    st = {"installed": True, "ready": ok, "path": p, "msg": "준비됨" if ok else "Ego Lite가 응답하지 않아요. 앱을 켜 두세요"}
+                    st = {"installed": True, "ready": ok, "path": p, "msg": "준비됨" if ok else ("Ego Lite가 응답하지 않아요. 앱을 켜 두세요" + (f" (ego-browser 출력: {self.last_out[-160:]})" if getattr(self, "last_out", "") else " (ego-browser 출력 없음)"))}
                 except Exception as e:
                     st = {"installed": True, "ready": False, "path": p, "msg": f"Ego Lite를 켜 주세요({str(e)[:80]})"}
         st["at"] = datetime.now().isoformat(timespec="seconds")
@@ -93,23 +93,34 @@ class EgoLite:
 
     # ---------- 실행 ----------
     def _exec(self, exe, js, timeout):
+        """작업을 돌리고 stdout+stderr 글을 돌려준다. 먼저 표준입력으로 넘기고(맥·Git Bash 방식),
+        결과 표시가 없으면 윈도 cmd 방식 `ego-browser nodejs -e "<코드>"`로 한 번 더 돌린다(2026-12-07: 윈도에서
+        표준입력 방식이 아무것도 찍지 않아 '응답하지 않아요'로 보였다. 공식 윈도 안내는 -e 방식)."""
         os.makedirs(self.dir, exist_ok=True)
         fn = os.path.join(self.dir, f"task-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}-{threading.get_ident() % 10000}.mjs")
         with open(fn, "w", encoding="utf-8") as f:
             f.write(js)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             with open(fn, "rb") as fin:
-                r = subprocess.run([exe, "nodejs"], stdin=fin, capture_output=True, timeout=timeout,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                r = subprocess.run([exe, "nodejs"], stdin=fin, capture_output=True, timeout=timeout, creationflags=flags)
+            out = (r.stdout or b"").decode("utf-8", "replace") + "\n" + (r.stderr or b"").decode("utf-8", "replace")
+            if MARK not in out:
+                # 코드를 명령줄에 통째로 넣으면 cmd가 따옴표·특수문자를 깨뜨리니, 작업 파일을 불러오는 한 줄만 넘긴다(도우미 함수는 전역이라 보인다)
+                url = "file:///" + os.path.abspath(fn).replace("\\", "/").lstrip("/")
+                r2 = subprocess.run([exe, "nodejs", "-e", f"await import('{url}')"], stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=timeout, creationflags=flags)
+                out2 = (r2.stdout or b"").decode("utf-8", "replace") + "\n" + (r2.stderr or b"").decode("utf-8", "replace")
+                if MARK in out2 or not out.strip():
+                    r, out = r2, out2
         finally:
             try:
                 os.remove(fn)
             except OSError:
                 pass
-        out = (r.stdout or b"").decode("utf-8", "replace")
-        err = (r.stderr or b"").decode("utf-8", "replace")
         if r.returncode and MARK not in out:
-            raise EgoError((err or out).strip()[-300:] or f"ego-browser 종료 코드 {r.returncode}")
+            raise EgoError(out.strip()[-300:] or f"ego-browser 종료 코드 {r.returncode}")
+        self.last_out = out.strip()[-300:]
         return out
 
     def run(self, js, timeout=180):

@@ -670,15 +670,16 @@ class Blog:
     def _ego_use(self):
         return bool(self.cfg()["ego"]) and self.ego.ready()
 
-    def ego_peek(self, url):
-        """네이버 블로그 관리 화면 구조 읽기(읽기만, 네이버 블로그 주소만)."""
+    def ego_peek(self, url, steps=None, n=None):
+        """네이버 블로그 화면 구조 읽기(자동화를 짜고 고칠 때 쓴다. 네이버 블로그 주소만). 화면 사진은 ego/peek.png."""
         from urllib.parse import urlparse
         if urlparse(str(url or "")).hostname not in ("admin.blog.naver.com", "blog.naver.com", "m.blog.naver.com"):
             raise ValueError("네이버 블로그 주소만 읽을 수 있어요")
         if not self.ego.ready():
             raise ValueError("Ego Lite와 연결되지 않았어요")
+        os.makedirs(self.ego.dir, exist_ok=True)
         try:
-            return self.ego.peek(url)
+            return self.ego.peek(url, int(n or 60000), [x for x in (steps or []) if isinstance(x, dict)][:30], os.path.join(self.ego.dir, "peek.png"))
         except Exception as e:
             raise ValueError(f"Ego Lite 읽기 실패: {e}")
 

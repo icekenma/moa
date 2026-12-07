@@ -193,20 +193,41 @@ class EgoLite:
   out.keep = ['p1'];"""
         return self.run(self.script(name, {"url": url}, body), timeout=60)
 
-    def peek(self, url, n=60000):
-        """읽기만: 주소를 열어 접근성 스냅샷·iframe 주소·HTML 앞부분을 돌려준다(네이버 관리 화면 자동화를 짜기 전에 구조를 보려고)."""
-        body = """
+    def peek(self, url, n=60000, steps=None, shot=None):
+        """화면 구조 읽기(자동화를 짜기 전에): 주소를 열어 접근성 스냅샷·iframe 주소·HTML 앞부분을 돌려준다.
+        steps(있으면 차례로): {"frame": css}=그 iframe 주소로 들어가기, {"click": css}, {"text": "단추 글자"}=그 글자의 단추 누르기,
+        {"wait": ms}, {"html": css}=그 요소들의 HTML을 out.parts에, {"js": 식}=페이지에서 계산한 값을 out.parts에. shot=화면 사진 저장 경로."""
+        body = r"""
   await page.goto(D.url, { timeout: 40000 });
   try { await page.waitForLoadState('load', { timeout: 15000 }); } catch (e) {}
   await page.waitForTimeout(1500);
+  out.parts = []; out.steps = [];
+  await page.evaluate(() => { window.__al = []; window.alert = (m) => { window.__al.push(String(m)); }; window.confirm = (m) => { window.__al.push('confirm: ' + m); return false; }; });
+  for (const s of (D.steps || [])) {
+    try {
+      if (s.frame) { const src = await page.evaluate((q) => { const f = document.querySelector(q); return f ? f.src : ''; }, s.frame);
+        if (src) { await page.goto(src, { timeout: 40000 }); await page.waitForTimeout(2500); } out.steps.push('frame ' + (src || 'none')); }
+      else if (s.click) { const r = await page.evaluate((q) => { const el = [...document.querySelectorAll(q)].find((x) => x.offsetParent); if (!el) return null; el.scrollIntoView({ block: 'center' });
+          const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, s.click);
+        if (r) await page.mouse.click(r.x, r.y, { label: 'probe click' }); out.steps.push('click ' + s.click + (r ? ' ok' : ' none')); await page.waitForTimeout(900); }
+      else if (s.text) { const r = await page.evaluate((t) => { const el = [...document.querySelectorAll('button,a,[role=button]')].find((x) => x.offsetParent && (x.innerText || '').trim() === t); if (!el) return null;
+          el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, s.text);
+        if (r) await page.mouse.click(r.x, r.y, { label: 'probe click' }); out.steps.push('text ' + s.text + (r ? ' ok' : ' none')); await page.waitForTimeout(900); }
+      else if (s.wait) { await page.waitForTimeout(Math.min(Number(s.wait) || 0, 15000)); }
+      else if (s.html) { out.parts.push({ q: s.html, html: await page.evaluate(([q, n]) => [...document.querySelectorAll(q)].slice(0, 6).map((x) => x.outerHTML.slice(0, n)), [s.html, s.n || 6000]) }); }
+      else if (s.js) { out.parts.push({ js: s.js, val: await page.evaluate((src) => { try { return JSON.parse(JSON.stringify(eval(src))); } catch (e) { return 'ERR ' + e; } }, s.js) }); }
+    } catch (e) { out.steps.push('ERR ' + String((e && e.message) || e).slice(0, 160)); }
+  }
   out.url = await page.url();
+  out.alerts = await page.evaluate(() => window.__al || []).catch(() => []);
   try { out.snap = String(await page.snapshot()).slice(0, D.n); } catch (e) { out.snap_err = String(e).slice(0, 200); }
   out.dom = await page.evaluate((n) => ({
     title: document.title,
     frames: [...document.querySelectorAll('iframe,frame')].map((f) => ({ id: f.id, name: f.name, src: f.src })),
     html: document.documentElement.outerHTML.slice(0, n),
-  }), D.n);"""
-        return self.run(self.script("woosuk world peek", {"url": url, "n": n}, body), timeout=90)
+  }), D.n);
+  if (D.shot) { try { out.shot = await page.screenshot({ path: D.shot }); } catch (e) { out.shot_err = String(e).slice(0, 160); } }"""
+        return self.run(self.script("woosuk world peek", {"url": url, "n": n, "steps": steps or [], "shot": (shot or "").replace("\\", "/")}, body), timeout=150)
 
     def naver_menu(self, blog_id, cats, renames=None, off=("prologueUseYN", "mapviewUseYN", "libraryUseYN", "memologUseYN")):
         """네이버 블로그 관리 화면에서 카테고리를 만들고(있으면 그대로) 상단 메뉴에 올린다. 지우는 일은 하지 않는다.

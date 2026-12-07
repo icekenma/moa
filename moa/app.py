@@ -1720,7 +1720,15 @@ def create_app(rt, updater=None):
 
     @app.post("/api/blog/ego/peek")
     def blog_ego_peek():
-        return _blog(lambda: rt.blog.ego_peek(body().get("url")))
+        d = body()
+        return _blog(lambda: rt.blog.ego_peek(d.get("url"), d.get("steps"), d.get("n")))
+
+    @app.get("/api/blog/ego/peek.png")
+    def blog_ego_peek_png():
+        f = os.path.join(rt.blog.ego.dir, "peek.png")
+        if not os.path.isfile(f):
+            return jsonify(error="화면 사진이 없어요"), 404
+        return send_from_directory(os.path.dirname(f), os.path.basename(f), max_age=0)
 
     @app.post("/api/blog/ego/test")
     def blog_ego_test():

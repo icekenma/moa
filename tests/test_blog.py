@@ -626,3 +626,32 @@ def test_naver_view_stats_daily_gain_and_post_match(env):
     p1 = flow(rt)[0]
     rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps({"title": "n", "posted": "2026-12-06T10:00:00", "url": "https://blog.naver.com/myblog/222222222222"}), p1))
     assert st.by_pid()[p1]["views"] == 4
+
+
+def test_naver_stat_pages_are_stored_per_day(env):
+    """통계 화면 자료(v6.11): 유입 경로·검색어·성별연령·기기·글별 하루 조회를 날짜별로 적고, 지난 날의 하루 조회수도 맞춘다."""
+    from moa import blog_stats as BS
+    rt, _ = env
+    st = rt.blog.stats
+    pack = lambda lst: json.dumps({"statusCode": 200, "result": {"statDataList": lst}})      # noqa: E731
+    rows = lambda i, **c: {"dataId": i, "data": {"columnInfo": list(c), "rows": c}}           # noqa: E731
+    today, yest = B._now().strftime("%Y-%m-%d"), (B._now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    daily = pack([rows("cv", date=[today, yest], cv=[16, 3], cv_p=[100, 0]),
+                  {"dataId": "dashboard", "data": {"value": {"dailyCv": 16, "dailyLike": 1, "dailyComment": 0, "dailyRelationDelta": -1}}},
+                  rows("rankCv", date=[today], uri=["http://blog.naver.com/me/224507640220"], cv=[10], rank=[1], title=["청약"], createDate=[""]),
+                  rows("refererTotal", date=[today, today], referrerDomain=["네이버 블로그_모바일", "네이버 통합검색_PC"], referrerSearchEngine=["0", "1"], cv=[4, 2], cv_p=[66, 33]),
+                  rows("refererDetail", date=[today], referrerUrl=["https://m.blog.naver.com/a/1"], cv=[2], cv_p=[100])])
+    search = pack([rows("refererSearch", date=[today], searchQuery=["반포124"], cv=[1], cv_p=[100]), rows("refererDetail", date=[today], referrerUrl=["https://search.naver.com/x"], cv=[1])])
+    demo = pack([rows("demo", age=["total", "05"], m=[6, 4], f=[3, 1], m_p=[0, 0], f_p=[0, 0])])
+    device = pack([rows("device", pc=[6], mobile=[10], pc_p=[37.5], mobile_p=[62.5]), rows("demo", age=["total"], m=[5], f=[3])])
+    uv = pack([rows("uv", date=[yest], total=[2], etc=[2], friend=[0], follow=[0])])
+    asked = {}
+    rt.blog.ego.naver_stat_api = lambda bid, paths: asked.update(paths) or {"data": {"daily": daily, "search": search, "demo": demo, "device": device, "uv": uv, "y_daily": "깨진 답"}}
+    st.pull_days("me")
+    assert "y_daily" in asked and all(v.startswith("/api/blog/") for v in asked.values())
+    d = st._day(today)
+    assert d["cv"] == 16 and d["rel"] == -1 and d["ref"][1] == {"name": "네이버 통합검색_PC", "search": True, "cv": 2} and d["q"] == [{"q": "반포124", "cv": 1}]
+    assert d["rank"][0]["no"] == "224507640220" and d["ref_urls"][0]["url"].startswith("https://m.blog") and d["demo"][1] == {"age": "05", "m": 4, "f": 1}
+    assert d["device"] == {"pc": 6, "mobile": 10} and d["final"] is False
+    assert st._day(yest) == {"cv": 3, "final": True, "uv": 2}                      # 어제는 합계만(자세한 답이 깨져 있었다)
+    assert BS.stat_sets("x") == {} and [x["day"] for x in st.view()["nd"]] == [yest, today]

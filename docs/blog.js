@@ -416,37 +416,78 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${rec ? `<ul class="bl-own-list">${rec}</ul>` : ""}</section>`;
   }
 
-  // ---------- 통계(v6.10): 네이버 글마다 조회수, 날마다 늘어난 조회 ----------
+  // ---------- 통계(v6.10~): 요약 · 글 · 유입 · 방문자 ----------
   function stats() {
-    const s = B.st || {}, T = s.total, nf = (x) => Number(x || 0).toLocaleString("ko-KR"), last = s.last || {};
+    const s = B.st || {}, T = s.total, nf = (x) => Number(x || 0).toLocaleString("ko-KR"), last = s.last || {}, nd = s.nd || [];
+    const tab = B.stab || "sum", per = B.stp || 7;
     const upd = last.at ? `${md(last.at)} ${hm(last.at)} 읽음` : "아직 읽지 않음";
-    const foot = `<section class="bl-card"><div class="bl-st-foot"><p class="bl-sub">${upd}${last.via ? ` · ${esc(last.via)}` : ""}. 하루 서너 번 자동으로 읽어요.${last.error ? `<br><span class="bl-err">${esc(last.error)}</span>` : ""}</p>
+    const foot = `<section class="bl-card"><div class="bl-st-foot"><p class="bl-sub">${upd}. 하루 서너 번 자동으로 읽어요.${last.error ? `<br><span class="bl-err">${esc(last.error)}</span>` : ""}${last.more ? `<br><span class="bl-err">유입·방문자: ${esc(last.more)}</span>` : ""}</p>
         <button type="button" class="bl-btn" data-stpull>지금 읽기</button></div>
         <a class="bl-link" href="#blog/guide">운영 가이드 보기</a></section>`;
-    if (!T) return `<section class="bl-card"><h2>네이버 조회수</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 탭에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
-    const D = s.daily || [], mx = Math.max(1, ...D.map((d) => d.views)), pmx = Math.max(1, ...s.posts.map((p) => p.views)), cmx = Math.max(1, ...s.cats.map((c) => c.avg));
-    const best = s.posts[0];
-    return `<section class="bl-st-hero">
-        <p class="bl-st-k">오늘 늘어난 네이버 조회</p>
-        <p class="bl-st-n">${T.d1 == null ? "–" : "+" + nf(T.d1)}</p>
-        <p class="bl-st-s">${T.d1 == null ? "오늘부터 적기 시작했어요. 늘어난 조회는 내일부터 보여요." : `최근 7일 +${nf(T.d7)}`}</p>
-        ${D.length ? `<div class="bl-st-bars" role="img" aria-label="날마다 늘어난 조회">${D.map((d) => `<i style="--h:${Math.max(4, Math.round(d.views / mx * 100))}%" title="${d.day} +${d.views}"><em>${d.views || ""}</em><span>${d.day.slice(8)}</span></i>`).join("")}</div>` : ""}
+    if (!T) return `<section class="bl-card"><h2>네이버 통계</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수와 유입 경로를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 탭에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
+    const seg = `<div class="bl-seg bl-st-seg" role="group" aria-label="통계 갈래">${[["sum", "요약"], ["posts", "글"], ["in", "유입"], ["who", "방문자"]].map(([k, l]) => `<button type="button" data-stab="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>`;
+    const pick = `<div class="bl-st-per" role="group" aria-label="기간">${[[1, "오늘"], [7, "7일"], [30, "30일"]].map(([k, l]) => `<button type="button" data-stp="${k}" aria-pressed="${per === k}">${l}</button>`).join("")}</div>`;
+    const days = nd.slice(-per), sum = (k) => days.reduce((a, d) => a + (d[k] || 0), 0);
+    const merge = (key, id) => { const m = new Map(); for (const d of days) for (const r of d[key] || []) { const o = m.get(r[id]) || { ...r, cv: 0 }; o.cv += r.cv; m.set(r[id], o); } return [...m.values()].sort((a, b) => b.cv - a.cv); };
+    const refs = merge("ref", "name"), qs = merge("q", "q"), urls = merge("ref_urls", "url");
+    const refAll = refs.reduce((a, r) => a + r.cv, 0), refSearch = refs.filter((r) => r.search).reduce((a, r) => a + r.cv, 0);
+    const share = refAll ? Math.round(refSearch / refAll * 100) : null;
+    const bar = (rows, name, cls) => { const mx = Math.max(1, ...rows.map((r) => r.cv)); return `<ul class="bl-st-rows">${rows.map((r) => `<li class="${cls ? cls(r) : ""}"><span>${name(r)}</span><i style="--w:${Math.round(r.cv / mx * 100)}%"></i><b>${nf(r.cv)}</b></li>`).join("")}</ul>`; };
+    const none = (t) => `<p class="bl-sub">${t}</p>`;
+    let body = "";
+    if (tab === "sum") {
+      const D = s.daily || [], mx = Math.max(1, ...D.map((d) => d.views)), best = s.posts[0], q7 = (() => { const m = new Map(); for (const d of nd.slice(-7)) for (const r of d.q || []) m.set(r.q, (m.get(r.q) || 0) + r.cv); return [...m.entries()].sort((a, b) => b[1] - a[1])[0]; })();
+      const r7 = (() => { let a = 0, b = 0; for (const d of nd.slice(-7)) for (const r of d.ref || []) { a += r.cv; if (r.search) b += r.cv; } return a ? Math.round(b / a * 100) : null; })();
+      body = `<section class="bl-st-hero">
+        <p class="bl-st-k">오늘 네이버 조회</p>
+        <p class="bl-st-n">${T.d1 == null ? "–" : nf(T.d1)}</p>
+        <p class="bl-st-s">${T.d1 == null ? "오늘부터 적기 시작했어요. 내일부터 보여요." : `최근 7일 ${nf(T.d7)}회${r7 != null ? ` · 검색으로 들어온 비율 ${r7}%` : ""}`}</p>
+        ${D.length ? `<div class="bl-st-bars" role="img" aria-label="날마다 조회수">${D.map((d) => `<i style="--h:${Math.max(3, Math.round(d.views / mx * 100))}%" title="${d.day} ${d.views}"><em>${d.views || ""}</em><span>${d.day.slice(8)}</span></i>`).join("")}</div>` : ""}
         <dl class="bl-st-sum"><div><dt>누적 조회</dt><dd>${nf(T.views)}</dd></div><div><dt>올린 글</dt><dd>${nf(T.posts)}</dd></div><div><dt>글당 평균</dt><dd>${T.avg}</dd></div></dl>
       </section>
-      ${best && best.views ? `<section class="bl-card"><h2>눈여겨볼 것</h2><ul class="bl-st-note">
-        <li>가장 많이 본 글은 <b>${esc(best.title)}</b> (${nf(best.views)}회)</li>
-        ${s.cats.length > 1 ? `<li>글당 조회가 가장 높은 갈래는 <b>${esc(s.cats[0].name)}</b> (평균 ${s.cats[0].avg}회)</li>` : ""}
-        ${T.zero ? `<li>아직 조회가 0인 글 ${T.zero}개</li>` : ""}</ul></section>` : ""}
-      <section class="bl-card"><h2>글마다 조회수 <small>많이 본 순 · ${T.posts}개</small></h2>
-        <ol class="bl-st-posts">${s.posts.map((p) => `<li style="--w:${(p.views / pmx).toFixed(3)}">
+      <section class="bl-card"><h2>눈여겨볼 것</h2><ul class="bl-st-note">
+        ${best && best.views ? `<li>가장 많이 본 글은 <b>${esc(best.title)}</b> (${nf(best.views)}회)</li>` : "<li>아직 조회가 잡힌 글이 없어요</li>"}
+        ${r7 != null ? `<li>최근 7일 유입의 <b>${r7}%</b>가 검색에서 왔어요${r7 < 30 ? " — 아직 검색에 덜 잡혀 있어요" : ""}</li>` : ""}
+        ${q7 ? `<li>가장 많이 들어온 검색어는 <b>${esc(q7[0])}</b> (${q7[1]}회)</li>` : ""}
+        ${s.cats.length > 1 && s.cats[0].avg ? `<li>글당 조회가 가장 높은 갈래는 <b>${esc(s.cats[0].name)}</b> (평균 ${s.cats[0].avg}회)</li>` : ""}
+        ${T.zero ? `<li>아직 조회가 0인 글 ${T.zero}개</li>` : ""}</ul></section>
+      <section class="bl-card"><h2>갈래마다 <small>글당 평균 조회</small></h2>
+        ${bar(s.cats.map((c) => ({ ...c, cv: c.avg })), (c) => `${esc(c.name)}<small>${c.posts}개 · 모두 ${nf(c.views)}회</small>`)}</section>
+      ${s.google ? `<section class="bl-card"><h2>구글 검색 <small>블로그스팟 · 최근 28일</small></h2>
+        <dl class="bl-st-sum light"><div><dt>클릭</dt><dd>${nf(s.google.clicks)}</dd></div><div><dt>노출</dt><dd>${nf(s.google.impr)}</dd></div><div><dt>글</dt><dd>${nf(s.google.posts)}</dd></div></dl></section>` : ""}`;
+    } else if (tab === "posts") {
+      const by = B.stsort || "views", list = [...s.posts].sort((a, b) => (b[by] || 0) - (a[by] || 0) || b.views - a.views), pmx = Math.max(1, ...list.map((p) => p[by] || 0));
+      body = `<section class="bl-card"><h2>글마다 조회수 <small>${T.posts}개</small></h2>
+        <div class="bl-st-per" role="group" aria-label="차례">${[["views", "누적 순"], ["d1", "오늘 순"]].map(([k, l]) => `<button type="button" data-stsort="${k}" aria-pressed="${by === k}">${l}</button>`).join("")}</div>
+        <ol class="bl-st-posts">${list.map((p) => `<li style="--w:${((p[by] || 0) / pmx).toFixed(3)}">
           <a href="${p.pid ? `#blog/post?id=${p.pid}` : esc(p.url)}" ${p.pid ? "" : 'target="_blank" rel="noopener"'}><b>${esc(p.title)}</b>
           <small>${esc((p.added || "").slice(5).replace("-", "/"))} · ${esc(p.cat || "기타")}${p.likes ? ` · 공감 ${p.likes}` : ""}${p.comments ? ` · 댓글 ${p.comments}` : ""}</small></a>
-          <span class="bl-st-v"><b>${nf(p.views)}</b>${p.d1 ? `<em>+${nf(p.d1)}</em>` : ""}</span></li>`).join("")}</ol></section>
-      <section class="bl-card"><h2>갈래마다 <small>글당 평균 조회</small></h2>
-        <ul class="bl-st-cats">${s.cats.map((c) => `<li><span>${esc(c.name)}<small>${c.posts}개 · 모두 ${nf(c.views)}회</small></span><i style="--w:${Math.round(c.avg / cmx * 100)}%"></i><b>${c.avg}</b></li>`).join("")}</ul></section>
-      ${s.google ? `<section class="bl-card"><h2>구글 검색 <small>블로그스팟 · 최근 28일</small></h2>
-        <dl class="bl-st-sum light"><div><dt>클릭</dt><dd>${nf(s.google.clicks)}</dd></div><div><dt>노출</dt><dd>${nf(s.google.impr)}</dd></div><div><dt>글</dt><dd>${nf(s.google.posts)}</dd></div></dl></section>` : ""}
-      ${foot}`;
+          <span class="bl-st-v"><b>${nf(p.views)}</b>${p.d1 ? `<em>오늘 ${nf(p.d1)}</em>` : ""}</span></li>`).join("")}</ol></section>`;
+    } else if (tab === "in") {
+      body = `${pick}
+      <section class="bl-card"><h2>어디서 들어왔나 <small>${per === 1 ? "오늘" : `최근 ${per}일`} · ${nf(refAll)}회</small></h2>
+        ${share != null ? `<div class="bl-st-split" role="img" aria-label="검색 ${share}%"><i style="--w:${share}%"></i></div><p class="bl-st-leg"><span class="s">검색 ${share}%</span><span>그 밖 ${100 - share}%</span></p>` : ""}
+        ${refs.length ? bar(refs.slice(0, 12), (r) => esc(r.name), (r) => (r.search ? "s" : "")) : none("이 기간에 잡힌 유입이 없어요.")}</section>
+      <section class="bl-card"><h2>검색어 <small>네이버 검색으로 들어온 말</small></h2>
+        ${qs.length ? bar(qs.slice(0, 20), (r) => esc(r.q), () => "s") : none("아직 검색어로 들어온 기록이 없어요. 검색에 잡히기 시작하면 여기에 쌓여요.")}</section>
+      ${urls.length ? `<section class="bl-card"><h2>상세 유입 주소 <small>많은 순</small></h2>
+        <ul class="bl-st-urls">${urls.slice(0, 8).map((r) => `<li><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url.replace(/^https?:\/\//, "").slice(0, 70))}</a><b>${nf(r.cv)}</b></li>`).join("")}</ul></section>` : ""}`;
+    } else {
+      const dm = new Map(); for (const d of days) for (const r of d.demo || []) { const o = dm.get(r.age) || { age: r.age, m: 0, f: 0 }; o.m += r.m; o.f += r.f; dm.set(r.age, o); }
+      const tot = dm.get("total") || { m: 0, f: 0 }, ages = [...dm.values()].filter((r) => r.age !== "total" && (r.m + r.f)), amx = Math.max(1, ...ages.map((r) => r.m + r.f));
+      const pc = days.reduce((a, d) => a + ((d.device || {}).pc || 0), 0), mo = days.reduce((a, d) => a + ((d.device || {}).mobile || 0), 0), mp = pc + mo ? Math.round(mo / (pc + mo) * 100) : null;
+      const sex = tot.m + tot.f ? Math.round(tot.m / (tot.m + tot.f) * 100) : null;
+      body = `${pick}
+      <section class="bl-card"><h2>방문 <small>${per === 1 ? "오늘" : `최근 ${per}일`}</small></h2>
+        <dl class="bl-st-sum light four"><div><dt>조회</dt><dd>${nf(sum("cv"))}</dd></div><div><dt>방문자</dt><dd>${days.some((d) => d.uv != null) ? nf(sum("uv")) : "–"}</dd></div><div><dt>공감</dt><dd>${nf(sum("like"))}</dd></div><div><dt>댓글</dt><dd>${nf(sum("comment"))}</dd></div></dl>
+        <p class="bl-sub">방문자 수는 네이버가 하루가 끝난 뒤에 줘서 오늘 치는 빠져 있어요. 이웃 증감 ${days.reduce((a, d) => a + (d.rel || 0), 0)}명.</p></section>
+      <section class="bl-card"><h2>성별 · 나이 <small>조회 기준</small></h2>
+        ${sex != null ? `<div class="bl-st-split" role="img" aria-label="남성 ${sex}%"><i style="--w:${sex}%"></i></div><p class="bl-st-leg"><span class="s">남성 ${sex}%</span><span>여성 ${100 - sex}%</span></p>` : ""}
+        ${ages.length ? `<ul class="bl-st-rows">${ages.map((r) => `<li class="s"><span>${esc((s.ages || {})[r.age] || r.age)}</span><i style="--w:${Math.round((r.m + r.f) / amx * 100)}%"></i><b>${nf(r.m + r.f)}</b></li>`).join("")}</ul>` : none("로그인한 방문자가 아직 적어 나이대가 잡히지 않았어요.")}</section>
+      <section class="bl-card"><h2>기기</h2>
+        ${mp != null ? `<div class="bl-st-split" role="img" aria-label="모바일 ${mp}%"><i style="--w:${mp}%"></i></div><p class="bl-st-leg"><span class="s">모바일 ${mp}% (${nf(mo)})</span><span>PC ${100 - mp}% (${nf(pc)})</span></p>` : none("아직 기록이 없어요.")}</section>`;
+    }
+    return `${seg}${body}${foot}`;
   }
 
   // ---------- 가이드 ----------
@@ -559,6 +600,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       B.nimg = {};
       return void await act(() => api("POST", `/api/blog/post/${B.post.id}/own_photos`, { keep }), "사진을 확정했어요").catch(() => {});
     }
+    if ((b = t("[data-stab]"))) { B.stab = b.dataset.stab; return draw(); }
+    if ((b = t("[data-stp]"))) { B.stp = Number(b.dataset.stp); return draw(); }
+    if ((b = t("[data-stsort]"))) { B.stsort = b.dataset.stsort; return draw(); }
     if ((b = t("[data-stpull]"))) {
       b.disabled = true; b.textContent = "읽는 중…";
       const r = await run(() => api("POST", "/api/blog/stats/pull"), null).catch(() => null);

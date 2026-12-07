@@ -300,6 +300,31 @@ class EgoLite:
   if (st.err) out.error = st.err;"""
         return self.run(self.script("woosuk world blog stats", {"blog": blog_id, "pages": int(pages)}, body), timeout=90)
 
+    def naver_stat_api(self, blog_id, paths):
+        """네이버 블로그 통계 화면(내 로그인)에서 통계 자료를 읽는다(v6.11). paths: {이름: '/api/blog/...'} → out.data {이름: 받은 글자}. 읽기만 한다."""
+        body = r"""
+  await page.goto('https://admin.blog.naver.com/' + D.blog + '/stat/today', { timeout: 40000 });
+  try { await page.waitForLoadState('load', { timeout: 15000 }); } catch (e) {}
+  await page.waitForTimeout(1500);
+  const src = await page.evaluate(() => { const f = document.querySelector('#statmain'); return f ? f.src : ''; });
+  if (!src || src.indexOf('https://blog.stat.naver.com/') !== 0) { out.error = '통계 화면을 열지 못했어요(네이버 로그인 확인)'; return; }
+  await page.goto(src, { timeout: 40000 });
+  await page.waitForTimeout(1500);
+  await page.evaluate((paths) => {
+    window.__sd = { left: Object.keys(paths).length, data: {} };
+    for (const k of Object.keys(paths)) {
+      fetch(paths[k], { credentials: 'include' }).then((r) => r.text()).then((t) => { window.__sd.data[k] = t.slice(0, 80000); })
+        .catch((e) => { window.__sd.data[k] = ''; }).then(() => { window.__sd.left -= 1; });
+    }
+  }, D.paths);
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(500);
+    if (await page.evaluate(() => !!(window.__sd && window.__sd.left <= 0))) break;
+  }
+  out.data = await page.evaluate(() => (window.__sd || {}).data || {});"""
+        paths = {str(k): str(v) for k, v in (paths or {}).items() if str(v).startswith("/api/blog/")}
+        return self.run(self.script("woosuk world blog stat pages", {"blog": blog_id, "paths": paths}, body), timeout=120)
+
     def naver_menu(self, blog_id, cats, renames=None, off=("prologueUseYN", "mapviewUseYN", "libraryUseYN", "memologUseYN")):
         """네이버 블로그 관리 화면에서 카테고리를 만들고(있으면 그대로) 상단 메뉴에 올린다. 지우는 일은 하지 않는다.
         cats: [{name, seq(주제분류 번호, 없으면 0)}] 순서대로. renames: {옛 이름: 새 이름}. off: 끌 메뉴 체크 상자 id.

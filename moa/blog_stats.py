@@ -12,11 +12,33 @@ from html import unescape
 
 PULL_GAP_H = 4
 PAGES = 4                                     # 한 번에 30개씩, 최근 120개까지
+AGES = {"01": "12세 이하", "02": "13~18", "03": "19~24", "04": "25~29", "05": "30~34", "06": "35~39", "07": "40~44", "08": "45~49", "09": "50~54", "10": "55~59", "11": "60세 이상"}
+
+
+def stat_sets(text):
+    """네이버 통계 답 → {자료 이름: 줄 목록(dict) 또는 값}. 모양이 다르면 {}."""
+    try:
+        lst = ((json.loads(text or "") or {}).get("result") or {}).get("statDataList") or []
+    except (ValueError, AttributeError):
+        return {}
+    out = {}
+    for sd in lst:
+        if not isinstance(sd, dict) or not sd.get("dataId"):
+            continue
+        d = sd.get("data") or {}
+        rows = d.get("rows")
+        if isinstance(rows, dict) and rows:
+            n = max((len(v) for v in rows.values() if isinstance(v, list)), default=0)
+            out[sd["dataId"]] = [{k: (v[i] if isinstance(v, list) and i < len(v) else None) for k, v in rows.items()} for i in range(n)]
+        elif "value" in d:
+            out[sd["dataId"]] = d["value"]
+    return out
 
 
 class Stats:
     def __init__(self, blog):
         self.b = blog
+        blog.db.x("CREATE TABLE IF NOT EXISTS bl_nday(day TEXT PRIMARY KEY, data TEXT NOT NULL)")      # 네이버 통계 화면의 하루치(조회·방문자·유입·검색어·성별연령·기기)
         blog.db.x("""CREATE TABLE IF NOT EXISTS bl_nstat(day TEXT NOT NULL, log_no TEXT NOT NULL, title TEXT, cat TEXT, added TEXT,
                      views INTEGER NOT NULL DEFAULT 0, likes INTEGER NOT NULL DEFAULT 0, comments INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, log_no))""")
 
@@ -76,8 +98,88 @@ class Stats:
         for r in rows:
             self.b.db.x("INSERT OR REPLACE INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)",
                         (day, r["log_no"], r["title"], r["cat"], r["added"], r["views"], r["likes"], r["comments"]))
-        self.b.db.set_setting("blog_nstat_last", {"tried": _iso(), "at": _iso(), "n": len(rows), "via": via})
+        more = ""
+        if self.b.ego.ready():                    # 유입 경로·검색어·방문자는 통계 화면에서(내 로그인 필요)
+            try:
+                self.pull_days(bid)
+            except Exception as e:
+                more = str(e)[:120]
+        self.b.db.set_setting("blog_nstat_last", {"tried": _iso(), "at": _iso(), "n": len(rows), "via": via, "more": more})
         return {"n": len(rows), "via": via, "msg": f"글 {len(rows)}개의 조회수를 읽었어요"}
+
+    # ---------- 통계 화면의 하루치(v6.11) ----------
+    def _day(self, day):
+        r = self.b.db.one("SELECT data FROM bl_nday WHERE day=?", (day,))
+        try:
+            return json.loads(r["data"]) if r else {}
+        except ValueError:
+            return {}
+
+    def _save_day(self, day, d):
+        self.b.db.x("INSERT OR REPLACE INTO bl_nday(day, data) VALUES(?,?)", (day, json.dumps(d, ensure_ascii=False)))
+
+    @staticmethod
+    def _int(v):
+        try:
+            return max(0, int(float(v)))
+        except (TypeError, ValueError):
+            return 0
+
+    def _fill(self, day, sets, final):
+        """하루치 자료 묶음(daily·search·demo·device의 답)을 그날 줄에 적는다."""
+        I, d = self._int, self._day(day)
+        dash = sets.get("dashboard") if isinstance(sets.get("dashboard"), dict) else {}
+        if dash:
+            d.update(cv=I(dash.get("dailyCv")), like=I(dash.get("dailyLike")), comment=I(dash.get("dailyComment")))
+            try:
+                d["rel"] = int(dash.get("dailyRelationDelta") or 0)
+            except (TypeError, ValueError):
+                d["rel"] = 0
+        if isinstance(sets.get("refererTotal"), list):
+            d["ref"] = [{"name": str(r.get("referrerDomain"))[:60], "search": str(r.get("referrerSearchEngine")) == "1", "cv": I(r.get("cv"))}
+                        for r in sets["refererTotal"] if r.get("referrerDomain") and I(r.get("cv"))][:30]
+        if isinstance(sets.get("refererDetail"), list) and "refererSearch" not in sets:
+            d["ref_urls"] = [{"url": str(r.get("referrerUrl"))[:300], "cv": I(r.get("cv"))} for r in sets["refererDetail"] if r.get("referrerUrl") and I(r.get("cv"))][:20]
+        if isinstance(sets.get("refererSearch"), list):
+            d["q"] = [{"q": str(r.get("searchQuery"))[:80], "cv": I(r.get("cv"))} for r in sets["refererSearch"] if r.get("searchQuery") and I(r.get("cv"))][:50]
+        if isinstance(sets.get("rankCv"), list):
+            d["rank"] = [{"no": (re.search(r"(\d{9,})", str(r.get("uri") or "")) or [None, ""])[1], "title": str(r.get("title") or "")[:120], "cv": I(r.get("cv"))}
+                         for r in sets["rankCv"] if I(r.get("cv"))][:50]
+        if isinstance(sets.get("demo"), list) and "device" not in sets:
+            d["demo"] = [{"age": str(r.get("age")), "m": I(r.get("m")), "f": I(r.get("f"))} for r in sets["demo"] if r.get("age")]
+        if isinstance(sets.get("device"), list) and sets["device"]:
+            d["device"] = {"pc": I(sets["device"][0].get("pc")), "mobile": I(sets["device"][0].get("mobile"))}
+        d["final"] = bool(final)
+        self._save_day(day, d)
+
+    def pull_days(self, bid):
+        """오늘 치와(아직 마감 전이면) 어제 치 통계 화면 자료를 읽어 적는다. 지난 15일의 하루 조회수·방문자수도 같이 맞춘다."""
+        from .blog import _now
+        D, Y = _now().strftime("%Y-%m-%d"), (_now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        q = lambda path, day, extra="": f"/api/blog/{path}?timeDimension=DATE&startDate={day}{extra}&exclude="      # noqa: E731
+        want = {"daily": q("daily/cv", D), "search": q("user/referer/search", D), "demo": q("user/demoCv", D), "device": q("user/device/mobile", D), "uv": q("visit/uv", D)}
+        if not self._day(Y).get("final"):
+            want.update({"y_daily": q("daily/cv", Y), "y_search": q("user/referer/search", Y), "y_demo": q("user/demoCv", Y), "y_device": q("user/device/mobile", Y)})
+        r = self.b.ego.naver_stat_api(bid, want)
+        if r.get("error"):
+            raise ValueError(r["error"])
+        got = {k: stat_sets(v) for k, v in (r.get("data") or {}).items()}
+        if not got.get("daily"):
+            raise ValueError("통계 화면 자료를 읽지 못했어요")
+        for pre, day, final in (("", D, False), ("y_", Y, True)):
+            if not got.get(pre + "daily"):
+                continue
+            for name in ("daily", "search", "demo", "device"):
+                self._fill(day, got.get(pre + name) or {}, final)
+        for key, col, src in (("cv", "cv", (got["daily"].get("cv") or [])), ("uv", "total", ((got.get("uv") or {}).get("uv") or []))):
+            for row in src if isinstance(src, list) else []:                    # 지난 15일의 하루 합계(네이버가 센 값)
+                day = str(row.get("date") or "")
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and (day != D or key == "cv"):
+                    d = self._day(day)
+                    if d.get(key) != self._int(row.get(col)):
+                        d[key] = self._int(row.get(col))
+                        d.setdefault("final", day < D)
+                        self._save_day(day, d)
 
     def due(self):
         """지금 자동으로 읽을 때인가(아침 7시~밤 12시, 지난 시도에서 PULL_GAP_H시간 뒤)."""
@@ -126,6 +228,14 @@ class Stats:
         if perf.get("cats"):
             c = perf["cats"].values()
             out["google"] = {"at": perf.get("at"), "posts": sum(x.get("posts", 0) for x in c), "clicks": sum(x.get("clicks", 0) for x in c), "impr": sum(x.get("impr", 0) for x in c)}
+        since = (_now() - timedelta(days=30)).strftime("%Y-%m-%d")
+        nd = []
+        for r in self.b.db.q("SELECT day, data FROM bl_nday WHERE day >= ? ORDER BY day", (since,)):
+            try:
+                nd.append(dict(json.loads(r["data"]), day=r["day"]))
+            except ValueError:
+                continue
+        out["nd"], out["ages"] = nd, AGES
         if not days:
             return out
         snap = {d: {r["log_no"]: r for r in self.b.db.q("SELECT * FROM bl_nstat WHERE day=?", (d,))} for d in days[-15:]}
@@ -144,12 +254,16 @@ class Stats:
         gains = {use[i]: gain(use[i], use[i - 1]) for i in range(1, len(use))}
         out["daily"] = [{"day": d, "views": sum(g.values())} for d, g in gains.items()][-14:]
         cur, today = snap[use[-1]], use[-1]
+        nmap = {x["day"]: x for x in nd}
+        if any("cv" in x for x in nd):            # 네이버가 센 하루 조회수가 있으면 그것을 쓴다(적어 둔 값의 차이보다 정확)
+            out["daily"] = [{"day": x["day"], "views": x.get("cv", 0)} for x in nd if "cv" in x][-15:]
+        rank_today = {r["no"]: r["cv"] for r in (nmap.get(today) or {}).get("rank") or [] if r.get("no")}
         week = _now() - timedelta(days=7)
         pid = {v["log_no"]: k for k, v in self.by_pid().items()}
         for no, r in cur.items():
             d7 = sum(g.get(no, 0) for d, g in gains.items() if d > week.strftime("%Y-%m-%d")) if gains else None
             out["posts"].append({"log_no": no, "title": r["title"], "cat": r["cat"], "added": r["added"], "views": r["views"], "likes": r["likes"], "comments": r["comments"],
-                                 "d1": gains[today].get(no, 0) if today in gains else None, "d7": d7,
+                                 "d1": rank_today.get(no, 0) if today in nmap and "rank" in nmap[today] else (gains[today].get(no, 0) if today in gains else None), "d7": d7,
                                  "url": f"https://blog.naver.com/{bid}/{no}" if bid else "", "pid": pid.get(no)})
         out["posts"].sort(key=lambda x: (-x["views"], x["added"]))
         cats = {}
@@ -160,7 +274,8 @@ class Stats:
         out["cats"] = sorted(({**c, "avg": round(c["views"] / c["posts"], 1)} for c in cats.values()), key=lambda c: -c["avg"])
         n, tot = len(out["posts"]), sum(p["views"] for p in out["posts"])
         out["total"] = {"day": today, "posts": n, "views": tot, "avg": round(tot / n, 1) if n else 0,
-                        "d1": sum(gains[today].values()) if today in gains else None,
+                        "d1": nmap[today]["cv"] if "cv" in (nmap.get(today) or {}) else (sum(gains[today].values()) if today in gains else None),
+                        "uv": (nmap.get(today) or {}).get("uv"),
                         "d7": sum(x["views"] for x in out["daily"][-7:]) if out["daily"] else None,
                         "zero": sum(1 for p in out["posts"] if p["views"] == 0)}
         return out

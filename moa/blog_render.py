@@ -173,10 +173,16 @@ def _nv_faq(n):
     return hs[:-1], ts[:-1]
 
 
-def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None, extra=None):
+def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None, extra=None, dense=False, caps=None):
     """네이버 글쓰기에 차례로 넣을 조각: {"html","text"} 또는 {"img": 경로}.
     대표 카드 → 요약 → (한눈에 보기 표 카드) → 구역(사이사이 사진) → 체크리스트 카드 → 자주 묻는 질문 → 맺음."""
-    out, ph, extra = [], list(photos), dict(extra or {})
+    out, ph, extra, caps = [], list(photos), dict(extra or {}), dict(caps or {})
+
+    def photo():                                 # 사진 한 장(+ 내 사진이면 아래에 짧은 설명)
+        f = ph.pop(0)
+        out.append({"img": f})
+        if caps.get(f):
+            out.append({"html": _nv(t(caps[f]), 13, "#8a8f98"), "text": plain(caps[f])})
 
     def line(x):                                 # "- 라벨: 내용" 은 점 목록으로, "1. …" 은 그대로
         x = str(x)
@@ -195,10 +201,14 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     for i, s in enumerate(secs):
         if i and mid.get(i):
             out.append({"img": mid[i]})
-        elif i and ph and (i % 2 == 1 or len(secs) <= 2):      # 그 밖에는 구역 두 개마다(짧은 글은 구역마다) 사진 한 장
-            out.append({"img": ph.pop(0)})
+            if dense and ph:
+                photo()
+        elif i and ph and (dense or i % 2 == 1 or len(secs) <= 2):      # 그 밖에는 구역 두 개마다(짧은 글·내 사진 글은 구역마다) 사진 한 장
+            photo()
         txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
             ["", "■ " + plain(s.get("heading", ""))] + [plain(x) for x in s.get("lines", [])])
+    while dense and ph:                          # 내 사진은 남기지 않고 모두 넣는다
+        photo()
     if n.get("checklist"):
         title = n.get("checklist_title") or "체크리스트"
         txt([_NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(title)])

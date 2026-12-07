@@ -297,6 +297,7 @@
           <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener"><b>Bing 웹마스터도구</b><small>서치콘솔에서 가져오기</small></a>
         </div></section>
       ${autoCard(v)}
+      ${ownCard(v)}
       <section class="bl-card"><h2>운영 기준</h2>
         <form class="bl-form" id="blCfg">
           <label class="bl-sw"><input type="checkbox" data-on ${v.on ? "checked" : ""}><span>매일 자동으로 이슈 모으기</span></label>
@@ -334,6 +335,29 @@
         </form>
         <p class="bl-sub">실행 시각(${esc(a.times)})은 앱에서 못 바꿔요. Claude 대화방에 "자동 글쓰기 시각을 ○시로 바꿔줘"라고 말하면 돼요. 이슈를 모으는 시각·점수 기준은 아래 '운영 기준'에 있어요.</p>
         ${runs ? `<h3 class="bl-auto-h">최근 실행</h3><ul class="bl-auto-runs">${runs}</ul>` : `<p class="bl-sub">아직 실행 기록이 없어요.</p>`}</section>`;
+  }
+
+  // ---------- 내 자료 글감(레시피·사진) 연동 (v6.06) ----------
+  function ownCard(v) {
+    const o = v.own, c = v.cfg, names = { recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
+    const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
+    const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
+    return `<section class="bl-card bl-own"><h2>내 자료로 글쓰기</h2>
+        <p class="bl-sub">우석World에 있는 내 자료를 날마다 글감으로 올려요. 자동 글쓰기가 그 글감부터 쓰고, 발행은 다른 글처럼 승인해야 돼요.</p>
+        <form class="bl-form" id="blOwn">
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_on" ${c.own_on ? "checked" : ""}><span>내 자료를 글감으로 올리기</span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_recipe" ${c.own_recipe ? "checked" : ""}><span>요리책 레시피 <small>건강 › 식단의 요리책</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_diary" ${c.own_diary ? "checked" : ""}><span>사진 일기 <small>제목·본문이 있는 날, 내 사진이 글에 들어가요</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_gear" ${c.own_gear ? "checked" : ""}><span>카메라별 사진 <small>평가가 끝난 사진 가운데 점수 높은 것</small></span></label>
+          <label><span>하루 글감 수(0~3)</span><input class="bl-in" name="own_day" type="number" min="0" max="3" value="${c.own_day}"></label>
+          <label><span>글감 점수(50~99) <small>높으면 먼저 써요</small></span><input class="bl-in" name="own_score" type="number" min="50" max="99" value="${c.own_score}"></label>
+          <button type="submit" class="bl-btn main">저장</button>
+          <button type="button" class="bl-btn" data-own-sync>지금 글감 1건 올리기</button>
+        </form>
+        <p class="bl-sub">${left ? `남은 글감: ${left}${o.at ? ` (${esc(String(o.at).slice(5, 16).replace("T", " "))} 기준)` : ""}. ` : ""}얼굴이 잡힌 사진은 쓰지 않고, 촬영 위치 정보는 지워서 넣어요. 몸 기록·식단 기록·검사 수치는 블로그로 가지 않아요.</p>
+        ${(o.errors || []).length ? `<p class="bl-sub bl-own-err">${esc(o.errors.join(" / "))}</p>` : ""}
+        ${rec ? `<ul class="bl-own-list">${rec}</ul>` : ""}</section>`;
   }
 
   // ---------- 가이드 ----------
@@ -421,6 +445,7 @@
       await act(() => api("POST", "/api/blog/articles", { ids }), `글 요청 ${ids.length}건을 만들었어요`, true); window.scrollTo(0, 0); return;
     }
     if ((b = t("[data-tab]")) && b.closest(".bl-seg")) { B.tab = b.dataset.tab; return draw(); }
+    if ((b = t("[data-own-sync]")) && !b.disabled) { b.disabled = true; return void await act(() => api("POST", "/api/blog/own/sync"), "내 자료에서 글감을 찾아 올렸어요", true).catch(() => {}); }
     if ((b = t("[data-approve]"))) {
       const title = ($("input[name=blTitle]:checked") || {}).value;
       b.disabled = true;
@@ -495,9 +520,12 @@
     if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
   }
   async function onSubmit(e) {
-    if (e.target.id !== "blCfg" && e.target.id !== "blAuto") return;
+    if (!["blCfg", "blAuto", "blOwn"].includes(e.target.id)) return;
     e.preventDefault();
     const f = e.target, n = (k) => Number(f.elements[k].value);
+    if (f.id === "blOwn") {
+      return void await act(() => api("PUT", "/api/blog/config", { own_day: n("own_day"), own_score: n("own_score") }), "저장했어요", true).catch(() => {});
+    }
     if (f.id === "blAuto") {
       return void await act(() => api("PUT", "/api/blog/config", { auto_posts: n("auto_posts"), auto_morning: n("auto_morning"), auto_art: n("auto_art"), auto_art_morning: n("auto_art_morning") }), "자동 글쓰기 설정을 저장했어요. 다음 실행부터 적용돼요", true).catch(() => {});
     }

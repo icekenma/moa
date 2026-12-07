@@ -1668,6 +1668,10 @@ def create_app(rt, updater=None):
     def blog_auto_log():
         return _blog(rt.blog.auto_log, body())
 
+    @app.post("/api/blog/own/sync")
+    def blog_own_sync():
+        return _blog(rt.blog.own.sync, True)
+
     @app.put("/api/blog/on")
     def blog_on():
         rt.db.set_setting("blog_on", bool(body().get("on")))

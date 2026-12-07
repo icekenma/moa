@@ -519,3 +519,46 @@ def test_auto_writing_settings_are_read_and_capped(env):
     b.save_cfg({"auto_art": 0})
     with pytest.raises(ValueError):
         b.add_art(1, ["https://example.com/a.jpg"])
+
+
+def test_own_material_becomes_issue_and_keeps_its_numbers(env, tmp_path):
+    """내 자료 연동(v6.06): 레시피가 하루 몫만큼 후보에 오르고, 요청문에 자료가 붙고, 자료에 적힌 분량은 근거 없는 숫자로 걸리지 않는다."""
+    import io
+    from PIL import Image
+    from moa import blog_render as R
+    rt, _ = env
+    b = rt.blog
+    r = b.own.sync()
+    assert len(r["added"]) == 1 and r["left"]["recipe"] > 10 and r["left"]["diary"] == 0     # 사진편집이 꺼져 있으면 레시피만
+    assert b.own.sync()["added"] == []                                                      # 하루 몫(1건)을 넘기지 않는다
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE source='내 자료'")
+    assert iss["status"] == "accepted" and iss["score"] == 88 and iss["category"] == "recipe" and "재료:" in iss["summary"]
+    assert b.view()["cands"][0]["id"] == iss["id"] and b.view()["own"]["recent"][0]["kind"] == "레시피"
+    b.request_articles([iss["id"]])
+    ask = next(a for a in b.asks() if a["kind"] == "article")
+    assert "[내 자료]" in ask["prompt"] and "재료:" in ask["prompt"] and "웹 검색은 보강용" in ask["prompt"]
+    num = next(n for n in B.Blog._nums(iss["summary"]) if len(n) >= 3)                       # 자료에 적힌 분량 숫자 하나
+    body = json.loads(article_answer(iss["id"], "어묵볶음 만드는 법과 재료 분량 한눈에 정리"))
+    body["article"]["sections"][0]["paragraphs"].append(f"자료에 적힌 분량은 {num}입니다. 써봤는데 라는 말이 있어도 내 자료 글은 막지 않습니다.")
+    msg = b.answer(ask["id"], json.dumps(body, ensure_ascii=False))
+    p = rt.db.one("SELECT * FROM bl_posts ORDER BY id DESC LIMIT 1")
+    codes = {f["code"] for f in json.loads(p["chk"])["flags"]}
+    assert "numbers" not in codes and "fake" not in codes and json.loads(p["research"])["own_kind"] == "recipe", msg
+    nid = b.request_naver(p["id"])["ask"]
+    assert "[내 자료]" in next(a for a in b.asks() if a["id"] == nid)["prompt"]
+    # 사진 일기: 얼굴 없는 사진만 받아 글 구역마다 넣는다
+    buf = io.BytesIO()
+    Image.new("RGB", (800, 600), (90, 120, 80)).save(buf, "JPEG")
+    b.own.diaries = lambda: [{"key": "diary:2026-11-21", "kind": "diary", "title": "단풍과 기와", "keyword": "단풍과 기와", "category": "photo", "angle": "나들이 기록",
+                              "material": "[사진 일기] 2026-11-21", "photos": [{"id": 5, "note": "호수"}, {"id": 6, "note": ""}, {"id": 7, "note": "얼굴"}]}]
+    b.own._photo_ok = lambda pid: None if pid == 7 else {"id": pid}
+    b.own.fetch_img = lambda pid: buf.getvalue()
+    assert b.own.sync(force=True)["added"] == ["단풍과 기와"]
+    did = rt.db.one("SELECT id FROM bl_issues WHERE link='own:diary:2026-11-21'")["id"]
+    files = b.own.photo_files(77, did, str(tmp_path))
+    assert [os.path.basename(f) for f, _ in files] == ["p77-own1.jpg", "p77-own2.jpg"] and files[0][1] == "호수"
+    nv = {"title": "t", "intro": ["a"], "sections": [{"heading": f"h{i}", "lines": ["x"]} for i in range(3)], "faq": [], "tags": []}
+    out = R.naver_blocks(nv, "", None, None, ["a.jpg", "b.jpg", "c.jpg"], "", None, {}, dense=True, caps={"a.jpg": "호수"})
+    assert [x["img"] for x in out if "img" in x] == ["a.jpg", "b.jpg", "c.jpg"] and any("호수" in x.get("text", "") for x in out)
+    b.save_cfg({"own_on": False})
+    assert b.own.sync(force=True)["added"] == []

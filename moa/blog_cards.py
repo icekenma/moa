@@ -16,7 +16,7 @@ FONTS = (("C:/Windows/Fonts/malgunbd.ttf", "C:/Windows/Fonts/malgun.ttf"),
 # 글 갈래 → Pixabay 검색어(영어가 결과가 많다). 제품·사람 이름으로는 찾지 않는다(엉뚱한 상표 사진이 나온다)
 PHOTO_Q = {"finance": "money saving coins", "tax": "tax calculator documents", "welfare": "family support hands", "consumer": "shopping cart store",
            "telecom": "smartphone hand", "housing": "apartment building city", "transport": "city traffic road", "travel": "travel airport suitcase",
-           "weather": "sky clouds weather", "tech": "gadget technology desk", "policy": "government building documents", "other": "city life people"}
+           "weather": "sky clouds weather", "tech": "gadget technology desk", "policy": "government building documents", "recipe": "korean food cooking", "photo": "camera photography", "other": "city life people"}
 
 
 CARD = {"head": "#0E3B43", "paper": "#F3F7F6", "soft": "#DCEBE8", "acc": "#A9DCCB"}      # use_theme()로 글마다 바뀐다

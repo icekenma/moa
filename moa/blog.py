@@ -30,6 +30,7 @@ import requests
 
 from . import blog_prompts as PR
 from . import blog_render as R
+from .blog_own import Own
 from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
@@ -85,12 +86,17 @@ DEFAULTS = {
     "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
     "auto_art": 3,              # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음
     "auto_art_morning": 2,      # 그중 오전 실행에서 만드는 수
+    "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
+    "own_day": 1,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
+    "own_score": 88,            # 내 자료 글감 점수(높을수록 그날 먼저 쓴다)
+    "own_recipe": True, "own_diary": True, "own_gear": True,
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
 CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72),
         "naver_cap": (1, 6), "naver_gap_min": (20, 240),
-        "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3)}
+        "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3),
+        "own_day": (0, 3), "own_score": (50, 99)}
 
 # 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
 CHECKS = [
@@ -249,12 +255,13 @@ NAVER_MENU = (
     ("지원금·세금", 33, ("tax", "welfare", "policy")),
     ("금융·생활비", 33, ("finance", "telecom", "housing")),
     ("신제품·가격", 30, ("tech", "consumer")),
-    ("생활 이슈", 14, ("transport", "weather", "travel", "other")),
+    ("생활 이슈", 14, ("transport", "weather", "travel", "recipe", "photo", "other")),
 )
 
 # 글이 쌓이면 나누는 하위 카테고리: 글 갈래 → 이름. 그 갈래로 네이버에 올린 글이 SUB_MIN개가 되면 상위 아래에 만들고, 그 뒤 글은 거기로 간다
 NAVER_SUBS = {"tax": "세금·연말정산", "welfare": "지원금·복지", "policy": "정책·제도", "finance": "금융·카드", "telecom": "통신비",
-              "housing": "주거·부동산", "tech": "IT 기기", "consumer": "쇼핑·소비", "transport": "교통", "weather": "날씨", "travel": "여행"}
+              "housing": "주거·부동산", "tech": "IT 기기", "consumer": "쇼핑·소비", "transport": "교통", "weather": "날씨", "travel": "여행",
+              "recipe": "요리·레시피", "photo": "사진·나들이"}
 SUB_MIN = 3
 
 class Blog:
@@ -264,6 +271,7 @@ class Blog:
         self.http = http or self._http
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
         self.ego = EgoLite(data_dir)
+        self.own = Own(self)                      # 내 자료 연동(v6.06)
         self._ego_checking = False
         db = self.db
         db.x("""CREATE TABLE IF NOT EXISTS bl_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, title TEXT NOT NULL,
@@ -301,7 +309,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "auto_on"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "auto_on", "own_on", "own_recipe", "own_diary", "own_gear"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -530,6 +538,9 @@ class Blog:
             ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
             p = PR.ARTICLE.format(voice=PR.voice_block(self.voice()), issue_id=iss["id"], now=_now().strftime("%Y-%m-%d %H:%M"), keyword=iss["keyword"] or iss["title"],
                                   angle_type=iss["angle"] or "", title=iss["title_s"] or iss["title"], context=ctx)
+            om = self.own.meta(iss["id"])
+            if om:
+                p += PR.own_block(om["kind"], om["material"], len(om["photos"]))
             self.db.x("UPDATE bl_issues SET status='drafting' WHERE id=?", (iss["id"],))
             made.append(self._ask("article", p, iss["id"]))
         if not made:
@@ -637,6 +648,9 @@ class Blog:
         if not res:
             self.db.x("UPDATE bl_issues SET status='skipped', reason=? WHERE id=?", (why[:200], iss["id"]))
             return f"건너뜀: {why}", {}
+        om = self.own.meta(iss["id"])
+        if om:                                    # 내 자료 글: 자료에 적힌 숫자(분량·날짜)는 근거로 친다
+            res["own"], res["own_kind"] = om["material"], om["kind"]
         if not isinstance(data.get("article"), dict):
             raise ValueError("article 항목이 없어요. 답 전체를 붙여 넣었는지 확인해 주세요")
         c = normalize_article(data["article"], iss["title_s"] or iss["title"])
@@ -713,6 +727,8 @@ class Blog:
         fb = ([instruction] if instruction else []) + [f["msg"] for f in chk.get("flags", [])] or ["더 간결하고 두괄식으로, 검색자가 바로 행동할 수 있게"]
         prompt = PR.REWRITE.format(voice=PR.voice_block(self.voice()), post_id=p["id"], feedback="\n".join(f"- {x}" for x in fb), facts=facts_block(res["facts"]),
                                    unknowns="\n".join(f"- {u}" for u in res.get("unknowns", [])) or "- 없음", previous=p["content"])
+        if res.get("own"):
+            prompt += PR.own_block(res.get("own_kind") or "recipe", res["own"], len((self.own.meta(p["issue_id"]) or {}).get("photos") or []), again=True)
         return {"ask": self._ask("rewrite", prompt, p["id"])}
 
     def _answer_rewrite(self, a, data):
@@ -740,6 +756,8 @@ class Blog:
             return {"ask": old["id"]}
         res = json.loads(p["research"])
         prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]), original=p["content"])
+        if res.get("own"):
+            prompt += PR.own_block(res.get("own_kind") or "recipe", res["own"], len((self.own.meta(p["issue_id"]) or {}).get("photos") or []), again=True)
         return {"ask": self._ask("naver", prompt, p["id"])}
 
     def _naver_from(self, n, c, res):
@@ -1126,8 +1144,12 @@ class Blog:
         BC.use_theme(int(pid))                    # 이 글의 카드 색(대표 그림과 같은 테마)
         arts = self.art_files(pid)
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
-        photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
-                                               text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q"))) or []
+        mine = safe("내 사진", lambda: self.own.photo_files(pid, p["issue_id"], d)) or []      # 내 자료 글이면 내 사진(얼굴 없는 것, 촬영 정보 지움)
+        caps = {f: note for f, note in mine if note}
+        photos = [f for f, _ in mine] or safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
+                                                                     text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q"))) or []
+        if mine:
+            arts = []                             # 내 사진이 있으면 그것이 대표 그림
         base = arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진
         if base:
             words = (p["keyword"] or nv.get("title", "")).split()
@@ -1146,7 +1168,7 @@ class Blog:
         extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or ""))}
-        return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table, extra)
+        return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 
     def art_files(self, pid):
         d = os.path.join(self.ego.dir, "img")
@@ -1219,7 +1241,7 @@ class Blog:
         return {n for n in (m.replace(",", "").rstrip(".") for m in re.findall(r"\d[\d,\.]*\d|\d", text)) if len(n.replace(".", "")) >= 2}
 
     def _num_warn(self, text, res):
-        corpus = " ".join([res.get("summary", ""), *res.get("unknowns", []), *[f"{f['claim']} {f['value']}" for f in res["facts"]]])
+        corpus = " ".join([res.get("summary", ""), res.get("own", ""), *res.get("unknowns", []), *[f"{f['claim']} {f['value']}" for f in res["facts"]]])
         y = _now().year
         ok = self._nums(corpus) | {str(y - 1), str(y), str(y + 1)}
         ok |= self._nums(" ".join(res.get("pages") or []))          # 실제로 열어 본 출처 페이지에 있는 숫자
@@ -1287,9 +1309,9 @@ class Blog:
         tone = self._tone(full)
         if tone:
             flag("warn", "tone", f"기계가 쓴 티 나는 표현: {', '.join(tone)}")
-        if FAKE_EXP.search(full):
+        if FAKE_EXP.search(full) and not res.get("own"):
             flag("fail", "fake", "지어낸 경험담 같은 표현")
-        if not any(f.get("official") for f in res["facts"]):
+        if not any(f.get("official") for f in res["facts"]) and not res.get("own"):
             flag("warn", "official", "공식 출처(정부·기관) 없이 보도만으로 썼어요" + ("" if "보도 기준" in full else " - 글에 '보도 기준'이라고 밝혀 주세요"))
         checked = [f for f in res["facts"] if f.get("url_ok") is not None]
         if checked:
@@ -1674,6 +1696,12 @@ class Blog:
             r = self.collect()
             if r["ask"]:
                 self.notify(f"{r['msg']}. 선별 요청을 대화창에 붙여 넣어 주세요", "블로그 · 오늘 이슈", key="blog:day:" + n.strftime("%Y-%m-%d"))
+        if n.strftime("%H:%M") >= c["daily_time"] and self.db.get_setting("blog_own_day") != n.strftime("%Y-%m-%d"):
+            self.db.set_setting("blog_own_day", n.strftime("%Y-%m-%d"))      # 하루 한 번, 실패해도 그날 다시 하지 않는다
+            try:
+                self.own.sync()
+            except Exception as e:
+                self.db.log("system", "error", f"블로그 내 자료 글감 넣기 실패: {e}", _iso())
         self.expire()
         self.publish_due()
         try:
@@ -1727,7 +1755,7 @@ class Blog:
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogger_exp": (_iso(datetime.fromtimestamp(self.blogger_exp())) if self.blogger_exp() else None), "blogs": self.keys().get("blogs", []),

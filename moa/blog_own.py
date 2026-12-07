@@ -1,0 +1,198 @@
+"""내 자료 연동(v6.06): 우석World 안에 이미 있는 내 자료를 블로그 글감으로 자동으로 넣는다.
+
+- 요리책(건강 > 식단)의 레시피 → '○○ 만드는 법' 글. 재료·분량·순서는 내 자료 그대로, 보관·영양 같은 보강만 웹에서 확인한다.
+- 사진편집(AWS Album)의 사진 일기 → 나들이 기록 글. 일기 제목·본문·사진 메모가 뼈대이고, 내 사진이 글에 들어간다.
+- 사진편집의 카메라별 사진 → '○○로 찍은 사진과 촬영 설정' 글. 평가가 끝난 사진 가운데 점수 높은 것을 쓴다.
+
+지키는 것:
+- 건강 자료 가운데 레시피만 쓴다. 몸 기록·검사 수치·식단 기록·기구 사진은 블로그로 가지 않는다.
+- 사진은 얼굴이 잡힌 것·사람으로 묶인 것·휴지통에 있는 것을 빼고, 다시 저장하면서 촬영 위치 같은 꼬리 정보를 지운다.
+- 사진편집 프로그램의 코드는 쓰지 않는다. 같은 노트북에서 그 프로그램이 열어 둔 주소로 목록과 줄인 그림만 읽는다.
+- 글감은 '내 자료'로 표시돼 후보에 바로 올라가고, 글은 다른 글과 똑같이 사람이 승인해야 발행된다.
+"""
+import json
+import os
+import re
+import urllib.request
+
+SOURCE = "내 자료"
+KINDS = ("diary", "recipe", "gear")
+KIND_NAME = {"recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+GENERIC_SRC = "많이 해 먹는 집밥"                 # 처음부터 들어 있던 일반 레시피(직접 넣은 것보다 뒤에 쓴다)
+
+
+class Own:
+    def __init__(self, blog):
+        self.b = blog
+        self.fetch_img = self._fetch_img          # 시험에서 바꿔 끼운다
+
+    # ---------- 사진편집 프로그램에서 읽기 ----------
+    def _aj(self, path):
+        try:
+            code, j = self.b.rt.album._get(path)
+        except Exception:
+            return None
+        return j if code == 200 and isinstance(j, dict) else None
+
+    def _fetch_img(self, pid):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.b.rt.album.port}/t/{int(pid)}/1600", timeout=20) as r:
+            return r.read()
+
+    def _photo_ok(self, pid):
+        """글에 써도 되는 사진인가: 얼굴·사람이 없고, 지워지지 않았고, 파일이 있다. 맞으면 사진 정보, 아니면 None."""
+        d = self._aj(f"/api/photo/{int(pid)}")
+        if not d or d.get("trashed") or d.get("missing") or int(d.get("faces") or 0) > 0 or d.get("people"):
+            return None
+        return d
+
+    # ---------- 글감 후보 ----------
+    def recipes(self):
+        rows = self.b.rt.health.recipes()
+        rows.sort(key=lambda r: (str(r.get("src") or "") == GENERIC_SRC, -int(r.get("fav") or 0), -int(r.get("cooked") or 0), r["id"]))
+        out = []
+        for r in rows:
+            ing, steps = r.get("ingredients") or [], r.get("steps") or []
+            if len(ing) < 2 or len(steps) < 2:
+                continue
+            head = " · ".join(x for x in (r.get("time"), r.get("serves")) if x)
+            m = [f"[요리] {r['title']}" + (f" ({head})" if head else ""), "재료: " + ", ".join(ing), "만드는 법:"]
+            m += [f"{i}. {s}" for i, s in enumerate(steps, 1)]
+            if r.get("memo"):
+                m.append("메모: " + r["memo"])
+            if r.get("tags"):
+                m.append("꼬리표: " + ", ".join(r["tags"]))
+            out.append({"key": f"recipe:{r['id']}", "kind": "recipe", "title": f"{r['title']} 만드는 법", "keyword": f"{r['title']} 레시피",
+                        "category": "recipe", "angle": "레시피", "material": "\n".join(m), "photos": []})
+        return out
+
+    def diaries(self):
+        d = self._aj("/api/diary/all")
+        out = []
+        for e in sorted((d or {}).get("entries") or [], key=lambda x: str(x.get("date")), reverse=True):
+            title, body = str(e.get("title") or "").strip(), str(e.get("body") or "").strip()
+            if not title or len(body) < 60:
+                continue
+            ph = []
+            for it in (e.get("items") or [])[:14]:
+                if isinstance(it, dict) and it.get("id") and self._photo_ok(it["id"]):
+                    ph.append({"id": int(it["id"]), "note": str(it.get("note") or "")[:60]})
+                if len(ph) >= 8:
+                    break
+            if len(ph) < 2:
+                continue
+            place = (str(e.get("place") or "").split() or [""])[0]         # 시·도까지만(집 근처 동 이름이 글에 나가지 않게)
+            m = [f"[사진 일기] {e.get('date')} · {title}", "본문: " + body]
+            if place:
+                m.append("지역: " + place)
+            m.append("사진(글에 들어가는 차례): " + " / ".join(f"{i}) {p['note'] or '메모 없음'}" for i, p in enumerate(ph, 1)))
+            out.append({"key": f"diary:{e.get('date')}", "kind": "diary", "title": title, "keyword": title, "category": "photo", "angle": "나들이 기록",
+                        "material": "\n".join(m), "photos": ph})
+        return out
+
+    def gears(self):
+        cams = [c for c in ((self._aj("/api/cameras") or {}).get("cameras") or []) if isinstance(c, dict) and c.get("camera") and int(c.get("n") or 0) >= 15]
+        if not cams:
+            return []
+        allp = (self._aj("/api/photos") or {}).get("photos") or []
+        out = []
+        for c in sorted(cams, key=lambda x: -int(x.get("n") or 0)):
+            name = str(c["camera"])
+            mine = sorted((p for p in allp if p.get("camera") == name and p.get("score") is not None and not p.get("trashed")), key=lambda p: -float(p["score"]))
+            ph, lines = [], []
+            for p in mine[:14]:
+                d = self._photo_ok(p["id"])
+                if not d:
+                    continue
+                note = str(d.get("title") or p.get("title") or "")[:60]
+                ph.append({"id": int(p["id"]), "note": note})
+                lines.append(f"{len(ph)}) \"{note}\"" + "".join(f" · {x}" for x in (d.get("lens"), d.get("expo"), d.get("comment")) if x))
+                if len(ph) >= 6:
+                    break
+            if len(ph) < 4:
+                continue
+            dates = sorted(str(p.get("date")) for p in allp if p.get("camera") == name and p.get("date"))
+            span = f" ({dates[0][:7]} ~ {dates[-1][:7]})" if dates else ""
+            m = [f"[카메라] {name} · 이 카메라로 찍어 둔 사진 {int(c['n'])}장{span}", "사진(글에 들어가는 차례, 제목 · 렌즈 · 촬영 설정 · 한줄평):"] + lines
+            out.append({"key": "gear:" + re.sub(r"[^a-z0-9]+", "", name.lower()), "kind": "gear", "title": f"{name} 로 찍은 사진 {len(ph)}장과 촬영 설정",
+                        "keyword": f"{name} 사진", "category": "photo", "angle": "장비 기록", "material": "\n".join(m), "photos": ph})
+        return out
+
+    def candidates(self, kind):
+        return {"recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
+
+    # ---------- 글감 넣기 ----------
+    def _used(self):
+        return {r["link"] for r in self.b.db.q("SELECT link FROM bl_issues WHERE source=?", (SOURCE,))}
+
+    def sync(self, force=False):
+        """오늘 몫만큼 내 자료 글감을 후보에 올린다. force면 오늘 몫과 상관없이 1건 더. 돌려주는 값: {added:[제목], left:{종류: 남은 수}}"""
+        from .blog import _iso, _now, norm_key
+        c = self.b.cfg()
+        kinds = [k for k in KINDS if c.get("own_" + k)]
+        if not c["own_on"] or not kinds:
+            return {"added": [], "left": {}, "msg": "내 자료 연동이 꺼져 있어요"}
+        day = _now().strftime("%Y-%m-%d")
+        today = (self.b.db.one("SELECT COUNT(*) n FROM bl_issues WHERE source=? AND fetched LIKE ?", (SOURCE, day + "%")) or {"n": 0})["n"]
+        want = 1 if force else max(0, int(c["own_day"]) - today)
+        used, pool, errs = self._used(), {}, []
+        for k in kinds:
+            try:
+                pool[k] = [x for x in self.candidates(k) if "own:" + x["key"] not in used]
+            except Exception as e:
+                pool[k] = []
+                errs.append(f"{KIND_NAME[k]}: {e}"[:100])
+        total = (self.b.db.one("SELECT COUNT(*) n FROM bl_issues WHERE source=?", (SOURCE,)) or {"n": 0})["n"]
+        added = []
+        for i in range(want):
+            rest = ["recipe", "gear"] if (total + i) % 2 == 0 else ["gear", "recipe"]      # 새 사진 일기가 있으면 그것부터, 나머지는 번갈아
+            order = [x for x in ["diary"] + rest if x in kinds]
+            k = next((x for x in order if pool.get(x)), None)
+            if not k:
+                break
+            x = pool[k].pop(0)
+            self.b.db.x("""INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,pub_at,fetched,status,reason,category,angle,keyword,title_s,score,triage)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (SOURCE, x["title"], "own:" + x["key"], x["material"][:6000], "", "[]", norm_key(x["title"]), None, _iso(), "accepted",
+                         KIND_NAME[x["kind"]], x["category"], x["angle"], x["keyword"], x["title"], int(c["own_score"]),
+                         json.dumps({"own": {"kind": x["kind"], "photos": x["photos"]}}, ensure_ascii=False)))
+            added.append(x["title"])
+        left = {k: len(v) for k, v in pool.items()}
+        st = {"at": _iso(), "left": left, "added": added, "errors": errs}
+        self.b.db.set_setting("blog_own_stat", st)
+        return dict(st, msg=(f"내 자료 글감 {len(added)}건을 후보에 올렸어요" if added else "새로 올릴 내 자료 글감이 없어요"))
+
+    def state(self):
+        c = self.b.cfg()
+        rows = self.b.db.q("SELECT id, title, reason, status, fetched FROM bl_issues WHERE source=? ORDER BY id DESC LIMIT 6", (SOURCE,))
+        st = self.b.db.get_setting("blog_own_stat") or {}
+        return {"on": bool(c["own_on"]), "day": c["own_day"], "kinds": {k: bool(c["own_" + k]) for k in KINDS}, "left": st.get("left") or {}, "at": st.get("at"),
+                "errors": st.get("errors") or [], "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
+
+    # ---------- 글에 붙는 것 ----------
+    def meta(self, issue_id):
+        """이 이슈가 내 자료 글감이면 {"kind", "photos", "material"}, 아니면 None."""
+        r = self.b.db.one("SELECT source, summary, triage FROM bl_issues WHERE id=?", (issue_id,)) if issue_id else None
+        if not r or r["source"] != SOURCE:
+            return None
+        try:
+            o = (json.loads(r["triage"] or "{}") or {}).get("own") or {}
+        except ValueError:
+            o = {}
+        return {"kind": o.get("kind") or "recipe", "photos": o.get("photos") or [], "material": r["summary"] or ""}
+
+    def photo_files(self, pid, issue_id, out_dir):
+        """이 글에 넣을 내 사진을 받아 저장한다(다시 저장하면서 촬영 정보는 지워진다). [(파일, 메모)]. 받아 둔 것은 다시 받지 않는다."""
+        from . import blog_cards as BC
+        m = self.meta(issue_id)
+        out = []
+        for i, ph in enumerate((m or {}).get("photos") or [], 1):
+            f = os.path.join(out_dir, f"p{int(pid)}-own{i}.jpg")
+            if not os.path.isfile(f):
+                try:
+                    if not self._photo_ok(ph["id"]):          # 넣은 뒤에 얼굴이 잡혔거나 지운 사진은 뺀다
+                        continue
+                    BC.save_art(self.fetch_img(ph["id"]), f)
+                except Exception:
+                    continue
+            out.append((f, str(ph.get("note") or "")))
+        return out

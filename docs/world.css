@@ -73,3 +73,6 @@ html[data-sec="world"] main{padding:0 0 calc(28px + var(--safe-b));gap:0;max-wid
 a.wd-tb,a.wd-go{display:inline-flex;align-items:center;text-decoration:none}
 .wd-tl li{grid-template-columns:58px minmax(0,1fr) auto}
 .wd-sw{padding:6px 0;border:0;background:none;color:#44586E;font:inherit;font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.wd-tl li{grid-template-columns:64px minmax(0,1fr) auto}
+.wd-tl time{white-space:nowrap}
+.wd-tl b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}

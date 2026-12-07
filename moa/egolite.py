@@ -541,6 +541,12 @@ class EgoLite:
   }));
   out.title_ok = st.title.replace(/\s/g, '').includes(D.title.replace(/\s/g, '').slice(0, 10));
   out.body_len = st.body;
+  try {   // 형광펜·글꼴이 편집기에 남았는지(v6.12 확인용)
+    out.style = await page.evaluate(() => { const els = [...document.querySelectorAll('.se-component.se-text span')];
+      const bg = els.filter((x) => { const c = getComputedStyle(x).backgroundColor; return c && c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent' && c !== 'rgb(255, 255, 255)'; });
+      const ff = {}; for (const x of els.slice(0, 400)) { const k = (String(x.className).match(/se-ff-[a-z0-9]+/) || [getComputedStyle(x).fontFamily.slice(0, 30)])[0]; ff[k] = (ff[k] || 0) + 1; }
+      return { hl: bg.length, hl_sample: bg[0] ? bg[0].outerHTML.slice(0, 200) : '', fonts: ff }; });
+  } catch (e) {}
   out.state = 'filled';
   const P = D.publish;
   if (P && out.title_ok && out.body_len > 200) {

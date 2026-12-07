@@ -1167,6 +1167,8 @@ class Blog:
                     self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), _iso(), pid))
                     self.notify(f"네이버에 올렸어요: {nv['title']}", "블로그 · 네이버 발행", key=f"blog:nvpub:{pid}", link=f"#blog/post?id={pid}")
                     return
+                if r.get("style"):
+                    self.db.set_setting("blog_nv_style", r["style"])       # 형광펜·글꼴이 편집기에 남았는지 본 마지막 결과
                 msg = {"dry": f"발행 직전까지 확인했어요: 카테고리 {cname}({'맞음' if str(r.get('cat')) == str(no) else '안 맞음'}) · 전체공개 {'예' if r.get('public') else '아니오'} · 태그 {r.get('tags', 0)}개 · 그림 {r.get('imgs', 0)}장. 올리지는 않았어요",
                        "publish_unknown": "발행을 눌렀지만 올라갔는지 확인하지 못했어요. 네이버 블로그에서 확인하고, 올라갔으면 '올렸어요'를 눌러 주세요",
                        "saved": "발행 창에서 막혀 임시저장만 했어요. 네이버 블로그의 임시저장 글에서 발행해 주세요",
@@ -1827,7 +1829,7 @@ class Blog:
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogger_exp": (_iso(datetime.fromtimestamp(self.blogger_exp())) if self.blogger_exp() else None), "blogs": self.keys().get("blogs", []),

@@ -173,10 +173,14 @@ def _nv_faq(n):
     return hs[:-1], ts[:-1]
 
 
-def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None):
+def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None, extra=None):
     """네이버 글쓰기에 차례로 넣을 조각: {"html","text"} 또는 {"img": 경로}.
     대표 카드 → 요약 → (한눈에 보기 표 카드) → 구역(사이사이 사진) → 체크리스트 카드 → 자주 묻는 질문 → 맺음."""
-    out, ph = [], list(photos)
+    out, ph, extra = [], list(photos), dict(extra or {})
+
+    def line(x):                                 # "- 라벨: 내용" 은 점 목록으로, "1. …" 은 그대로
+        x = str(x)
+        return _nv(("• " + t(x[2:].strip())) if x.startswith("- ") else t(x))
 
     def txt(hs, ts):
         if hs:
@@ -187,10 +191,13 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None)
     if table:
         out.append({"img": table})
     secs = n.get("sections", [])
+    mid = {1: extra.get("key3"), 2: extra.get("compare")}        # 첫 구역 뒤에 핵심 3가지, 둘째 구역 뒤에 비교 표
     for i, s in enumerate(secs):
-        if i and ph and (i % 2 == 1 or len(secs) <= 2):      # 구역 두 개마다(짧은 글은 구역마다) 사진 한 장
+        if i and mid.get(i):
+            out.append({"img": mid[i]})
+        elif i and ph and (i % 2 == 1 or len(secs) <= 2):      # 그 밖에는 구역 두 개마다(짧은 글은 구역마다) 사진 한 장
             out.append({"img": ph.pop(0)})
-        txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [_nv(t(x)) for x in s.get("lines", [])] + [_NV_GAP],
+        txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
             ["", "■ " + plain(s.get("heading", ""))] + [plain(x) for x in s.get("lines", [])])
     if n.get("checklist"):
         title = n.get("checklist_title") or "체크리스트"
@@ -199,6 +206,8 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None)
             out.append({"img": check})
         else:
             txt([_nv("☑ " + t(x)) for x in n["checklist"]], ["✓ " + plain(x) for x in n["checklist"]])
+    if extra.get("one"):
+        out.append({"img": extra["one"]})
     hs, ts = _nv_faq(n)
     outro = _nv_outro(n, url)
     if outro:

@@ -151,6 +151,106 @@ def table(path, title, rows):
     return path
 
 
+def key3(path, title, items):
+    """핵심 3가지 카드: 세 칸에 번호·제목·짧은 줄 2~3개. items = [{"title":..,"points":[..]}]"""
+    F = _fonts()
+    items = [x for x in (items or []) if isinstance(x, dict) and x.get("title")][:3]
+    if not F or len(items) < 2:
+        return None
+    from PIL import Image, ImageDraw
+    h = 700
+    im = Image.new("RGB", (W, h), "#E6F3EF")
+    d = ImageDraw.Draw(im)
+    ft = F(54, True)
+    head = _plain(title)[:20]
+    tw = d.textlength(head, font=ft)
+    d.rectangle([(W - tw) / 2 - 14, 98, (W + tw) / 2 + 14, 124], fill="#A9DCCB")
+    d.text(((W - tw) / 2, 52), head, font=ft, fill="#0E3B43")
+    n, gap = len(items), 26
+    cw = (W - PAD * 2 - gap * (n - 1)) // n
+    fh, fp, fn = F(40, True), F(27), F(40, True)
+    for i, it in enumerate(items):
+        x = PAD + i * (cw + gap)
+        d.rounded_rectangle([x, 170, x + cw, h - 60], radius=26, fill="#FFFFFF", outline="#0E3B43", width=4)
+        d.ellipse([x + 24, 194, x + 88, 258], fill="#0E3B43")
+        nw = d.textlength(str(i + 1), font=fn)
+        d.text((x + 56 - nw / 2, 201), str(i + 1), font=fn, fill="#FFFFFF")
+        y = 286
+        for ln in _wrap(d, _plain(it["title"]), fh, cw - 56, 2):
+            d.text((x + 28, y), ln, font=fh, fill="#0E3B43")
+            y += 54
+        y += 14
+        d.line([x + 28, y, x + cw - 28, y], fill="#B9D4D2", width=3)
+        y += 26
+        for pt in (it.get("points") or [])[:3]:
+            if y > h - 130:
+                break
+            d.ellipse([x + 30, y + 13, x + 42, y + 25], fill="#12A873")
+            for ln in _wrap(d, _plain(pt), fp, cw - 86, 3):
+                d.text((x + 56, y), ln, font=fp, fill="#17313A")
+                y += 38
+            y += 16
+    im.save(path, "PNG", optimize=True)
+    return path
+
+
+def oneline(path, text):
+    """핵심 한 줄 정리 카드."""
+    F = _fonts()
+    text = _plain(text)
+    if not F or len(text) < 6:
+        return None
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (W, H), "#E6F3EF")
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([48, 48, W - 48, H - 48], radius=36, fill="#FFFFFF")
+    fr = F(40, True)
+    lab = "핵심 한 줄 정리"
+    lw = d.textlength(lab, font=fr)
+    d.rounded_rectangle([(W - lw) / 2 - 40, 92, (W + lw) / 2 + 40, 168], radius=14, fill="#0E3B43")
+    d.text(((W - lw) / 2, 106), lab, font=fr, fill="#FFFFFF")
+    fb = F(58, True)
+    lines = _wrap(d, text, fb, W - 240, 4)
+    y = 215 + max(0, (4 - len(lines)) * 40)
+    for ln in lines:
+        d.text((120, y), ln, font=fb, fill="#0E3B43")
+        y += 82
+    im.save(path, "PNG", optimize=True)
+    return path
+
+
+def compare(path, title, head, rows):
+    """비교 표 카드(3칸): head = ["구분","A","B"], rows = [[..,..,..]]"""
+    F = _fonts()
+    head = [str(x) for x in (head or [])][:3]
+    rows = [[str(c) for c in r[:3]] for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= 3][:7]
+    if not F or len(head) < 3 or len(rows) < 2:
+        return None
+    from PIL import Image, ImageDraw
+    fk, fv = F(28, True), F(28)
+    tmp = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    rest = (W - PAD * 2 - 330) // 2
+    cw = [330, rest, rest]
+    cells = [[_wrap(tmp, _plain(c), fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
+    hs = [max(len(c) for c in r) * 40 + 32 for r in cells]
+    h = max(H, 150 + sum(hs) + 50)
+    im = Image.new("RGB", (W, h), "#F3F7F6")
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, W, 116], fill=BG)
+    d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
+    y = 150
+    for ri, (r, rh) in enumerate(zip(cells, hs)):
+        x = PAD
+        for j, c in enumerate(r):
+            d.rectangle([x, y, x + cw[j] - 4, y + rh - 6], fill="#0E3B43" if ri == 0 else ("#DCEBE8" if j == 0 else "#FFFFFF"))
+            for i, ln in enumerate(c):
+                d.text((x + 20, y + 14 + i * 40), ln, font=fk if (j == 0 or ri == 0) else fv, fill="#FFFFFF" if ri == 0 else ("#0E3B43" if j == 0 else "#17313A"))
+            x += cw[j]
+        y += rh
+    im.save(path, "PNG", optimize=True)
+    return path
+
+
 # 제목·키워드에 이런 말이 있으면 그 물건·장면 사진을 먼저 찾는다(상표 이름으로는 찾지 않고, 무슨 종류인지로만)
 TOPIC_Q = (("게임|플레이스테이션|닌텐도|PS5|엑스박스|콘솔", "game controller gaming"), ("휴대폰|스마트폰|갤럭시|아이폰|요금제", "smartphone hand"),
            ("노트북|컴퓨터|태블릿|PC", "laptop computer desk"), ("전기요금|가스요금|난방|전기세", "light bulb electricity bill"),

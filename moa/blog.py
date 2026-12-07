@@ -624,6 +624,12 @@ class Blog:
                 nv = self._naver_from(data["naver"], c, res)
                 self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
                 nvmsg = " · 네이버판도 받음" + (f"(확인할 숫자 {', '.join(nv['warn'])})" if nv["warn"] else "")
+                if nv.get("chars", 9999) < 2200:          # 네이버판이 얕으면 한 번 더 쓰게 한다(v5.99)
+                    try:
+                        self.request_naver(pid)
+                        nvmsg += f" · 네이버판이 {nv['chars']}자라 보강 요청을 만들었어요"
+                    except ValueError:
+                        pass
             except ValueError as e:
                 nvmsg = f" · 네이버판은 못 씀({e})"
         fix = self._auto_fix(pid, chk, res)
@@ -712,9 +718,16 @@ class Blog:
         full = " ".join([str(n.get("title", "")), *map(str, _list(n.get("intro"))), *[" ".join(x["lines"]) for x in secs], *[f"{x['q']} {x['a']}" for x in faq]])
         if similar(n["title"], c["title"]) >= 0.85:
             raise ValueError("네이버판 제목이 원본과 거의 같아요. '제목을 원본과 다르게'라고 다시 요청해 주세요")
+        key3 = [{"title": str(x.get("title", ""))[:30], "points": [str(y)[:60] for y in _list(x.get("points"), 3)]} for x in _list(n.get("key3"), 3) if isinstance(x, dict) and x.get("title")]
+        cmp_ = n.get("compare") if isinstance(n.get("compare"), dict) else None
+        cmp_ = {"head": [str(x)[:24] for x in _list(cmp_.get("head"), 3)], "rows": [[str(c)[:60] for c in r[:3]] for r in _list(cmp_.get("rows"), 7) if isinstance(r, list) and len(r) >= 3]} if cmp_ else None
+        extra = " ".join([*(f"{x['title']} {' '.join(x['points'])}" for x in key3), *(" ".join(r) for r in (cmp_ or {}).get("rows", [])), str(n.get("one_line") or "")])
+        full += " " + extra                       # 카드에 들어가는 숫자도 근거 검사를 받는다
         return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
-                "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 10)],
+                "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 15)],
+                "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
+                "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
 
     def _answer_naver(self, a, data):
@@ -1029,7 +1042,7 @@ class Blog:
                 blocks = self.naver_blocks(pid, nv, p, "", cname)   # 태그는 발행 창의 태그 칸에 넣는다(본문에 #을 늘어놓지 않음)
                 html, text = R.naver_parts(nv, p["url"])
                 r = self.ego.naver_draft(nv["title"], text, html, shot, wurl, blocks,
-                                         {"cat": no, "tags": [x for x in nv.get("tags", []) if x][:10], "blog": blog, "dry": bool(dry)})
+                                         {"cat": no, "tags": [x for x in nv.get("tags", []) if x][:15], "blog": blog, "dry": bool(dry)})
                 st = r.get("state") or "filled"
                 has_shot = bool(r.get("shot")) and os.path.exists(shot)
                 if st == "published":
@@ -1085,7 +1098,10 @@ class Blog:
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
         photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
                                                text=f"{p['keyword'] or ''} {nv.get('title', '')}")) or []
-        return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table)
+        extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
+                 "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
+                 "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or ""))}
+        return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table, extra)
 
     def naver_img(self, pid, name):
         if not re.fullmatch(rf"p{int(pid)}-[a-z0-9-]+\.(png|jpg)", str(name)):

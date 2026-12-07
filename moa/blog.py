@@ -995,17 +995,23 @@ class Blog:
         d = os.path.join(self.ego.dir, "img")
         cover = check = table = None
         photos = []
-        try:
-            os.makedirs(d, exist_ok=True)
-            pre = os.path.join(d, f"p{int(pid)}")
-            cover = BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", []))
-            check = BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or [])
-            rows = ((json.loads(p["content"] or "{}").get("key_table") or {}).get("rows")) or []
-            table = BC.table(pre + "-table.png", "한눈에 보기", rows)       # 원본 글의 핵심 표(출처 대조를 거친 값)
-            cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
-            photos = BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid))
-        except Exception as e:
-            self.db.log("system", "error", f"블로그 그림 만들기 실패: {e}", _iso())
+        pre = os.path.join(d, f"p{int(pid)}")
+
+        def safe(what, fn):                      # 그림 하나가 안 만들어져도 나머지와 글은 그대로 간다
+            try:
+                os.makedirs(d, exist_ok=True)
+                return fn()
+            except Exception as e:
+                self.db.log("system", "error", f"블로그 그림 만들기 실패({what}): {e}", _iso())
+                return None
+        cover = safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
+        kt = json.loads(p["content"] or "{}").get("key_table") or []
+        rows = kt.get("rows") if isinstance(kt, dict) else kt
+        table = safe("표", lambda: BC.table(pre + "-table.png", "한눈에 보기", rows or []))      # 원본 글의 핵심 표(출처 대조를 거친 값)
+        if not table:                            # 표 카드가 있으면 체크리스트는 글로 둔다(검색에 잡히는 글자를 남기고, 같은 모양 카드가 겹치지 않게)
+            check = safe("체크리스트", lambda: BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or []))
+        cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
+        photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid))) or []
         return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table)
 
     def naver_img(self, pid, name):

@@ -508,7 +508,7 @@ class EgoLite:
       // 태그: 한 개씩 넣고 Enter
       if ((P.tags || []).length && (await tap('#tag-input', 'tag field'))) {
         for (const tg of P.tags.slice(0, 10)) { await page.keyboard.insertText(tg); await page.keyboard.press('Enter'); await page.waitForTimeout(250); }
-        out.tags = await page.evaluate(() => document.querySelectorAll('[class*="tag_area"] [class*="tag_item"], [class*="tag_area"] [class*="item"]').length);
+        out.tags = await page.evaluate(() => (((document.querySelector('[class*="tag_area"]') || {}).innerText || '').match(/#/g) || []).length);
       }
       out.public = await page.evaluate(() => !!(document.getElementById('open_public') || {}).checked);
       if (P.dry) {

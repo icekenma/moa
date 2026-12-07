@@ -31,6 +31,7 @@ import requests
 from . import blog_prompts as PR
 from . import blog_render as R
 from .blog_own import Own
+from .blog_stats import Stats
 from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
@@ -272,6 +273,7 @@ class Blog:
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
         self.ego = EgoLite(data_dir)
         self.own = Own(self)                      # 내 자료 연동(v6.06)
+        self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
         self._ego_checking = False
         db = self.db
         db.x("""CREATE TABLE IF NOT EXISTS bl_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, title TEXT NOT NULL,
@@ -288,6 +290,16 @@ class Blog:
         self._last_tick = 0.0
 
     # ---------- 설정·비밀값 ----------
+    def stats_pull_bg(self):
+        """조회수 읽기를 뒤에서 돌린다(Ego Lite를 쓸 수 있어 화면이 기다리지 않게)."""
+        def work():
+            try:
+                self.stats.pull()
+            except Exception as e:
+                self.db.log("system", "error", f"블로그 조회수 읽기 실패: {e}", _iso())
+        self.ego.job(work)
+        return {"msg": "조회수를 읽는 중이에요. 잠시 뒤 새로 보여요"}
+
     def cfg(self):
         c = dict(DEFAULTS)
         c.update(self.db.get_setting("blog") or {})
@@ -1754,6 +1766,11 @@ class Blog:
                 self.own.sync()
             except Exception as e:
                 self.db.log("system", "error", f"블로그 내 자료 글감 넣기 실패: {e}", _iso())
+        try:
+            if self.stats.due():                  # 네이버 조회수: 하루 몇 번만 읽어 적어 둔다
+                self.stats_pull_bg()
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 조회수 읽기 실패: {e}", _iso())
         self.expire()
         self.publish_due()
         try:
@@ -1804,6 +1821,9 @@ class Blog:
         posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]
                  for s, q, o in (("pending", "'pending'", "score DESC, id DESC"), ("queue", "'approved','publishing'", "approved"),
                                  ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
+        nviews = self.stats.by_pid()
+        for p in posts["done"]:
+            p["views"] = (nviews.get(p["id"]) or {}).get("views")
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
@@ -1837,6 +1857,7 @@ class Blog:
             out["own_photos"] = [{"id": int(x["id"]), "note": x.get("note") or "", "name": f"p{int(pid)}-own{i}.jpg", "drop": int(x["id"]) in drop}
                                  for i, x in enumerate(om["photos"], 1) if int(x["id"]) in have]
             out["own_ok"] = nv.get("own_ok")
+        out["views"] = (self.stats.by_pid().get(p["id"]) or {}).get("views")
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,

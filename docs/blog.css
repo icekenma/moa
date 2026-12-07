@@ -241,3 +241,43 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-blist li span{flex:none;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--bg2,rgba(127,127,127,.12));white-space:nowrap}
 .bl-blist li span.k-article{background:#16282d;color:#fff}
 .bl-blist li span.k-rewrite,.bl-blist li span.k-naver{background:#fbe9c8;color:#7a5200}
+
+/* 통계 (v6.10) */
+.bl-views{font-size:12px;color:var(--ink2)}
+.bl-views b{color:var(--ink);font-variant-numeric:tabular-nums}
+.bl-st-hero{background:var(--ink);color:#fff;border-radius:22px;padding:20px 18px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.bl-st-k{font-size:13px;font-weight:600;color:rgba(255,255,255,.72)}
+.bl-st-n{font-size:56px;line-height:1.05;font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--bl-lime)}
+.bl-st-s{font-size:13px;color:rgba(255,255,255,.8)}
+.bl-st-bars{display:flex;align-items:flex-end;gap:5px;height:104px;margin:16px 0 4px;padding-bottom:18px;position:relative}
+.bl-st-bars i{flex:1;min-width:0;height:var(--h);background:rgba(212,242,92,.9);border-radius:5px 5px 2px 2px;position:relative;font-style:normal}
+.bl-st-bars i:last-child{background:#fff}
+.bl-st-bars em{position:absolute;left:50%;top:-16px;transform:translateX(-50%);font-style:normal;font-size:10.5px;font-weight:700;color:rgba(255,255,255,.85);font-variant-numeric:tabular-nums}
+.bl-st-bars span{position:absolute;left:50%;bottom:-17px;transform:translateX(-50%);font-size:10px;color:rgba(255,255,255,.55)}
+.bl-st-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin:12px 0 0;border-top:1px solid rgba(255,255,255,.16);padding-top:12px}
+.bl-st-sum div{min-width:0}
+.bl-st-sum dt{font-size:11.5px;color:rgba(255,255,255,.62)}
+.bl-st-sum dd{margin:2px 0 0;font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.bl-st-sum.light{border-top:0;padding-top:0;margin:0}
+.bl-st-sum.light dt{color:var(--ink2)}
+.bl-st-note{margin:0;padding-left:18px;display:grid;gap:5px;font-size:13.5px;line-height:1.5}
+.bl-st-posts{list-style:none;margin:0;padding:0;counter-reset:st}
+.bl-st-posts li{counter-increment:st;position:relative;display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:11px 0 13px;border-top:1px solid var(--line);min-width:0}
+.bl-st-posts li:first-child{border-top:0}
+.bl-st-posts li::before{content:counter(st);font-size:12px;font-weight:800;color:var(--ink2);text-align:center;font-variant-numeric:tabular-nums}
+.bl-st-posts li::after{content:"";position:absolute;left:32px;bottom:6px;height:3px;width:calc((100% - 32px) * var(--w));background:var(--bl-teal);border-radius:2px;opacity:.85}
+.bl-st-posts a{min-width:0;color:var(--ink);text-decoration:none;display:flex;flex-direction:column;gap:2px}
+.bl-st-posts a b{font-size:13.5px;font-weight:700;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bl-st-posts a small{font-size:11.5px;color:var(--ink2)}
+.bl-st-v{display:flex;flex-direction:column;align-items:flex-end;font-variant-numeric:tabular-nums}
+.bl-st-v b{font-size:18px;font-weight:800;letter-spacing:-.02em}
+.bl-st-v em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--bl-teal)}
+.bl-st-cats{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.bl-st-cats li{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.bl-st-cats span{min-width:0;font-weight:700;display:flex;flex-direction:column}
+.bl-st-cats small{font-weight:500;font-size:11.5px;color:var(--ink2)}
+.bl-st-cats i{height:8px;border-radius:4px;background:var(--bl-teal-s);position:relative;overflow:hidden}
+.bl-st-cats i::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:var(--bl-teal);border-radius:4px}
+.bl-st-cats b{font-variant-numeric:tabular-nums;min-width:34px;text-align:right}
+.bl-st-foot{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.bl-st-foot .bl-btn{flex:none}

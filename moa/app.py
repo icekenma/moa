@@ -1668,6 +1668,14 @@ def create_app(rt, updater=None):
     def blog_auto_log():
         return _blog(rt.blog.auto_log, body())
 
+    @app.get("/api/blog/stats")
+    def blog_stats():
+        return _blog(rt.blog.stats.view)
+
+    @app.post("/api/blog/stats/pull")
+    def blog_stats_pull():
+        return _blog(rt.blog.stats_pull_bg)
+
     @app.post("/api/blog/own/sync")
     def blog_own_sync():
         return _blog(rt.blog.own.sync, True)

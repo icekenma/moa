@@ -602,3 +602,27 @@ def test_bundle_answer_applies_each_block_to_its_request(env):
     assert r["ok"] == 1 and not [a for a in b.asks() if a["kind"] == "article"] and rt.db.one("SELECT COUNT(*) n FROM bl_posts")["n"] == 2
     with pytest.raises(ValueError):
         b.answer_bundle("관계없는 글 {\"a\": 1}")
+
+
+def test_naver_view_stats_daily_gain_and_post_match(env):
+    """통계(v6.10): 글마다 누적 조회수를 날마다 적고, 그 차이로 늘어난 조회를 센다. 우석World 글과는 네이버 글 번호로 맞춘다."""
+    rt, _ = env
+    b = rt.blog
+    st = b.stats
+    assert st.view()["total"] is None and st.due() is False                    # 네이버 블로그를 모르면 읽지 않는다
+    rt.db.set_setting("blog_naver", {"blog": "myblog"})
+    item = lambda no, t, v, d: {"logNo": no, "titleWithInspectMessage": t, "readCount": v, "sympathyCnt": 1, "commentCnt": 0,   # noqa: E731
+                                "addDate": int(datetime(2026, 12, d, 9).timestamp() * 1000), "categoryName": "금융·생활비"}
+    for day, items in (("2026-12-05", [item(111111111111, "첫 글 &#x27;제목&#x27;", 10, 5)]),
+                       ("2026-12-06", [item(111111111111, "첫 글 &#x27;제목&#x27;", 25, 5), item(222222222222, "둘째 글", 4, 6)]),
+                       ("2026-12-07", [item(111111111111, "첫 글 &#x27;제목&#x27;", 31, 5), item(222222222222, "둘째 글", 4, 6)])):
+        for r in st._rows(items):
+            rt.db.x("INSERT INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)",
+                    (day, r["log_no"], r["title"], r["cat"], r["added"], r["views"], r["likes"], r["comments"]))
+    v = st.view()
+    assert [d["views"] for d in v["daily"]] == [19, 6] and v["total"]["views"] == 35 and v["total"]["d1"] == 6      # 6일: +15와 새 글 4, 7일: +6
+    assert v["posts"][0]["title"] == "첫 글 '제목'" and v["posts"][0]["d1"] == 6 and v["posts"][1]["d1"] == 0 and v["cats"][0]["avg"] == 17.5
+    assert st._rows([{"logNo": 1, "titleWithInspectMessage": "x"}]) == []        # 조회수가 안 온 줄은 버린다(로그인 안 된 답)
+    p1 = flow(rt)[0]
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps({"title": "n", "posted": "2026-12-06T10:00:00", "url": "https://blog.naver.com/myblog/222222222222"}), p1))
+    assert st.by_pid()[p1]["views"] == 4

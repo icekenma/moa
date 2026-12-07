@@ -269,6 +269,37 @@ class EgoLite:
   if (D.shot) { try { out.shot = await page.screenshot({ path: D.shot }); } catch (e) { out.shot_err = String(e).slice(0, 160); } }"""
         return self.run(self.script("woosuk world peek", {"url": url, "n": n, "steps": steps or [], "shot": (shot or "").replace("\\", "/")}, body), timeout=150)
 
+    def naver_stats(self, blog_id, pages=4):
+        """내 블로그 글 목록(모바일)을 내 로그인으로 읽어 글마다 누적 조회수를 돌려준다(v6.10). 읽기만 한다."""
+        body = r"""
+  await page.goto('https://m.blog.naver.com/' + D.blog, { timeout: 40000 });
+  try { await page.waitForLoadState('load', { timeout: 15000 }); } catch (e) {}
+  await page.waitForTimeout(1200);
+  await page.evaluate(([blog, pages]) => {
+    window.__st = { done: false, items: [], err: '' };
+    (async () => {
+      try {
+        for (let p = 1; p <= pages; p++) {
+          const r = await fetch('/api/blogs/' + blog + '/post-list?categoryNo=0&itemCount=30&page=' + p, { credentials: 'include' });
+          const j = await r.json();
+          const it = (j.result && j.result.items) || [];
+          for (const x of it) window.__st.items.push({ logNo: String(x.logNo), titleWithInspectMessage: x.titleWithInspectMessage || '', readCount: x.readCount,
+            commentCnt: x.commentCnt, sympathyCnt: x.sympathyCnt, addDate: x.addDate, categoryName: x.categoryName || '' });
+          if (it.length < 30) break;
+        }
+      } catch (e) { window.__st.err = String(e).slice(0, 160); }
+      window.__st.done = true;
+    })();
+  }, [D.blog, D.pages]);
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(500);
+    if (await page.evaluate(() => !!(window.__st && window.__st.done))) break;
+  }
+  const st = await page.evaluate(() => window.__st || {});
+  out.items = st.items || [];
+  if (st.err) out.error = st.err;"""
+        return self.run(self.script("woosuk world blog stats", {"blog": blog_id, "pages": int(pages)}, body), timeout=90)
+
     def naver_menu(self, blog_id, cats, renames=None, off=("prologueUseYN", "mapviewUseYN", "libraryUseYN", "memologUseYN")):
         """네이버 블로그 관리 화면에서 카테고리를 만들고(있으면 그대로) 상단 메뉴에 올린다. 지우는 일은 하지 않는다.
         cats: [{name, seq(주제분류 번호, 없으면 0)}] 순서대로. renames: {옛 이름: 새 이름}. off: 끌 메뉴 체크 상자 id.

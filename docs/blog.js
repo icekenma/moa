@@ -7,12 +7,13 @@
     posts: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
     chan: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8"/>',
     guide: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6"/>',
+    stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   };
   const svg = (p, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 
   addApp({
     id: "blog", name: "블로그", desc: "이슈 글 쓰기·발행", home: "#blog", secs: ["blog"],
-    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/guide", "가이드", IC.guide]],
+    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/stats", "통계", IC.stats]],
     skin: { meta: "#0B2B30", vars: { "--deep": "#0B2B30", "--deep2": "#12404A", "--bg": "#E9EFEB", "--hl": "#D4F25C", "--solid": "#0B2B30",
       "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(155deg,#12404A 0%,#0B2B30 70%)", ink: "#FFFFFF", sub: "#BFD6D1", accent: "#D4F25C" },
@@ -150,6 +151,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     return `<a class="bl-post" href="#blog/post?id=${p.id}">
       <div class="bl-pt">${pill(st, sc)}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
+      ${p.views != null ? `<small class="bl-views">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b></small>` : ""}
       ${p.status === "pending" && p.flags.length ? `<ul class="bl-flags">${p.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}${p.nflags > p.flags.length ? `<li>외 ${p.nflags - p.flags.length}건</li>` : ""}</ul>` : ""}
       ${p.error && p.status !== "published" ? `<small class="bl-err">${esc(p.error)}</small>` : ""}
       ${!p.flags.length && p.bottom.length && p.status === "pending" ? `<small>${esc(p.bottom[0])}</small>` : ""}</a>`;
@@ -180,6 +182,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <h1>${esc(p.title)}</h1>
         ${p.url ? `<a class="bl-url" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>` : pub && p.target === "local" ? `<small>테스트 저장으로 발행됨(노트북 data/blog_out)</small>` : ""}
         ${p.error ? `<p class="bl-err">${esc(p.error)}</p>` : ""}
+        ${p.views != null ? `<p class="bl-sub">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b> · <a href="#blog/stats">통계 보기</a></p>` : ""}
       </section>
       ${asks.map(askCard).join("")}
       ${p.check.flags && p.check.flags.length ? `<section class="bl-card"><h2>검수 결과 <small>본문 ${p.check.chars.toLocaleString("ko-KR")}자</small></h2>
@@ -367,7 +370,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label class="wide"><span>상시 페이지 <small>한 줄에 하나: 제목 | 주소 | 키워드,키워드</small></span>
             <textarea class="bl-in" name="links" rows="3" placeholder="연말정산 총정리 | https://… | 연말정산,세금">${esc((c.links || []).map((l) => `${l.title} | ${l.url} | ${(l.keywords || []).join(",")}`).join("\n"))}</textarea></label>
           <button type="submit" class="bl-btn main wide">기준 저장</button>
-        </form></section>`;
+        </form></section>
+      <a class="bl-link" href="#blog/guide">운영 가이드 보기</a>`;
   }
 
   // ---------- 자동 글쓰기(예약 작업) 설정 (v6.05) ----------
@@ -412,6 +416,39 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${rec ? `<ul class="bl-own-list">${rec}</ul>` : ""}</section>`;
   }
 
+  // ---------- 통계(v6.10): 네이버 글마다 조회수, 날마다 늘어난 조회 ----------
+  function stats() {
+    const s = B.st || {}, T = s.total, nf = (x) => Number(x || 0).toLocaleString("ko-KR"), last = s.last || {};
+    const upd = last.at ? `${md(last.at)} ${hm(last.at)} 읽음` : "아직 읽지 않음";
+    const foot = `<section class="bl-card"><div class="bl-st-foot"><p class="bl-sub">${upd}${last.via ? ` · ${esc(last.via)}` : ""}. 하루 서너 번 자동으로 읽어요.${last.error ? `<br><span class="bl-err">${esc(last.error)}</span>` : ""}</p>
+        <button type="button" class="bl-btn" data-stpull>지금 읽기</button></div>
+        <a class="bl-link" href="#blog/guide">운영 가이드 보기</a></section>`;
+    if (!T) return `<section class="bl-card"><h2>네이버 조회수</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 탭에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
+    const D = s.daily || [], mx = Math.max(1, ...D.map((d) => d.views)), pmx = Math.max(1, ...s.posts.map((p) => p.views)), cmx = Math.max(1, ...s.cats.map((c) => c.avg));
+    const best = s.posts[0];
+    return `<section class="bl-st-hero">
+        <p class="bl-st-k">오늘 늘어난 네이버 조회</p>
+        <p class="bl-st-n">${T.d1 == null ? "–" : "+" + nf(T.d1)}</p>
+        <p class="bl-st-s">${T.d1 == null ? "오늘부터 적기 시작했어요. 늘어난 조회는 내일부터 보여요." : `최근 7일 +${nf(T.d7)}`}</p>
+        ${D.length ? `<div class="bl-st-bars" role="img" aria-label="날마다 늘어난 조회">${D.map((d) => `<i style="--h:${Math.max(4, Math.round(d.views / mx * 100))}%" title="${d.day} +${d.views}"><em>${d.views || ""}</em><span>${d.day.slice(8)}</span></i>`).join("")}</div>` : ""}
+        <dl class="bl-st-sum"><div><dt>누적 조회</dt><dd>${nf(T.views)}</dd></div><div><dt>올린 글</dt><dd>${nf(T.posts)}</dd></div><div><dt>글당 평균</dt><dd>${T.avg}</dd></div></dl>
+      </section>
+      ${best && best.views ? `<section class="bl-card"><h2>눈여겨볼 것</h2><ul class="bl-st-note">
+        <li>가장 많이 본 글은 <b>${esc(best.title)}</b> (${nf(best.views)}회)</li>
+        ${s.cats.length > 1 ? `<li>글당 조회가 가장 높은 갈래는 <b>${esc(s.cats[0].name)}</b> (평균 ${s.cats[0].avg}회)</li>` : ""}
+        ${T.zero ? `<li>아직 조회가 0인 글 ${T.zero}개</li>` : ""}</ul></section>` : ""}
+      <section class="bl-card"><h2>글마다 조회수 <small>많이 본 순 · ${T.posts}개</small></h2>
+        <ol class="bl-st-posts">${s.posts.map((p) => `<li style="--w:${(p.views / pmx).toFixed(3)}">
+          <a href="${p.pid ? `#blog/post?id=${p.pid}` : esc(p.url)}" ${p.pid ? "" : 'target="_blank" rel="noopener"'}><b>${esc(p.title)}</b>
+          <small>${esc((p.added || "").slice(5).replace("-", "/"))} · ${esc(p.cat || "기타")}${p.likes ? ` · 공감 ${p.likes}` : ""}${p.comments ? ` · 댓글 ${p.comments}` : ""}</small></a>
+          <span class="bl-st-v"><b>${nf(p.views)}</b>${p.d1 ? `<em>+${nf(p.d1)}</em>` : ""}</span></li>`).join("")}</ol></section>
+      <section class="bl-card"><h2>갈래마다 <small>글당 평균 조회</small></h2>
+        <ul class="bl-st-cats">${s.cats.map((c) => `<li><span>${esc(c.name)}<small>${c.posts}개 · 모두 ${nf(c.views)}회</small></span><i style="--w:${Math.round(c.avg / cmx * 100)}%"></i><b>${c.avg}</b></li>`).join("")}</ul></section>
+      ${s.google ? `<section class="bl-card"><h2>구글 검색 <small>블로그스팟 · 최근 28일</small></h2>
+        <dl class="bl-st-sum light"><div><dt>클릭</dt><dd>${nf(s.google.clicks)}</dd></div><div><dt>노출</dt><dd>${nf(s.google.impr)}</dd></div><div><dt>글</dt><dd>${nf(s.google.posts)}</dd></div></dl></section>` : ""}
+      ${foot}`;
+  }
+
   // ---------- 가이드 ----------
   function guide(v) {
     const areas = [...new Set(v.checks.map((x) => x.area))], done = v.checks.filter((x) => x.done).length;
@@ -452,12 +489,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
     if (B.sub === "issues") { host.innerHTML = await issues(); return; }
-    host.innerHTML = ({ today, posts, chan, guide }[B.sub] || today)(B.v);
+    host.innerHTML = ({ today, posts, chan, guide, stats }[B.sub] || today)(B.v);
   }
   async function reload(full) {
     B.v = await GET("/api/blog");
     if (full) B.picks = null;
     if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);
+    if (B.sub === "stats") B.st = await GET("/api/blog/stats");
     await draw();
   }
   const act = async (fn, ok, full) => { const r = await run(fn, ok); await reload(full); return r; };
@@ -520,6 +558,19 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (!confirm(keep.length ? `체크한 사진 ${keep.length}장을 글에 넣어요. 사람 얼굴이 보이는 사진은 없나요?` : "내 사진 없이 올릴까요? 무료 사진이 대신 들어가요.")) return;
       B.nimg = {};
       return void await act(() => api("POST", `/api/blog/post/${B.post.id}/own_photos`, { keep }), "사진을 확정했어요").catch(() => {});
+    }
+    if ((b = t("[data-stpull]"))) {
+      b.disabled = true; b.textContent = "읽는 중…";
+      const r = await run(() => api("POST", "/api/blog/stats/pull"), null).catch(() => null);
+      if (r) toast(r.msg);
+      const was = ((B.st || {}).last || {}).tried;
+      for (let i = 0; i < 20; i++) {          // 뒤에서 읽으니 끝날 때까지 잠깐씩 다시 본다(최대 1분)
+        await new Promise((ok) => setTimeout(ok, 3000));
+        if (B.sub !== "stats") return;
+        const st = await GET("/api/blog/stats");
+        if ((st.last || {}).tried !== was && ((st.last || {}).at || (st.last || {}).error)) { B.st = st; break; }
+      }
+      return void await reload();
     }
     if ((b = t("[data-own-sync]")) && !b.disabled) { b.disabled = true; return void await act(() => api("POST", "/api/blog/own/sync"), "내 자료에서 글감을 찾아 올렸어요", true).catch(() => {}); }
     if ((b = t("[data-approve]"))) {
@@ -613,7 +664,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   pages.blog = {
     async mount(h) {
-      B.sub = ["today", "posts", "chan", "guide", "post", "issues"].includes(h.sub) ? h.sub : "today";
+      B.sub = ["today", "posts", "chan", "guide", "stats", "post", "issues"].includes(h.sub) ? h.sub : "today";
       const back = B.sub === "post" ? "#blog/posts" : B.sub === "issues" ? "#blog/posts" : null;
       setTop(B.sub === "post" ? "글 보기" : B.sub === "issues" ? "모은 이슈" : "블로그", back ? { back } : {});
       view.innerHTML = `<div class="bl-app" id="blApp"><p class="bl-sub">불러오는 중…</p></div>`;

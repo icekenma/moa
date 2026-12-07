@@ -338,7 +338,7 @@ class EgoLite:
   await page.evaluate(() => { window.__al = []; });
   await pe(() => { const T = window.parent; window.alert = (m) => { T.__al.push(String(m)); }; window.confirm = (m) => { T.__al.push('confirm: ' + m); return true; }; return 1; });
   out.before = await cur();
-  out.want = await pe((q) => { const r = document.querySelector('input[name=theme][data-directoryseq="' + q + '"]'); const l = r && document.querySelector('label[for=' + r.id + ']'); return l ? l.innerText.trim() : ''; }, D.seq);
+  out.want = await pe((q) => { const r = document.querySelector('input[name=theme][data-directoryseq="' + q + '"]'); const l = r && document.querySelector('label[for=' + r.id + ']'); return l ? l.textContent.trim() : ''; }, D.seq);
   if (!out.want) throw new Error('topic not found');
   if (out.before !== out.want) {
     await clickAt(byCss, '#showBlogThemeList', 'open topic list');

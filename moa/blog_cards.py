@@ -19,6 +19,18 @@ PHOTO_Q = {"finance": "money saving coins", "tax": "tax calculator documents", "
            "weather": "sky clouds weather", "tech": "gadget technology desk", "policy": "government building documents", "other": "city life people"}
 
 
+CARD = {"head": "#0E3B43", "paper": "#F3F7F6", "soft": "#DCEBE8", "acc": "#A9DCCB"}      # use_theme()로 글마다 바뀐다
+
+
+def use_theme(seed):
+    """이 글의 카드 색을 정한다(대표 그림과 같은 테마)."""
+    try:
+        from . import blog_art as A
+        CARD.update(A.card_colors(seed))
+    except Exception:
+        pass
+
+
 def _fonts():
     try:
         from PIL import ImageFont
@@ -103,15 +115,15 @@ def checklist(path, title, items):
     if not F or not items:
         return None
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (W, H), "#F3F7F6")
+    im = Image.new("RGB", (W, H), CARD["paper"])
     d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 132], fill=BG)
+    d.rectangle([0, 0, W, 132], fill=CARD["head"])
     d.text((PAD, 36), _plain(title)[:28], font=F(50, True), fill=INK)
     y, f = 172, F(34)
     for it in items[:7]:
         if y > H - 70:
             break
-        d.rounded_rectangle([PAD, y + 4, PAD + 34, y + 38], radius=8, outline="#0E3B43", width=4)
+        d.rounded_rectangle([PAD, y + 4, PAD + 34, y + 38], radius=8, outline=CARD["head"], width=4)
         d.line([PAD + 8, y + 22, PAD + 15, y + 30, PAD + 27, y + 12], fill="#12A873", width=5)
         for ln in _wrap(d, _plain(it), f, W - PAD * 2 - 60, 2):
             d.text((PAD + 56, y), ln, font=f, fill="#17313A")
@@ -134,13 +146,13 @@ def table(path, title, rows):
     lines = [(_wrap(tmp, _plain(k), fk, kw - 48, 2), _wrap(tmp, _plain(v), fv, W - PAD * 2 - kw - 48, 3)) for k, v in rows]
     hs = [max(len(a), len(b)) * 42 + 34 for a, b in lines]
     h = max(H, 150 + sum(hs) + 50)
-    im = Image.new("RGB", (W, h), "#F3F7F6")
+    im = Image.new("RGB", (W, h), CARD["paper"])
     d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 116], fill=BG)
+    d.rectangle([0, 0, W, 116], fill=CARD["head"])
     d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
     y = 150
     for (ka, va), rh in zip(lines, hs):
-        d.rectangle([PAD, y, PAD + kw, y + rh - 6], fill="#DCEBE8")
+        d.rectangle([PAD, y, PAD + kw, y + rh - 6], fill=CARD["soft"])
         d.rectangle([PAD + kw, y, W - PAD, y + rh - 6], fill="#FFFFFF")
         for i, ln in enumerate(ka):
             d.text((PAD + 24, y + 14 + i * 42), ln, font=fk, fill="#0E3B43")
@@ -159,20 +171,20 @@ def key3(path, title, items):
         return None
     from PIL import Image, ImageDraw
     h = 700
-    im = Image.new("RGB", (W, h), "#E6F3EF")
+    im = Image.new("RGB", (W, h), CARD["paper"])
     d = ImageDraw.Draw(im)
     ft = F(54, True)
     head = _plain(title)[:20]
     tw = d.textlength(head, font=ft)
-    d.rectangle([(W - tw) / 2 - 14, 98, (W + tw) / 2 + 14, 124], fill="#A9DCCB")
+    d.rectangle([(W - tw) / 2 - 14, 98, (W + tw) / 2 + 14, 124], fill=CARD["acc"])
     d.text(((W - tw) / 2, 52), head, font=ft, fill="#0E3B43")
     n, gap = len(items), 26
     cw = (W - PAD * 2 - gap * (n - 1)) // n
     fh, fp, fn = F(40, True), F(27), F(40, True)
     for i, it in enumerate(items):
         x = PAD + i * (cw + gap)
-        d.rounded_rectangle([x, 170, x + cw, h - 60], radius=26, fill="#FFFFFF", outline="#0E3B43", width=4)
-        d.ellipse([x + 24, 194, x + 88, 258], fill="#0E3B43")
+        d.rounded_rectangle([x, 170, x + cw, h - 60], radius=26, fill="#FFFFFF", outline=CARD["head"], width=4)
+        d.ellipse([x + 24, 194, x + 88, 258], fill=CARD["head"])
         nw = d.textlength(str(i + 1), font=fn)
         d.text((x + 56 - nw / 2, 201), str(i + 1), font=fn, fill="#FFFFFF")
         y = 286
@@ -201,13 +213,13 @@ def oneline(path, text):
     if not F or len(text) < 6:
         return None
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (W, H), "#E6F3EF")
+    im = Image.new("RGB", (W, H), CARD["paper"])
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([48, 48, W - 48, H - 48], radius=36, fill="#FFFFFF")
     fr = F(40, True)
     lab = "핵심 한 줄 정리"
     lw = d.textlength(lab, font=fr)
-    d.rounded_rectangle([(W - lw) / 2 - 40, 92, (W + lw) / 2 + 40, 168], radius=14, fill="#0E3B43")
+    d.rounded_rectangle([(W - lw) / 2 - 40, 92, (W + lw) / 2 + 40, 168], radius=14, fill=CARD["head"])
     d.text(((W - lw) / 2, 106), lab, font=fr, fill="#FFFFFF")
     fb = F(58, True)
     lines = _wrap(d, text, fb, W - 240, 4)
@@ -234,15 +246,15 @@ def compare(path, title, head, rows):
     cells = [[_wrap(tmp, _plain(c), fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
     hs = [max(len(c) for c in r) * 40 + 32 for r in cells]
     h = max(H, 150 + sum(hs) + 50)
-    im = Image.new("RGB", (W, h), "#F3F7F6")
+    im = Image.new("RGB", (W, h), CARD["paper"])
     d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 116], fill=BG)
+    d.rectangle([0, 0, W, 116], fill=CARD["head"])
     d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
     y = 150
     for ri, (r, rh) in enumerate(zip(cells, hs)):
         x = PAD
         for j, c in enumerate(r):
-            d.rectangle([x, y, x + cw[j] - 4, y + rh - 6], fill="#0E3B43" if ri == 0 else ("#DCEBE8" if j == 0 else "#FFFFFF"))
+            d.rectangle([x, y, x + cw[j] - 4, y + rh - 6], fill=CARD["head"] if ri == 0 else (CARD["soft"] if j == 0 else "#FFFFFF"))
             for i, ln in enumerate(c):
                 d.text((x + 20, y + 14 + i * 40), ln, font=fk if (j == 0 or ri == 0) else fv, fill="#FFFFFF" if ri == 0 else ("#0E3B43" if j == 0 else "#17313A"))
             x += cw[j]

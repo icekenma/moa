@@ -1,0 +1,190 @@
+"""블로그 대표 그림(v6.03): 글마다 색·글꼴·짜임이 달라지게 그린다.
+
+- 테마 10가지(바탕·글자·강조색·제목 글꼴) × 짜임 7가지. 글 번호로 고르므로 이웃한 글끼리 겹치지 않는다.
+- 글꼴은 moa/assets/fonts 의 공개 글꼴(OFL: Black Han Sans, Do Hyeon, Jua, Nanum Myeongjo). 없으면 시스템 글꼴.
+- 그림 바탕은 AI 삽화나 무료 사진. 글자는 여기서 직접 얹는다(그림 속 글자는 깨지기 쉬워서).
+"""
+import os
+import re
+
+FDIR = os.path.join(os.path.dirname(__file__), "assets", "fonts")
+SYS = ("C:/Windows/Fonts/malgunbd.ttf", "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+       "/System/Library/Fonts/AppleSDGothicNeo.ttc")
+SYS_R = ("C:/Windows/Fonts/malgun.ttf", "/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+         "/System/Library/Fonts/AppleSDGothicNeo.ttc")
+DISPLAY = {"black": "BlackHanSans-Regular.ttf", "do": "DoHyeon-Regular.ttf", "jua": "Jua-Regular.ttf", "serif": "NanumMyeongjo-ExtraBold.ttf"}
+
+# 이름, 바탕, 글자, 강조, 강조 위 글자, 옅은 면, 종이(밝은 카드 바탕), 제목 글꼴
+THEMES = [
+    dict(name="navy", bg="#0B1437", ink="#FFFFFF", acc="#FFE14D", on="#0B1437", soft="#DDE3F7", paper="#F3F5FC", font="black"),
+    dict(name="paper", bg="#F4EFE6", ink="#1B1A17", acc="#D7352B", on="#FFFFFF", soft="#E6DDCB", paper="#FBF8F2", font="serif"),
+    dict(name="forest", bg="#0E3B2E", ink="#F4FFF9", acc="#7CF2C4", on="#06281E", soft="#D6EEE3", paper="#F1F8F4", font="do"),
+    dict(name="coral", bg="#FF6B5E", ink="#FFFFFF", acc="#1D2A5B", on="#FFFFFF", soft="#FFE1DC", paper="#FFF5F3", font="jua"),
+    dict(name="ink", bg="#111315", ink="#FFFFFF", acc="#C6F432", on="#111315", soft="#E4E7EA", paper="#F5F6F7", font="black"),
+    dict(name="sky", bg="#D9EEFF", ink="#0E2A4D", acc="#FF7A1A", on="#FFFFFF", soft="#BFDDF7", paper="#F2F9FF", font="do"),
+    dict(name="plum", bg="#3A1E4D", ink="#FFF6FF", acc="#FFB5E8", on="#2A1238", soft="#EADCF2", paper="#F8F2FB", font="jua"),
+    dict(name="sand", bg="#EADFC8", ink="#22331F", acc="#2F6B3F", on="#FFFFFF", soft="#DCCFAF", paper="#F8F3E7", font="serif"),
+    dict(name="cobalt", bg="#1F4FE0", ink="#FFFFFF", acc="#FFFFFF", on="#1F4FE0", soft="#DCE6FF", paper="#F3F6FF", font="black"),
+    dict(name="wine", bg="#4A1220", ink="#FFF4E6", acc="#E7B75F", on="#3A0C17", soft="#F0DFD0", paper="#FBF5EE", font="serif"),
+]
+LAYOUTS = 7
+
+
+def theme(seed):
+    return THEMES[(int(seed) * 7 + 3) % len(THEMES)]
+
+
+def font(kind, size):
+    """제목 글꼴(kind) 또는 본문 글꼴('bold'/'regular')."""
+    from PIL import ImageFont
+    paths = [os.path.join(FDIR, DISPLAY[kind])] if kind in DISPLAY else []
+    paths += list(SYS_R if kind == "regular" else SYS)
+    for p in paths:
+        if os.path.isfile(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except Exception:
+                continue
+    return None
+
+
+def _plain(s):
+    return re.sub(r"\*\*|__|`", "", str(s or "")).strip()
+
+
+def _dark(hexc):
+    r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
+    return (r * 299 + g * 587 + b * 114) / 1000 < 140
+
+
+def cover(path, art, lines, seed=0, chip=""):
+    """대표 그림(1200×1200). lines = 큰 글 2줄. 실패하면 None."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter
+    except Exception:
+        return None
+    lines = [_plain(x)[:14] for x in (lines or []) if _plain(x)][:2]
+    if not lines or not art or not os.path.isfile(art) or not font("bold", 20):
+        return None
+    th, lay, S = theme(seed), (int(seed) * 3 + 1) % LAYOUTS, 1200
+    src = Image.open(art).convert("RGB")
+    im = Image.new("RGB", (S, S), th["bg"])
+    d = ImageDraw.Draw(im)
+
+    def fill(w, h):
+        k = max(w / src.width, h / src.height)
+        t = src.resize((int(src.width * k) + 1, int(src.height * k) + 1))
+        x0, y0 = (t.width - w) // 2, (t.height - h) // 2
+        return t.crop((x0, y0, x0 + w, y0 + h))
+
+    def fit(text, size, width, kind=None):
+        f = font(kind or th["font"], size)
+        while size > 52 and d.textlength(text, font=f) > width:
+            size -= 4
+            f = font(kind or th["font"], size)
+        return f
+
+    def title(x, y, width, align="left", s1=132, s2=112, ink=None, band=True):
+        """첫 줄은 큰 글, 둘째 줄은 강조 띠(또는 밑줄). 그린 뒤 아래 끝 y 를 돌려준다."""
+        ink = ink or th["ink"]
+        f1 = fit(lines[0], s1, width)
+        w1 = d.textlength(lines[0], font=f1)
+        ox = {"left": x, "center": x + (width - w1) / 2, "right": x + width - w1}[align]
+        d.text((ox, y), lines[0], font=f1, fill=ink)
+        y += int(f1.size * 1.18)
+        if len(lines) > 1:
+            f2 = fit(lines[1], s2, width - (72 if band else 0))
+            w2 = d.textlength(lines[1], font=f2)
+            ox = {"left": x + (36 if band else 0), "center": x + (width - w2) / 2, "right": x + width - w2 - (36 if band else 0)}[align]
+            if band:
+                d.rounded_rectangle([ox - 36, y + 8, ox + w2 + 36, y + f2.size + 46], radius=14, fill=th["acc"])
+                d.text((ox, y + 14), lines[1], font=f2, fill=th["on"])
+                y += f2.size + 60
+            else:
+                d.text((ox, y), lines[1], font=f2, fill=th["acc"] if th["acc"] != th["ink"] else ink)
+                y += int(f2.size * 1.2)
+        return y
+
+    def tag(x, y, text, fg=None, bgc=None):
+        if not text:
+            return
+        f = font("bold", 34)
+        w = d.textlength(text, font=f)
+        d.rounded_rectangle([x, y, x + w + 44, y + 62], radius=31, fill=bgc or th["acc"])
+        d.text((x + 22, y + 9), text, font=f, fill=fg or th["on"])
+
+    if lay == 0:                                   # 위 그림(둥근 모서리) + 아래 가운데 제목
+        ph = fill(S - 120, 620)
+        m = Image.new("L", ph.size, 0)
+        ImageDraw.Draw(m).rounded_rectangle([0, 0, ph.width, ph.height], radius=36, fill=255)
+        im.paste(ph, (60, 60), m)
+        tag(92, 92, chip)
+        title(80, 716, S - 160, "center")
+    elif lay == 1:                                 # 그림 꽉 채움 + 아래 어두운 띠 + 왼쪽 제목
+        im.paste(fill(S, S), (0, 0))
+        shade = Image.new("RGB", (S, S), th["bg"] if _dark(th["bg"]) else "#101214")
+        mask = Image.new("L", (S, S), 0)
+        md = ImageDraw.Draw(mask)
+        for yy in range(S):
+            md.line([0, yy, S, yy], fill=int(max(0, min(240, (yy - 330) * 0.44))))
+        im.paste(shade, (0, 0), mask)
+        d = ImageDraw.Draw(im)
+        tag(70, 70, chip)
+        title(70, 740, S - 140, "left", 126, 104, ink="#FFFFFF")
+    elif lay == 2:                                 # 왼쪽 색 판 + 오른쪽 그림 + 세로 강조 줄
+        pw = 660
+        im.paste(fill(S - pw, S), (pw, 0))
+        d.rectangle([pw - 16, 0, pw, S], fill=th["acc"])
+        tag(60, 90, chip)
+        y = title(60, 400, pw - 130, "left", 112, 94)
+        d.rectangle([60, y + 30, 200, y + 40], fill=th["ink"])
+    elif lay == 3:                                 # 동그란 그림 + 왼쪽 아래 제목
+        r = 350
+        ph = fill(r * 2, r * 2)
+        m = Image.new("L", ph.size, 0)
+        ImageDraw.Draw(m).ellipse([0, 0, r * 2, r * 2], fill=255)
+        d.ellipse([S - r * 2 - 96, 34, S - 96 + 0, 34 + r * 2], fill=th["acc"])
+        im.paste(ph, (S - r * 2 - 60, 0), m)
+        tag(70, 90, chip, fg=th["bg"], bgc=th["ink"])
+        title(70, 790, S - 140, "left", 130, 106)
+    elif lay == 4:                                 # 비스듬히 자른 그림 + 아래 제목
+        ph = fill(S, 760)
+        m = Image.new("L", ph.size, 0)
+        ImageDraw.Draw(m).polygon([(0, 0), (S, 0), (S, 560), (0, 760)], fill=255)
+        im.paste(ph, (0, 0), m)
+        d.line([(0, 772), (S, 572)], fill=th["acc"], width=16)
+        tag(70, 70, chip)
+        title(70, 800, S - 140, "right", 124, 104)
+    elif lay == 5:                                 # 잡지풍: 기울인 사진 카드 + 큰 제목
+        card = fill(720, 520)
+        frame = Image.new("RGBA", (760, 560), (255, 255, 255, 255))
+        frame.paste(card, (20, 20))
+        frame = frame.rotate(-5, expand=True, resample=Image.BICUBIC)
+        sh = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+        sh.paste((0, 0, 0, 90), (0, 0, frame.width, frame.height), frame.split()[3])
+        sh = sh.filter(ImageFilter.GaussianBlur(14))
+        im.paste(sh, (250, 96), sh)
+        im.paste(frame, (236, 70), frame)
+        d = ImageDraw.Draw(im)
+        d.rectangle([70, 700, S - 70, 706], fill=th["ink"])
+        tag(70, 90, chip)
+        title(70, 736, S - 140, "left", 136, 108, band=False)
+    else:                                          # 그림 꽉 채움 + 가운데 이름표 상자
+        im.paste(fill(S, S).filter(ImageFilter.GaussianBlur(2)), (0, 0))
+        veil = Image.new("RGB", (S, S), "#000000")
+        im.paste(veil, (0, 0), Image.new("L", (S, S), 70))
+        d = ImageDraw.Draw(im)
+        d.rectangle([110, 330, S - 110, 870], fill=th["bg"])
+        d.rectangle([134, 354, S - 134, 846], outline=th["acc"], width=6)
+        tag(170, 390, chip)
+        title(170, 500, S - 340, "center", 116, 96)
+    im.save(path, "JPEG", quality=90)
+    return path
+
+
+def card_colors(seed):
+    """본문 카드(표·핵심 3가지·한 줄 정리)에 쓸 색: 머리띠는 어두운 쪽, 바탕은 그 테마의 밝은 종이색."""
+    th = theme(seed)
+    head = th["bg"] if _dark(th["bg"]) else th["ink"]
+    acc = th["acc"] if not _dark(th["acc"]) and th["acc"] != "#FFFFFF" else th["soft"]
+    return {"head": head, "paper": th["paper"], "soft": th["soft"], "acc": acc, "font": th["font"]}

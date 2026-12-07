@@ -1090,6 +1090,7 @@ class Blog:
             except Exception as e:
                 self.db.log("system", "error", f"블로그 그림 만들기 실패({what}): {e}", _iso())
                 return None
+        BC.use_theme(int(pid))                    # 이 글의 카드 색(대표 그림과 같은 테마)
         arts = self.art_files(pid)
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
         photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
@@ -1098,7 +1099,8 @@ class Blog:
         if base:
             words = (p["keyword"] or nv.get("title", "")).split()
             lines = nv.get("cover") or [" ".join(words[:max(1, len(words) // 2)])[:12], " ".join(words[max(1, len(words) // 2):])[:12]]
-            cover = safe("대표(그림)", lambda: BC.cover_art(pre + "-coverart.jpg", base, lines, cat, int(pid)))
+            from . import blog_art as BA
+            cover = safe("대표(그림)", lambda: BA.cover(pre + "-coverart.jpg", base, lines, int(pid), chip or ""))
             if cover and not arts:
                 photos = photos[1:]                                       # 대표에 쓴 사진은 본문에 다시 넣지 않는다
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))

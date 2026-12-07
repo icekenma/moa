@@ -89,6 +89,7 @@
 - 요청 하나에 JSON 코드블록 하나씩, 요청 순서대로 모두 ${list.length}개를 냅니다. 코드블록 사이에 설명은 넣지 않습니다.
 - 각 답의 맨 앞 번호 키(issue_id 또는 post_id)는 요청문에 적힌 값 그대로 둡니다(앱이 이 번호로 어느 요청의 답인지 맞춥니다).
 - 글 작성 요청은 요청마다 따로 웹 검색을 합니다. 한 요청의 사실을 다른 요청의 글에 쓰지 않습니다.
+- 묶음이라고 줄여 쓰지 않습니다. 요청문마다 정한 분량(글 본문 1,500자 이상, 네이버판 2,500자 이상)을 각각 지킵니다. 분량이 모자라면 앱이 보강 요청을 다시 만듭니다.
 - 답이 길어 한 번에 다 못 내면, 끝낸 요청의 코드블록까지만 온전히 내고 멈춥니다. "계속"이라고 하면 다음 요청부터 이어서 냅니다.
 
 ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} (${a.kind_name}) ━━━━━━━━\n${a.prompt}`).join("\n\n")}`;
@@ -96,10 +97,16 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   function bundleCard(asks) {
     if (asks.length < 2) return "";
     const list = bundleAsks(asks), st = B.open.bundle || 0, len = bundleText(list).length;
+    const cnt = (k) => list.filter((a) => a.kind === k).length, fix = cnt("rewrite") + cnt("naver");
+    const head = [cnt("triage") ? `이슈 선별 ${cnt("triage")}건` : "", cnt("article") ? `새 글 ${cnt("article")}건` : "", fix ? `받은 글 보강 ${fix}건` : ""].filter(Boolean).join(" · ");
+    const tag = { triage: "선별", article: "새 글", rewrite: "보강(다시 쓰기)", naver: "보강(네이버판)" };
     const step = (n, title, body, on) => `<li class="bl-step${on ? " now" : ""}${st > n ? " done" : ""}"><span class="bl-sn">${st > n ? "✓" : n + 1}</span><div><b>${title}</b>${body}</div></li>`;
     return `<article class="bl-ask bl-bundle">
       <header><span class="bl-kind k-bundle">한 번에</span><h3>열린 요청 ${list.length}건 묶어서 처리</h3></header>
-      <p class="bl-sub">${list.map((a) => esc(a.label || a.kind_name)).join(" · ")}${asks.length > list.length ? ` <b>· 글 작성은 한 번에 ${BUNDLE_ARTICLES}건까지라 남은 ${asks.length - list.length}건은 다음 묶음으로 해요</b>` : ""}</p>
+      <p class="bl-sub"><b>${head}</b></p>
+      <ul class="bl-blist">${list.map((a) => `<li><span class="k-${a.kind}">${tag[a.kind] || esc(a.kind_name)}</span>${esc(a.label || "")}</li>`).join("")}</ul>
+      ${fix ? `<p class="bl-sub">보강은 이미 받은 글(승인 대기에 있는 글)이 분량 같은 기준에 못 미쳐 앱이 만든 요청이에요. 새 글이 아니에요. 보강 없이 그대로 쓰려면 '하나씩 처리하기'에서 ✕로 지워요.</p>` : ""}
+      <p class="bl-sub">${""}${asks.length > list.length ? ` <b>· 글 작성은 한 번에 ${BUNDLE_ARTICLES}건까지라 남은 ${asks.length - list.length}건은 다음 묶음으로 해요</b>` : ""}</p>
       <ol class="bl-steps">
         ${step(0, "묶음 요청문 복사", `<button type="button" class="bl-btn ${st === 0 ? "main" : ""}" data-bcopy>묶음 요청문 복사 <small>${(len / 1000).toFixed(1)}천 자</small></button>`, st === 0)}
         ${step(1, "Claude 대화창에 붙여 넣기", `<a class="bl-btn ${st === 1 ? "main" : ""}" href="${esc((B.v && B.v.cfg.chat_url) || "https://claude.ai/new")}" target="_blank" rel="noopener" data-bwent>${B.v && B.v.cfg.chat_url ? "고정 대화방 열기" : "새 대화 열기"}</a>`, st === 1)}

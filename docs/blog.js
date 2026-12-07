@@ -139,9 +139,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       : ["오늘 할 일을 마쳤어요", `다음 이슈 모으기는 매일 ${c.daily_time}`];
     const steps = [["후보", F.cands, "#bl-s-cands"], ["요청", F.asks, "#bl-s-asks"], ["승인 대기", F.pending, "#bl-s-pend"], ["발행 예정", F.queue, "#blog/posts"], ["네이버 대기", F.naver, "#bl-s-nq"]];
     const now = steps.findIndex(([, n]) => n > 0);
+    const two = (iso) => whenLeft(iso).split(" · ");      // ["오늘 08:40", "52분 뒤"]
+    const nb = F.next_blog || F.next_naver;
     const nexts = [
-      v.auto && v.auto.on && F.next_auto ? ["자동 글쓰기", whenLeft(F.next_auto), `글 ${v.auto.now.posts} · 삽화 ${v.auto.now.art}`] : ["자동 글쓰기", "꺼져 있어요", "채널에서 켜요"],
-      ["다음 발행", F.next_blog ? whenLeft(F.next_blog) : F.next_naver ? whenLeft(F.next_naver) : "예정 없음", F.next_blog ? "블로그스팟" : F.next_naver ? "네이버" : `오늘 ${v.today}/${c.publish_cap}`],
+      v.auto && v.auto.on && F.next_auto ? ["자동 글쓰기", two(F.next_auto)[0], `${two(F.next_auto)[1] || ""} · 글 ${v.auto.now.posts}`] : ["자동 글쓰기", "꺼짐", "채널에서 켜요"],
+      ["다음 발행", nb ? two(nb)[0] : "예정 없음", nb ? `${two(nb)[1] || ""} · ${F.next_blog ? "블로그" : "네이버"}` : `오늘 ${v.today}/${c.publish_cap}`],
       ["오늘 조회", F.views_today == null ? "–" : `${Number(F.views_today).toLocaleString("ko-KR")}회`, `네이버 발행 ${F.naver_today || 0}/${c.naver_cap}`],
     ];
     return `<section class="bl-hero">

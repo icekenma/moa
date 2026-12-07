@@ -193,6 +193,21 @@ class EgoLite:
   out.keep = ['p1'];"""
         return self.run(self.script(name, {"url": url}, body), timeout=60)
 
+    def peek(self, url, n=60000):
+        """읽기만: 주소를 열어 접근성 스냅샷·iframe 주소·HTML 앞부분을 돌려준다(네이버 관리 화면 자동화를 짜기 전에 구조를 보려고)."""
+        body = """
+  await page.goto(D.url, { timeout: 40000 });
+  try { await page.waitForLoadState('load', { timeout: 15000 }); } catch (e) {}
+  await page.waitForTimeout(1500);
+  out.url = await page.url();
+  try { out.snap = String(await page.snapshot()).slice(0, D.n); } catch (e) { out.snap_err = String(e).slice(0, 200); }
+  out.dom = await page.evaluate((n) => ({
+    title: document.title,
+    frames: [...document.querySelectorAll('iframe,frame')].map((f) => ({ id: f.id, name: f.name, src: f.src })),
+    html: document.documentElement.outerHTML.slice(0, n),
+  }), D.n);"""
+        return self.run(self.script("woosuk world peek", {"url": url, "n": n}, body), timeout=90)
+
     def naver_draft(self, title, text, html, shot):
         """네이버 블로그 글쓰기 화면을 열어 제목·본문(서식)을 채우고 '저장'(임시저장)까지만 누른다. 발행은 사람이.
         반환: {state: saved|filled|login, title_ok, body_len, shot, url}"""

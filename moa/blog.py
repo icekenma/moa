@@ -661,6 +661,18 @@ class Blog:
     def _ego_use(self):
         return bool(self.cfg()["ego"]) and self.ego.ready()
 
+    def ego_peek(self, url):
+        """네이버 블로그 관리 화면 구조 읽기(읽기만, 네이버 블로그 주소만)."""
+        from urllib.parse import urlparse
+        if urlparse(str(url or "")).hostname not in ("admin.blog.naver.com", "blog.naver.com", "m.blog.naver.com"):
+            raise ValueError("네이버 블로그 주소만 읽을 수 있어요")
+        if not self.ego.ready():
+            raise ValueError("Ego Lite와 연결되지 않았어요")
+        try:
+            return self.ego.peek(url)
+        except Exception as e:
+            raise ValueError(f"Ego Lite 읽기 실패: {e}")
+
     def ego_test(self):
         st = self.ego.status(fresh=True)
         return {"ok": st["ready"], "msg": st["msg"]}

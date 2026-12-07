@@ -1708,6 +1708,10 @@ def create_app(rt, updater=None):
             return jsonify(error="화면 사진이 없어요"), 404
         return send_from_directory(os.path.dirname(f), os.path.basename(f), max_age=0)
 
+    @app.post("/api/blog/ego/peek")
+    def blog_ego_peek():
+        return _blog(lambda: rt.blog.ego_peek(body().get("url")))
+
     @app.post("/api/blog/ego/test")
     def blog_ego_test():
         return _blog(rt.blog.ego_test)

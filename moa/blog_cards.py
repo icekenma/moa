@@ -351,7 +351,10 @@ def save_art(data, path, max_side=1600):
 
 
 # 제목·키워드에 이런 말이 있으면 그 물건·장면 사진을 먼저 찾는다(상표 이름으로는 찾지 않고, 무슨 종류인지로만)
-TOPIC_Q = (("게임|플레이스테이션|닌텐도|PS5|엑스박스|콘솔", "game controller gaming"), ("휴대폰|스마트폰|갤럭시|아이폰|요금제", "smartphone hand"),
+TOPIC_Q = (("최저임금|월급|급여|임금|연봉|시급", "paycheck salary wallet"), ("연금|노후|퇴직", "retirement savings elderly couple"),
+           ("보험료|실손|자동차보험", "insurance contract signing"), ("사기|피싱|해킹|유출|보이스", "cyber security lock laptop"),
+           ("우박|차량 피해|침수", "car windshield rain"), ("청약|분양|입주", "new apartment construction"),
+           ("게임|플레이스테이션|닌텐도|PS5|엑스박스|콘솔", "game controller gaming"), ("휴대폰|스마트폰|갤럭시|아이폰|요금제", "smartphone hand"),
            ("노트북|컴퓨터|태블릿|PC", "laptop computer desk"), ("전기요금|가스요금|난방|전기세", "light bulb electricity bill"),
            ("연말정산|세금|환급|종합소득|부가세", "tax calculator documents"), ("카드|대출|금리|예금|적금|이자", "bank credit card coins"),
            ("지원금|수당|바우처|복지|장려금", "piggy bank family savings"), ("아파트|전세|월세|청약|임대", "apartment building keys"),
@@ -368,11 +371,16 @@ def photo_queries(category, text):
     return [hit, cat] if hit and hit != cat else [cat, PHOTO_Q["other"] if cat != PHOTO_Q["other"] else "notebook desk coffee"]
 
 
-def photos(http, key, category, out_dir, prefix, n=2, seed=0, text=""):
+def photos(http, key, category, out_dir, prefix, n=2, seed=0, text="", queries=None):
     """Pixabay에서 가로 사진 n장을 받아 저장한다(검색어마다 한 장). 받아 둔 것이 있으면 다시 받지 않는다. 키가 없거나 실패하면 []."""
     import hashlib
     out = []
-    for i, q in enumerate(photo_queries(category, text)[:max(0, n)]):
+    qs = [re.sub(r"[^A-Za-z0-9 ]+", " ", str(q)).strip()[:60] for q in (queries or [])]      # 글마다 뽑은 검색어(영어)가 있으면 그것부터
+    qs = [q for q in qs if len(q) >= 3] + photo_queries(category, text)
+    qs = list(dict.fromkeys(qs))
+    for i, q in enumerate(qs):
+        if len(out) >= max(0, n):
+            break
         f = os.path.join(out_dir, f"{prefix}-photo{i + 1}-{hashlib.md5(q.encode()).hexdigest()[:6]}.jpg")
         if os.path.isfile(f):
             out.append(f)

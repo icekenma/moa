@@ -727,7 +727,7 @@ class Blog:
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 15)],
                 "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
-                "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
+                "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
 
@@ -1094,7 +1094,7 @@ class Blog:
         arts = self.art_files(pid)
         cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
         photos = safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
-                                               text=f"{p['keyword'] or ''} {nv.get('title', '')}")) or []
+                                               text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q"))) or []
         base = arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진
         if base:
             words = (p["keyword"] or nv.get("title", "")).split()

@@ -29,6 +29,15 @@
   const LEVEL = { pass: ["검수 통과", "pass"], warn: ["확인 필요", "warn"], fail: ["검수 실패", "fail"] };
   const ANGLE_ICON = { "신청방법": "✍︎", "대상조회": "⌕", "금액계산": "₩", "일정정리": "◷", "변경점": "↻", "대처요령": "!", "비교": "⇄" };
   const hm = (s) => (s ? s.slice(11, 16) : "");
+  // 예정 시각을 '오늘 14:30 · 1시간 20분 뒤'처럼. 지났으면 '곧'
+  const whenLeft = (iso) => {
+    if (!iso) return "";
+    const t = new Date(iso), m = Math.round((t - Date.now()) / 60000), same = t.toDateString() === new Date().toDateString();
+    const day = same ? "오늘" : `${t.getMonth() + 1}/${t.getDate()}`, hhmm = iso.slice(11, 16);
+    if (m <= 1) return `${day} ${hhmm} · 곧`;
+    return `${day} ${hhmm} · ${m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}` : `${m}분`} 뒤`;
+  };
+  const leftOnly = (iso) => { const m = Math.round((new Date(iso) - Date.now()) / 60000); return m <= 0 ? "곧" : m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}` : `${m}분`; };
   const md = (s) => (s ? `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}` : "");
   const pill = (txt, cls) => `<span class="bl-pill ${cls}">${esc(txt)}</span>`;
 
@@ -77,7 +86,7 @@
   }
 
   // ---------- 묶음 요청(v6.08): 열린 요청을 한 번에 복사하고 답도 한 번에 반영 ----------
-  const BUNDLE_ARTICLES = 3;        // 글 작성은 한 묶음에 3건까지(답이 너무 길면 대화창에서 잘린다)
+  const BUNDLE_ARTICLES = 2;        // 글 작성은 한 묶음에 2건까지(3건씩 묶었더니 답이 기준 분량의 절반으로 줄었다, 2026-12-07)
   function bundleAsks(asks) {
     let n = 0;
     return asks.filter((a) => a.kind !== "article" || ++n <= BUNDLE_ARTICLES);
@@ -105,8 +114,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     return `<article class="bl-ask bl-bundle">
       <header><span class="bl-kind k-bundle">한 번에</span><h3>열린 요청 ${list.length}건 묶어서 처리</h3></header>
       <p class="bl-sub"><b>${head}</b></p>
-      <ul class="bl-blist">${list.map((a) => `<li><span class="k-${a.kind}">${tag[a.kind] || esc(a.kind_name)}</span>${esc(a.label || "")}</li>`).join("")}</ul>
-      ${fix ? `<p class="bl-sub">보강은 이미 받은 글(승인 대기에 있는 글)이 분량 같은 기준에 못 미쳐 앱이 만든 요청이에요. 새 글이 아니에요. 보강 없이 그대로 쓰려면 '하나씩 처리하기'에서 ✕로 지워요.</p>` : ""}
+      <ul class="bl-blist">${list.map((a) => `<li><span class="k-${a.kind}">${tag[a.kind] || esc(a.kind_name)}</span><em>${esc(a.label || "")}</em><button type="button" class="bl-x" data-cancel="${a.id}" aria-label="이 요청 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 15)}</button></li>`).join("")}</ul>
+      ${fix ? `<p class="bl-sub">보강은 이미 받은 글(승인 대기에 있는 글)이 분량 같은 기준에 못 미쳐 앱이 만든 요청이에요. 새 글이 아니에요. 보강 없이 지금 글 그대로 쓰려면 지우면 돼요.</p>
+        <button type="button" class="bl-btn ghost" data-cancelfix>보강 ${fix}건 모두 지우기</button>` : ""}
       <p class="bl-sub">${""}${asks.length > list.length ? ` <b>· 글 작성은 한 번에 ${BUNDLE_ARTICLES}건까지라 남은 ${asks.length - list.length}건은 다음 묶음으로 해요</b>` : ""}</p>
       <ol class="bl-steps">
         ${step(0, "묶음 요청문 복사", `<button type="button" class="bl-btn ${st === 0 ? "main" : ""}" data-bcopy>묶음 요청문 복사 <small>${(len / 1000).toFixed(1)}천 자</small></button>`, st === 0)}
@@ -151,6 +161,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     return `<a class="bl-post" href="#blog/post?id=${p.id}">
       <div class="bl-pt">${pill(st, sc)}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
+      ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그 발행 ${whenLeft(p.eta.blog)}</small>` : ""}
+      ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
+      ${p.status === "pending" && p.expires ? `<small class="bl-eta${new Date(p.expires) - Date.now() < 4 * 3600e3 ? " soon" : ""}">${leftOnly(p.expires)} 뒤 닫혀요</small>` : ""}
       ${p.views != null ? `<small class="bl-views">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b></small>` : ""}
       ${p.status === "pending" && p.flags.length ? `<ul class="bl-flags">${p.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}${p.nflags > p.flags.length ? `<li>외 ${p.nflags - p.flags.length}건</li>` : ""}</ul>` : ""}
       ${p.error && p.status !== "published" ? `<small class="bl-err">${esc(p.error)}</small>` : ""}
@@ -182,6 +195,10 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <h1>${esc(p.title)}</h1>
         ${p.url ? `<a class="bl-url" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>` : pub && p.target === "local" ? `<small>테스트 저장으로 발행됨(노트북 data/blog_out)</small>` : ""}
         ${p.error ? `<p class="bl-err">${esc(p.error)}</p>` : ""}
+        ${p.status === "approved" && p.eta && p.eta.blog ? `<p class="bl-eta big">블로그 발행 예정 <b>${whenLeft(p.eta.blog)}</b></p>` : ""}
+        ${p.eta && p.eta.naver ? `<p class="bl-eta big">네이버 발행 예정 <b>${whenLeft(p.eta.naver)}</b>${p.eta.hold ? `<i>${esc(p.eta.hold)}</i>` : ""}</p>` : ""}
+        ${p.status === "pending" && p.expires ? `<p class="bl-eta big${new Date(p.expires) - Date.now() < 4 * 3600e3 ? " soon" : ""}">승인하지 않으면 <b>${leftOnly(p.expires)} 뒤</b> 닫혀요</p>` : ""}
+        ${pendNav(p)}
         ${p.views != null ? `<p class="bl-sub">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b> · <a href="#blog/stats">통계 보기</a></p>` : ""}
       </section>
       ${asks.map(askCard).join("")}
@@ -226,6 +243,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   }
 
   // ---------- 네이버 발행(v5.87): 글마다 사람이 승인해야만 올린다 ----------
+  function pendNav(p) {           // 승인 대기 글 사이를 바로 넘긴다
+    const ids = p.pending_ids || [], i = ids.indexOf(p.id);
+    if (p.status !== "pending" || ids.length < 2 || i < 0) return "";
+    return `<nav class="bl-pnav" aria-label="승인 대기 글 넘기기"><a class="bl-btn${i ? "" : " off"}" ${i ? `href="#blog/post?id=${ids[i - 1]}"` : ""}>이전</a><span>승인 대기 ${i + 1}/${ids.length}</span><a class="bl-btn${i < ids.length - 1 ? "" : " off"}" ${i < ids.length - 1 ? `href="#blog/post?id=${ids[i + 1]}"` : ""}>다음</a></nav>`;
+  }
   const nvGo = (p) => !!(B.v && B.v.cfg.naver_auto && p.naver_full && !p.naver_full.posted && !(p.naver_full.warn || []).length);
   // 내 사진 확인(v6.07): 얼굴 찾기는 멀리 찍힌 사람을 놓친다. 그래서 글에 넣을 사진은 사람이 한 번 보고 확정한다
   const ownNeed = (p) => !!((p.own_photos || []).length && !p.own_ok && p.naver_full && !p.naver_full.posted);
@@ -264,7 +286,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const n = p.naver_full, e = n.ego || {}, on = egoOn(p);
     if (n.posted || !(B.v && B.v.cfg.naver_auto)) return "";
     if (e.state === "running") return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${pill("작업 중", "go")}</div><p class="bl-sub"><span class="bl-dot"></span>노트북 Ego Lite가 네이버 글쓰기에 채우는 중이에요(1~2분)</p></div>`;
-    if (n.want) return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${pill("승인됨 · 대기", "go")}</div><p class="bl-sub">${esc(p.naver_wait || "곧 올려요")}</p>
+    if (n.want) return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${pill("승인됨 · 대기", "go")}</div><p class="bl-sub">${p.eta && p.eta.naver ? `<b>${whenLeft(p.eta.naver)}</b> 예정 · ` : ""}${esc(p.naver_wait || "곧 올려요")}</p>
       <div class="bl-row"><button type="button" class="bl-btn" data-ncancel>대기 취소</button></div></div>`;
     return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${e.state === "dry" ? pill("직전까지 확인함", "done") : e.state === "publish_unknown" ? pill("확인 필요", "bad") : ""}</div>
       <p class="bl-sub">${e.msg && ["dry", "publish_unknown", "fail", "filled", "login"].includes(e.state) ? esc(e.msg) : `누르면 노트북의 Ego Lite가 카테고리·태그·그림까지 넣어 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.`}</p>
@@ -585,6 +607,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       } catch (err) { await reload(); }
       return;
     }
+    if ((b = t("[data-cancelfix]"))) { if (confirm("보강 요청을 모두 지울까요? 글은 지금 상태 그대로 승인 대기에 남아요.")) { const r = await act(() => api("POST", "/api/blog/asks/cancel_fixes")); if (r) toast(r.msg); } return; }
     if ((b = t("[data-cancel]"))) { if (confirm("이 요청을 취소할까요?")) await act(() => api("POST", `/api/blog/ask/${b.dataset.cancel}/cancel`), "취소했어요"); return; }
     if ((b = t("[data-collect]"))) { b.disabled = true; b.textContent = "모으는 중…"; const r = await run(() => api("POST", "/api/blog/collect")).catch(() => null); if (r) toast(r.msg); await reload(true); return; }
     if ((b = t("[data-skip]"))) { await act(() => api("POST", `/api/blog/issue/${b.dataset.skip}/skip`), "뺐어요"); B.picks.delete(Number(b.dataset.skip)); return; }
@@ -621,8 +644,10 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (ownNeed(B.post)) { toast("먼저 '내 사진 확인'에서 글에 넣을 사진을 확정해 주세요"); const c = $(".bl-ownp"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
       const title = ($("input[name=blTitle]:checked") || {}).value;
       b.disabled = true;
+      const rest = (B.post.pending_ids || []).filter((x) => x !== B.post.id);
       const r = await run(() => api("POST", `/api/blog/post/${B.post.id}/approve`, { title })).catch(() => null);
-      if (r) toast(r.msg);
+      if (r) toast(r.msg + (rest.length ? ` · 다음 대기 글로 넘어가요(${rest.length}건 남음)` : ""));
+      if (r && rest.length) { location.hash = `#blog/post?id=${rest[0]}`; return; }
       return reload();
     }
     if ((b = t("[data-rewrite]"))) {
@@ -632,7 +657,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       });
       return;
     }
-    if ((b = t("[data-reject]"))) { if (confirm("이 글을 반려할까요?")) await act(() => api("POST", `/api/blog/post/${B.post.id}/reject`, {}), "반려했어요"); return; }
+    if ((b = t("[data-reject]"))) {
+      if (!confirm("이 글을 반려할까요?")) return;
+      const rest = (B.post.pending_ids || []).filter((x) => x !== B.post.id);
+      await act(() => api("POST", `/api/blog/post/${B.post.id}/reject`, {}), "반려했어요");
+      if (rest.length) location.hash = `#blog/post?id=${rest[0]}`;
+      return;
+    }
     if ((b = t("[data-republish]"))) { const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/republish`)); toast(r.msg); return; }
     if ((b = t("[data-naver]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver`), "네이버판 요청을 만들었어요"); window.scrollTo(0, 0); return; }
     if ((b = t("[data-ncopy]"))) {

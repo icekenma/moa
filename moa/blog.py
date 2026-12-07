@@ -1421,6 +1421,50 @@ class Blog:
         t = datetime.fromisoformat(last) + timedelta(minutes=int(self.cfg()["gap_min"]))
         return _iso(t) if t > _now() else None
 
+    @staticmethod
+    def _slots(start, gap_min, used, cap, n):
+        """start부터 gap_min분 간격으로 n개의 예정 시각. 하루 cap개를 채우면 다음 날 아침으로 넘긴다."""
+        out, t = [], start
+        for _ in range(n):
+            if used >= cap:
+                t = (t + timedelta(days=1)).replace(hour=0, minute=10, second=0, microsecond=0)
+                used = 0
+            out.append(t)
+            used += 1
+            nt = t + timedelta(minutes=gap_min)
+            if nt.date() != t.date():
+                used = 0
+            t = nt
+        return out
+
+    def etas(self):
+        """글 번호 → 예정 시각(v6.15). blog: 원본 블로그 발행 예정, naver: 네이버 발행 예정. 상한·간격 기준 어림값."""
+        c, now, out = self.cfg(), _now(), {}
+        q = self.db.q("SELECT id FROM bl_posts WHERE status='approved' ORDER BY approved")
+        if q:
+            last = (self.db.one("SELECT MAX(published) m FROM bl_posts WHERE status='published'") or {}).get("m")
+            start = max(now, datetime.fromisoformat(last) + timedelta(minutes=int(c["gap_min"]))) if last else now
+            for r, t in zip(q, self._slots(start, int(c["gap_min"]), self.published_today(), int(c["publish_cap"]), len(q))):
+                out.setdefault(r["id"], {})["blog"] = _iso(t)
+        rows = [(r["id"], json.loads(r["naver"])) for r in self.db.q("SELECT id, naver FROM bl_posts WHERE naver LIKE '%\"want\"%'")]
+        rows = sorted(((i, nv) for i, nv in rows if nv.get("want") and not nv.get("posted")), key=lambda x: x[1]["want"])
+        if rows:
+            last = self._naver_last()
+            start = max(now, datetime.fromisoformat(last) + timedelta(minutes=int(c["naver_gap_min"]))) if last else now
+            hold = "" if (c["ego"] and self.ego.ready()) else "노트북의 Ego Lite가 켜져야 올라가요"
+            for (i, _), t in zip(rows, self._slots(start, int(c["naver_gap_min"]), self.naver_today(), int(c["naver_cap"]), len(rows))):
+                out.setdefault(i, {}).update(naver=_iso(t), hold=hold)
+        return out
+
+    def cancel_fixes(self):
+        """열려 있는 보강 요청(다시 쓰기·네이버판)을 모두 지운다. 글은 지금 상태 그대로 남는다."""
+        n = 0
+        for a in self.asks():
+            if a["kind"] in ("rewrite", "naver"):
+                self.cancel(a["id"])
+                n += 1
+        return {"n": n, "msg": f"보강 요청 {n}건을 지웠어요" if n else "지울 보강 요청이 없어요"}
+
     def approve(self, pid, title=None):
         p = self.post_row(pid)
         if p["status"] not in ("pending", "rejected", "expired", "failed"):
@@ -1830,6 +1874,12 @@ class Blog:
         posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]
                  for s, q, o in (("pending", "'pending'", "score DESC, id DESC"), ("queue", "'approved','publishing'", "approved"),
                                  ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
+        eta, exp_h = self.etas(), int(c["expire_h"])
+        for k in ("queue", "done"):
+            for p in posts[k]:
+                p["eta"] = eta.get(p["id"])
+        for p in posts["pending"]:
+            p["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=exp_h))
         nviews = self.stats.by_pid()
         for p in posts["done"]:
             p["views"] = (nviews.get(p["id"]) or {}).get("views")
@@ -1867,6 +1917,10 @@ class Blog:
                                  for i, x in enumerate(om["photos"], 1) if int(x["id"]) in have]
             out["own_ok"] = nv.get("own_ok")
         out["views"] = (self.stats.by_pid().get(p["id"]) or {}).get("views")
+        out["eta"] = self.etas().get(p["id"])
+        if p["status"] == "pending":
+            out["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=int(self.cfg()["expire_h"])))
+        out["pending_ids"] = [r["id"] for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' ORDER BY score DESC, id DESC")]
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,

@@ -683,3 +683,22 @@ def test_flow_card_is_drawn_and_placed(tmp_path):
     out = R.naver_blocks(nv, "", None, None, [], "", None, {"key3": "k.png", "flow": "flow.png"})
     imgs = [x["img"] for x in out if "img" in x]
     assert imgs.count("flow.png") == 1 and imgs.index("k.png") < imgs.index("flow.png")
+
+
+def test_queue_eta_and_cancel_fixes(env):
+    """예정 시각(v6.15): 간격·하루 상한대로 다음 발행 시각을 어림하고, 보강 요청을 한꺼번에 지운다."""
+    rt, _ = env
+    b = rt.blog
+    t0 = datetime(2026, 12, 7, 22, 0)
+    s = B.Blog._slots(t0, 40, 4, 6, 4)
+    assert [x.strftime("%d %H:%M") for x in s] == ["07 22:00", "07 22:40", "08 00:10", "08 00:50"]      # 상한 6개 중 4개 씀 → 2개 뒤 다음 날
+    p1, p2 = flow(rt)[:2]
+    rt.db.x("UPDATE bl_posts SET status='approved', approved=? WHERE id IN (?,?)", (B._iso(), p1, p2))
+    e = b.etas()
+    assert set(e) == {p1, p2} and e[p1]["blog"] < e[p2]["blog"]
+    assert b.view()["posts"]["queue"][0]["eta"]["blog"]
+    rt.db.x("UPDATE bl_posts SET status='pending' WHERE id=?", (p1,))
+    d = b.detail(p1)
+    assert d["expires"] > B._iso() and d["pending_ids"] == [p1]
+    b.request_rewrite(p1, "짧게")
+    assert b.cancel_fixes()["n"] >= 1 and not [a for a in b.asks() if a["kind"] in ("rewrite", "naver")]

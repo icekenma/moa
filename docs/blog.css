@@ -305,3 +305,18 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-st-urls li{display:flex;gap:10px;justify-content:space-between;align-items:baseline;font-size:12.5px}
 .bl-st-urls a{min-width:0;overflow-wrap:anywhere;color:var(--ink)}
 .bl-st-urls b{font-variant-numeric:tabular-nums}
+
+/* 예정 시각·대기 글 넘기기·묶음 지우기 (v6.15) */
+.bl-eta{font-size:12px;font-weight:700;color:var(--bl-teal)}
+.bl-eta i{font-style:normal;font-weight:600;color:var(--bl-warn);margin-left:4px}
+.bl-eta.soon{color:var(--bl-bad)}
+.bl-eta.big{font-size:13.5px;background:var(--bl-teal-s);border-radius:10px;padding:8px 11px;margin:0}
+.bl-eta.big.soon{background:var(--bl-bad-s)}
+.bl-eta.big i{display:block;margin:2px 0 0}
+.bl-pnav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bl-pnav span{font-size:12.5px;font-weight:700;color:var(--ink2)}
+.bl-pnav .bl-btn{min-height:36px;padding:0 14px}
+.bl-pnav .bl-btn.off{opacity:.35;pointer-events:none}
+.bl-blist li em{flex:1;min-width:0;font-style:normal}
+.bl-blist li .bl-x{flex:none;align-self:center;width:30px;height:30px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink2);padding:0}
+.bl-bundle [data-cancelfix]{align-self:flex-start}

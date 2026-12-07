@@ -214,29 +214,43 @@ class EgoLite:
         알림창(alert·confirm)은 페이지 안에서 받아 적어 out.alerts로 돌려준다(브라우저 창이 뜨면 작업이 멈춘다)."""
         body = r"""
   const base = 'https://admin.blog.naver.com/';
-  const quiet = () => page.evaluate(() => { window.__al = window.__al || []; window.alert = (m) => { window.__al.push(String(m)); };
-    window.confirm = (m) => { window.__al.push('confirm: ' + m); return true; }; });
-  const alerts = () => page.evaluate(() => window.__al || []);
-  const names = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].map((x) => (x.childNodes[0] ? x.childNodes[0].textContent : x.innerText).trim()), sel);
-  const clickText = async (sel, text, label) => {
-    const r = await page.evaluate(([q, t]) => { const el = [...document.querySelectorAll(q)].find((x) => (x.childNodes[0] ? x.childNodes[0].textContent : x.innerText).trim() === t);
-      if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + Math.min(b.width / 2, 30), y: b.top + b.height / 2 }; }, [sel, text]);
-    if (!r) return false;
-    await page.mouse.click(r.x, r.y, { label }); await page.waitForTimeout(500); return true; };
+  // 관리 화면은 안쪽 틀(papermain)에서 돈다. 틀 안에서 함수를 돌리는 도우미(틀이 없으면 그 문서에서)
+  const pe = (fn, arg) => page.evaluate(([src, a]) => { const f = document.getElementById('papermain'); const w = f ? f.contentWindow : window;
+    return w.eval('(' + src + ')')(a); }, [fn.toString(), arg === undefined ? null : arg]);
+  const frameOff = () => page.evaluate(() => { const f = document.getElementById('papermain'); if (!f) return { x: 0, y: 0 }; const b = f.getBoundingClientRect(); return { x: b.left, y: b.top }; });
+  const quiet = async () => {
+    await page.evaluate(() => { window.__al = window.__al || []; window.alert = (m) => { window.__al.push(String(m)); }; window.confirm = (m) => { window.__al.push('confirm: ' + m); return true; }; });
+    await pe(() => { const T = window.parent; window.__mk = 1; window.alert = (m) => { T.__al.push(String(m)); }; window.confirm = (m) => { T.__al.push('confirm: ' + m); return true; };
+      window.addEventListener('error', (e) => { T.__al.push('error: ' + e.message); }); return 1; }); };
+  const alerts = () => page.evaluate(() => (window.__al || []).splice(0));
+  const waitTree = async () => { for (let i = 0; i < 40; i++) { try { if (await pe(() => !!document.querySelector('#tree li'))) return true; } catch (e) {} await page.waitForTimeout(500); } return false; };
+  const names = (sel) => pe((q) => [...document.querySelectorAll(q)].map((x) => (x.childNodes[0] ? x.childNodes[0].textContent : x.innerText).trim()), sel);
+  const clickAt = async (find, arg, label) => {
+    const has = await pe(find, arg); if (!has) return false;
+    await page.waitForTimeout(250);
+    const o = await frameOff(); const r = await pe(find, arg);
+    await page.mouse.click(o.x + r.x, o.y + r.y, { label }); await page.waitForTimeout(500); return true; };
+  const byText = ([q, t]) => { const el = [...document.querySelectorAll(q)].find((x) => (x.childNodes[0] ? x.childNodes[0].textContent : x.innerText).trim() === t && x.offsetParent);
+    if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + Math.min(b.width / 2, 30), y: b.top + b.height / 2 }; };
+  const byCss = (q) => { const el = [...document.querySelectorAll(q)].find((x) => x.offsetParent); if (!el) return null; el.scrollIntoView({ block: 'center' });
+    const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; };
+  const clickText = (sel, text, label) => clickAt(byText, [sel, text], label);
+  // 저장 뒤 틀이 다시 불렸는지(표시 __mk가 사라짐) 본다
+  const settled = async () => { for (let i = 0; i < 12; i++) { await page.waitForTimeout(700); let mk = 0; try { mk = await pe(() => window.__mk || 0); } catch (e) { mk = 0; } if (!mk) return true; } return false; };
   out.log = [];
   // ---- 1) 카테고리
-  await page.goto(base + 'AdminCategoryView.naver?blogId=' + D.blog, { timeout: 40000 });
+  await page.goto(base + 'AdminMain.naver?blogId=' + D.blog + '&Redirect=Categoryinfo', { timeout: 40000 });
   if (/nid\.naver\.com/.test(await page.url())) { out.state = 'login'; out.handoff = true; await task.handOff(); return; }
-  await page.waitForSelector('#tree', { timeout: 20000 });
+  if (!(await waitTree())) throw new Error('category screen did not load');
   await page.waitForTimeout(1200); await quiet();
   const CAT = '#tree span._categoryName';
   out.before = await names(CAT);
   const setName = async (name) => {
-    await page.click('#category_name', { label: 'category name' });
-    await page.evaluate(() => { const i = document.getElementById('category_name'); i.select(); });
+    await clickAt(byCss, '#category_name', 'category name');
+    await pe(() => { const i = document.getElementById('category_name'); i.focus(); i.select(); return 1; });
     await page.keyboard.insertText(name);
-    await page.evaluate(() => { const i = document.getElementById('category_name'); if (typeof onKeyUp === 'function') onKeyUp(i.value);
-      i.dispatchEvent(new Event('keyup', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); });
+    await pe(() => { const i = document.getElementById('category_name'); if (typeof onKeyUp === 'function') onKeyUp(i.value);
+      i.dispatchEvent(new Event('keyup', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); return 1; });
     await page.waitForTimeout(400); };
   let changed = false;
   for (const [from, to] of Object.entries(D.renames || {})) {
@@ -248,54 +262,63 @@ class EgoLite:
     if (!cur.includes(c.name)) {
       await clickText('#tree li.first-child span', '카테고리 전체보기', 'all categories');
       const n0 = cur.length;
-      await page.click('img._addCategoryView', { label: 'add category' });
+      await clickAt(byCss, 'img._addCategoryView', 'add category');
       await page.waitForTimeout(700);
       cur = await names(CAT);
       if (cur.length !== n0 + 1) { out.log.push('add failed ' + c.name); continue; }
       await setName(c.name); changed = true; out.log.push('add ' + c.name);
     } else { await clickText(CAT, c.name, 'category ' + c.name); }
     if (c.seq) {
-      const ok = await page.evaluate((id) => { const r = document.getElementById('seq' + id); if (!r) return 'none'; if (r.checked) return 'same'; r.click(); return 'set'; }, c.seq);
+      const ok = await pe((id) => { const r = document.getElementById('seq' + id); if (!r) return 'none'; if (r.checked) return 'same'; r.click(); return 'set'; }, c.seq);
       if (ok === 'set') { changed = true; out.log.push('topic ' + c.name + ' ' + c.seq); }
       await page.waitForTimeout(300);
     }
   }
   out.staged = await names(CAT);
+  const okBtn = () => { const el = [...document.querySelectorAll('a,button,input[type=button],input[type=submit],input[type=image]')].find((x) => x.offsetParent && ((x.innerText || x.value || x.alt || '').trim() === '확인'));
+    if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2, tag: el.outerHTML.slice(0, 160) }; };
   if (changed) {
-    await page.click('loc=role:button[name="확인"]', { label: 'save categories' });
-    await page.waitForTimeout(3500);
-    out.alerts_cat = await alerts().catch(() => ['(page reloaded)']);
+    out.ok_btn = (await pe(okBtn) || {}).tag || null;
+    await clickAt(okBtn, null, 'save categories');
+    out.cat_reloaded = await settled();
+    out.alerts_cat = await alerts();
+    if (!out.cat_reloaded && !out.alerts_cat.length) {       // 눌러도 반응이 없으면 화면의 저장 함수를 직접 부른다
+      out.log.push('save fallback: continueWork()');
+      await pe(() => { if (typeof continueWork === 'function') { continueWork(); return 1; } return 0; });
+      out.cat_reloaded = await settled(); out.alerts_cat = await alerts();
+    }
   }
-  await page.goto(base + 'AdminCategoryView.naver?blogId=' + D.blog, { timeout: 40000 });
-  await page.waitForSelector('#tree', { timeout: 20000 }); await page.waitForTimeout(1000);
+  await page.goto(base + 'AdminMain.naver?blogId=' + D.blog + '&Redirect=Categoryinfo', { timeout: 40000 });
+  await waitTree(); await page.waitForTimeout(1000);
   out.cats = await names(CAT);
   // ---- 2) 상단 메뉴
-  await page.goto(base + 'MenuUseConfigureView.naver?blogId=' + D.blog, { timeout: 40000 });
-  await page.waitForSelector('#tree', { timeout: 20000 }); await page.waitForTimeout(1200); await quiet();
+  await page.goto(base + D.blog + '/config/topmenu', { timeout: 40000 });
+  if (!(await waitTree())) throw new Error('top menu screen did not load');
+  await page.waitForTimeout(1200); await quiet();
   const SEL = 'ul.admin_selected_category li';
-  const picked = () => page.evaluate((q) => [...document.querySelectorAll(q)].map((x) => x.innerText.replace(/[×xX✕]\s*$/, '').trim()), SEL);
+  const picked = () => pe((q) => [...document.querySelectorAll(q)].map((x) => x.innerText.replace(/[×xX✕]\s*$/, '').trim()), SEL);
   let tchanged = false;
   for (const id of D.off) {
-    const r = await page.evaluate((i) => { const c = document.getElementById(i); if (!c || !c.checked) return false; c.click(); return true; }, id);
+    const r = await pe((i) => { const c = document.getElementById(i); if (!c || !c.checked) return false; c.click(); return true; }, id);
     if (r) { tchanged = true; out.log.push('off ' + id); }
   }
   for (const c of D.cats) {
     const cur = await picked();
     if (cur.some((t) => t.includes(c.name)) || !out.cats.includes(c.name)) continue;
     if (!(await clickText('#tree li:not(.first-child) span', c.name, 'menu category ' + c.name))) { out.log.push('menu not found ' + c.name); continue; }
-    await page.click('a.btnSelect', { label: 'select for top menu' });
+    await clickAt(byCss, 'a.btnSelect', 'select for top menu');
     await page.waitForTimeout(500); tchanged = true; out.log.push('menu ' + c.name);
   }
   out.menu_staged = await picked();
   if (tchanged) {
-    await page.click('a.submit', { label: 'save top menu' });
-    await page.waitForTimeout(3500);
-    out.alerts_menu = await alerts().catch(() => ['(page reloaded)']);
+    await clickAt(byCss, 'a.submit', 'save top menu');
+    out.menu_reloaded = await settled();
+    out.alerts_menu = await alerts();
   }
-  await page.goto(base + 'MenuUseConfigureView.naver?blogId=' + D.blog, { timeout: 40000 });
-  await page.waitForSelector('#tree', { timeout: 20000 }); await page.waitForTimeout(1000);
+  await page.goto(base + D.blog + '/config/topmenu', { timeout: 40000 });
+  await waitTree(); await page.waitForTimeout(1000);
   out.menu = await picked();
-  out.checks = await page.evaluate((ids) => Object.fromEntries(ids.concat(['tagUseYN']).map((i) => [i, !!(document.getElementById(i) || {}).checked])), D.off);
+  out.checks = await pe((ids) => Object.fromEntries(ids.concat(['tagUseYN']).map((i) => [i, !!(document.getElementById(i) || {}).checked])), D.off);
   out.state = 'done';"""
         return self.run(self.script("naver blog menu", {"blog": blog_id, "cats": cats, "renames": renames or {}, "off": list(off)}, body), timeout=300)
 

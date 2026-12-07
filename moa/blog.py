@@ -87,6 +87,8 @@ DEFAULTS = {
     "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
     "auto_art": 3,              # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음
     "auto_art_morning": 2,      # 그중 오전 실행에서 만드는 수
+    "auto_approve": False,      # 검수를 통과한 글을 사람 승인 없이 승인한다(v6.19, 사용자 요청으로 넣은 선택 기능. 기본 꺼짐)
+    "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
     "own_day": 1,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
     "own_score": 88,            # 내 자료 글감 점수(높을수록 그날 먼저 쓴다)
@@ -321,7 +323,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "auto_on", "own_on", "own_recipe", "own_diary", "own_gear"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -1465,7 +1467,50 @@ class Blog:
                 n += 1
         return {"n": n, "msg": f"보강 요청 {n}건을 지웠어요" if n else "지울 보강 요청이 없어요"}
 
-    def approve(self, pid, title=None):
+    AUTO_WAIT_MIN = 10          # 자동 승인은 글이 올라오고 이만큼 지난 뒤에(그 사이에 사람이 반려·수정할 수 있게)
+
+    def _auto_ok(self, p):
+        """자동·한 번에 승인해도 되는 글인가: 검수 통과(걸린 점 없음), 열린 보강 요청 없음, 내 사진 확인이 필요 없는 글."""
+        if p["status"] != "pending" or p["level"] != "pass":
+            return False
+        if self.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],)):
+            return False
+        om = self.own.meta(p["issue_id"])
+        return not (om and om["photos"])
+
+    def approve_bulk(self):
+        """승인 대기 가운데 검수를 통과한 글을 한 번에 승인한다(사람이 누른 것). 걸린 점이 있는 글은 남긴다."""
+        ok, left = [], 0
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' ORDER BY score DESC, id"):
+            if not self._auto_ok(p):
+                left += 1
+                continue
+            try:
+                self.approve(p["id"])
+                ok.append(p["id"])
+            except ValueError:
+                left += 1
+        return {"n": len(ok), "left": left, "msg": (f"{len(ok)}편을 승인했어요" if ok else "한 번에 승인할 수 있는 글이 없어요") + (f" · 직접 볼 글 {left}편" if left else "")}
+
+    def auto_approve_due(self):
+        """자동 승인(설정이 켜져 있을 때만): 검수를 통과한 글을 사람 대신 승인한다. 걸린 점이 있는 글·내 사진 글은 건드리지 않는다."""
+        c = self.cfg()
+        if not c["auto_approve"]:
+            return 0
+        n, cut = 0, _iso(_now() - timedelta(minutes=self.AUTO_WAIT_MIN))
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' AND created <= ? ORDER BY score DESC, id", (cut,)):
+            if not self._auto_ok(p):
+                continue
+            try:
+                r = self.approve(p["id"], naver=bool(c["auto_approve_naver"]))
+            except ValueError:
+                continue
+            n += 1
+            self.db.log("system", "info", f"블로그 자동 승인: {p['title']}", _iso())
+            self.notify(f"{p['title']} — {r['msg']}", "블로그 · 자동 승인했어요", key=f"blog:auto_ok:{p['id']}", link=f"#blog/post?id={p['id']}")
+        return n
+
+    def approve(self, pid, title=None, naver=True):
         p = self.post_row(pid)
         if p["status"] not in ("pending", "rejected", "expired", "failed"):
             raise ValueError("이미 처리한 글이에요")
@@ -1476,7 +1521,7 @@ class Blog:
         p = self.post_row(pid)
         if p["status"] == "published":
             nv = json.loads(p["naver"] or "null")
-            if nv and not nv.get("posted") and self.cfg()["naver_auto"]:      # 이 승인이 네이버 발행 승인이다
+            if nv and not nv.get("posted") and self.cfg()["naver_auto"] and naver:      # 이 승인이 네이버 발행 승인이다
                 try:
                     return {"msg": self.naver_want(pid)["msg"], "url": p["url"]}
                 except ValueError as e:
@@ -1819,6 +1864,10 @@ class Blog:
                 self.own.sync()
             except Exception as e:
                 self.db.log("system", "error", f"블로그 내 자료 글감 넣기 실패: {e}", _iso())
+        try:
+            self.auto_approve_due()
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 자동 승인 실패: {e}", _iso())
         try:
             self._nudges()
         except Exception as e:

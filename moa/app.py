@@ -1689,6 +1689,10 @@ def create_app(rt, updater=None):
     def blog_answer(aid):
         return _blog(rt.blog.answer, aid, body().get("text", ""))
 
+    @app.post("/api/blog/approve_bulk")
+    def blog_approve_bulk():
+        return _blog(rt.blog.approve_bulk)
+
     @app.post("/api/blog/asks/cancel_fixes")
     def blog_cancel_fixes():
         return _blog(rt.blog.cancel_fixes)

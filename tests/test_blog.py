@@ -725,3 +725,25 @@ def test_today_flow_summary_and_nudges(env):
     b._nudges()
     if 7 <= B._now().hour <= 23:
         assert ("블로그 · 곧 닫히는 글", f"blog:exp:{p1}") in sent
+
+
+def test_bulk_and_auto_approve_only_clean_posts(env):
+    """한 번에·자동 승인(v6.19, 선택 기능): 검수를 통과하고 보강 요청이 없는 글만 승인한다. 자동 승인은 기본 꺼짐이고 10분 뒤부터."""
+    rt, _ = env
+    b = rt.blog
+    p1, p2 = flow(rt)[:2]
+    rt.db.x("UPDATE bl_posts SET level='pass', status='pending' WHERE id=?", (p1,))
+    rt.db.x("UPDATE bl_posts SET level='warn', status='pending' WHERE id=?", (p2,))
+    assert b.cfg()["auto_approve"] is False and b.auto_approve_due() == 0
+    b.save_cfg({"auto_approve": True})
+    assert b.auto_approve_due() == 0                                       # 올라온 지 10분이 안 됨
+    rt.db.x("UPDATE bl_posts SET created=?", (B._iso(B._now() - timedelta(minutes=11)),))
+    b.request_rewrite(p1, "고칠 점")
+    assert b.auto_approve_due() == 0                                       # 보강 요청이 열려 있으면 기다린다
+    b.cancel_fixes()
+    assert b.auto_approve_due() == 1
+    st = {r["id"]: r["status"] for r in rt.db.q("SELECT id, status FROM bl_posts")}
+    assert st[p1] in ("approved", "published") and st[p2] == "pending"     # 걸린 점이 있는 글은 남는다
+    rt.db.x("UPDATE bl_posts SET level='pass' WHERE id=?", (p2,))
+    r = b.approve_bulk()
+    assert r["n"] == 1 and rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p2,))["status"] in ("approved", "published")

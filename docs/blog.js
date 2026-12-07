@@ -155,7 +155,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       </section>
       ${c.target !== "blogger" ? `<p class="bl-warnline">원본 블로그가 아직 연결되지 않았어요. <a href="#blog/chan">채널에서 연결</a></p>` : ""}
       ${asks.length ? `<section class="bl-sec" id="bl-s-asks"><h2>대화창 요청</h2>${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</section>` : ""}
-      ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>승인 대기 <small>${c.expire_h}시간 지나면 닫혀요</small></h2>${pend.map(postCard).join("")}</section>` : ""}
+      ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>승인 대기 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? ` · 검수 통과 글은 ${10}분 뒤 자동 승인` : ""}</small></h2>
+        ${pend.filter((p) => p.level === "pass").length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>검수 통과 ${pend.filter((p) => p.level === "pass").length}편 한 번에 승인</button>` : ""}
+        ${pend.map(postCard).join("")}</section>` : ""}
       ${cands.length ? `<section class="bl-sec" id="bl-s-cands"><h2>글로 만들 이슈 <small>점수 높은 순 · ${c.pick}개 미리 골라 둠</small></h2>
         <ul class="bl-cands">${cands.map((x) => `<li><label><input type="checkbox" data-pick="${x.id}" ${B.picks.has(x.id) ? "checked" : ""}>
           <span class="bl-score">${x.score ?? "–"}</span><span class="bl-ct"><b>${esc(x.title_s || x.title)}</b>
@@ -441,6 +443,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>그중 오전에(0~3)</span><input class="bl-in" name="auto_art_morning" type="number" min="0" max="3" value="${c.auto_art_morning}"></label>
           <button type="submit" class="bl-btn main wide">자동 글쓰기 저장</button>
         </form>
+        <h3 class="bl-auto-h">자동 승인 <small>선택 기능 · 기본 꺼짐</small></h3>
+        <div class="bl-form">
+          <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve" ${c.auto_approve ? "checked" : ""}><span>검수 통과 글 자동 승인 <small>올라온 지 10분 뒤. 블로그스팟에 발행돼요</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve_naver" ${c.auto_approve_naver ? "checked" : ""} ${c.auto_approve ? "" : "disabled"}><span>자동 승인한 글을 네이버에도 올리기 <small>꺼 두면 네이버는 글마다 직접 눌러요</small></span></label>
+        </div>
+        <p class="bl-sub">걸린 점이 있는 글(확인 필요·검수 실패), 보강 요청이 열린 글, 내 사진이 들어가는 글은 자동 승인하지 않아요. 근거를 못 찾은 숫자가 있는 네이버판도 직접 확인해야 올라가요.${c.auto_approve_naver ? ` <b class="bl-err">네이버는 사람이 보지 않고 자동으로 올리는 글을 이용제한 사유로 볼 수 있어요.</b>` : ""}</p>
         <p class="bl-sub">실행 시각(${esc(a.times)})은 앱에서 못 바꿔요. Claude 대화방에 "자동 글쓰기 시각을 ○시로 바꿔줘"라고 말하면 돼요. 이슈를 모으는 시각·점수 기준은 아래 '운영 기준'에 있어요.</p>
         ${runs ? `<h3 class="bl-auto-h">최근 실행</h3><ul class="bl-auto-runs">${runs}</ul>` : `<p class="bl-sub">아직 실행 기록이 없어요.</p>`}</section>`;
   }
@@ -636,6 +644,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         if (r.post && B.sub !== "post") { location.hash = `#blog/post?id=${r.post}`; return; }
         await reload(r.kind === "triage");
       } catch (err) { await reload(); }
+      return;
+    }
+    if ((b = t("[data-bulkok]"))) {
+      if (!confirm("검수를 통과한 글을 모두 승인할까요? 승인하면 순서대로 발행돼요. 걸린 점이 있는 글은 남겨 둬요.")) return;
+      b.disabled = true;
+      const r = await act(() => api("POST", "/api/blog/approve_bulk")).catch(() => null);
+      if (r) toast(r.msg);
       return;
     }
     if ((b = t("[data-cancelfix]"))) { if (confirm("보강 요청을 모두 지울까요? 글은 지금 상태 그대로 승인 대기에 남아요.")) { const r = await act(() => api("POST", "/api/blog/asks/cancel_fixes")); if (r) toast(r.msg); } return; }

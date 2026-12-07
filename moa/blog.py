@@ -427,7 +427,7 @@ class Blog:
             title = f"{n.year + (1 if n.month == 12 and '내년' in t else 0)}년 {t.replace('내년 ', '')}"
             if not self.db.one("SELECT id FROM bl_issues WHERE nkey=? AND fetched >= ?", (norm_key(title), since)):
                 out.append({"source": "시즌", "title": title, "link": "", "summary": "해마다 이 시기에 검색이 몰리는 주제", "traffic": ""})
-        return out[:4]
+        return out
 
     def collect(self):
         items, errs = [], []

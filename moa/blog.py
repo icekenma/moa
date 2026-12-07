@@ -42,19 +42,31 @@ BLOCKED = ("사망", "숨져", "살해", "살인", "성폭행", "성범죄", "�
            "찌라시", "음주운전", "마약", "실종", "학폭", "부고", "별세")
 OFFICIAL = ("go.kr", "or.kr", "re.kr", "korea.kr", "fss.or.kr", "nts.go.kr", "bok.or.kr", "kostat.go.kr")
 STYLE_WORDS = ("충격", "대박", "무조건", "꼭 보세요", "경악", "소름", "난리", "역대급", "필독")
+SEASON = {1: ("연말정산 간소화 서비스 일정과 준비 서류", "자동차세 연납 신청 기간과 할인율", "설 명절 통행료·교통 대책"),
+          2: ("연말정산 환급금 지급일과 추가 납부", "졸업·입학 지원금 신청", "건강보험료 연말정산 일정"),
+          3: ("근로장려금 반기 신청 기간과 대상", "자동차세 연납 3월 신청", "청년도약계좌 가입 조건"),
+          4: ("부가가치세 예정신고 기간", "건강보험료 정산 분할 납부", "벚꽃철 교통 통제"),
+          5: ("종합소득세 신고 기간과 환급", "근로장려금 정기 신청 기간과 대상", "어린이날·가정의 달 지원"),
+          6: ("자동차세 1기분 납부 기간", "여름 전기요금 누진 구간", "장마철 침수차 보험 보상"),
+          7: ("부가가치세 확정신고 기간", "재산세 1기분 납부 기간", "휴가철 고속도로 통행료"),
+          8: ("주민세 납부 기간", "태풍 피해 재난지원금 신청", "2학기 국가장학금 신청"),
+          9: ("추석 통행료 면제와 교통 대책", "재산세 2기분 납부 기간", "근로장려금 지급일"),
+          10: ("독감 무료 예방접종 대상과 기간", "부가가치세 예정신고 기간", "난방비 지원 에너지바우처 신청"),
+          11: ("연말정산 미리보기와 절세 항목", "김장철 물가·지원", "자동차 겨울 점검과 보험 특약"),
+          12: ("내년 연말정산 달라지는 점", "내년 자동차세 연납 신청 기간과 할인율", "내년 달라지는 제도 총정리 (복지·세금)")}
 AI_WORDS = ("알아보겠습니다", "살펴보겠습니다", "알아볼까요", "해볼까요", "궁금하시죠", "궁금하신가요", "꿀팁", "놓치지 마세요", "함께 알아", "도움이 되셨",
             "라고 할 수 있습니다", "결론적으로", "마지막으로,", "이처럼 ", "다양한 ")     # 기계가 쓴 티·블로그 상투어(글투 검사)
 FAKE_EXP = re.compile(r"제가 직접|직접 해보니|직접 써보니|써봤는데|다녀왔는데|해봤더니")
 GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급일", "지급", "총정리", "정리", "조회", "안내", "일정", "적용일",
            "변경점", "변경", "대처요령", "요령", "한눈에", "보기", "순서", "확인", "언제", "얼마", "누가", "어떻게", "올해", "내년", "이번"}
 ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "네이버판"}
-BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger"
+BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/webmasters.readonly"   # 뒤쪽은 검색 성과 읽기(v5.96, 읽기 전용)
 THREADS = "https://graph.threads.net/v1.0"
 
 DEFAULTS = {
     "daily_time": "08:30",      # 매일 이 시각에 수집 + 선별 요청 준비
     "pick": 3,                  # 선별 뒤 미리 체크되는 상위 이슈 수
-    "min_score": 60,            # 이 점수 미만 이슈는 버림(0~100)
+    "min_score": 70,            # 이 점수 미만 이슈는 버림(0~100)
     "publish_cap": 6,           # 하루 발행 상한(대량 발행 제재 방지)
     "gap_min": 40,              # 발행 사이 최소 간격(분)
     "expire_h": 24,             # 승인 대기 글 만료
@@ -173,7 +185,8 @@ def score_of(x, traffic):
             return max(1, min(5, int(x.get(k, 1))))
         except (TypeError, ValueError):
             return 1
-    v = (s("demand") * 8 + s("commercial") * 7 + s("urgency") * 5 + s("evergreen") * 5) * 100 / 125 + traffic_bonus(traffic)
+    reach = s("reach") if x.get("reach") is not None else 3          # 해당되는 사람 수(v5.96). 예전 답에는 없어서 가운데 값
+    v = (s("demand") * 8 + s("commercial") * 7 + s("urgency") * 4 + s("evergreen") * 5 + reach * 6) * 100 / 150 + traffic_bonus(traffic)
     return int(max(0, min(100, round(v - (10 if x.get("risk") == "low" else 0)))))
 
 
@@ -404,9 +417,20 @@ class Blog:
                             "traffic": "", "related": [{"title": title, "url": link, "source": "네이버뉴스"}], "pub": _pub(it.get("pubDate"))})
         return out
 
+    def _season(self):
+        """그 달에 해마다 검색되는 주제(이슈가 좁은 날에도 넓은 글감이 있도록). 45일 안에 넣은 적 있으면 다시 넣지 않는다."""
+        n = _now()
+        since = _iso(n - timedelta(days=45))
+        out = []
+        for t in SEASON.get(n.month, ()):
+            title = f"{n.year + (1 if n.month == 12 and '내년' in t else 0)}년 {t.replace('내년 ', '')}"
+            if not self.db.one("SELECT id FROM bl_issues WHERE nkey=? AND fetched >= ?", (norm_key(title), since)):
+                out.append({"source": "시즌", "title": title, "link": "", "summary": "해마다 이 시기에 검색이 몰리는 주제", "traffic": ""})
+        return out[:3]
+
     def collect(self):
         items, errs = [], []
-        for fn in (self._trends, self._news, self._naver):
+        for fn in (self._trends, self._news, self._naver, self._season):
             try:
                 items += fn()
             except Exception as e:
@@ -460,7 +484,7 @@ class Blog:
             return None
         lines = "\n".join(json.dumps({"id": r["id"], "title": r["title"], "source": r["source"], "traffic": r["traffic"] or "",
                                       "headlines": [x.get("title", "") for x in json.loads(r["related"] or "[]")[:3]]}, ensure_ascii=False) for r in rows)
-        return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines), meta={"ids": [r["id"] for r in rows]})
+        return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines, perf=self.perf_block()), meta={"ids": [r["id"] for r in rows]})
 
     def request_articles(self, ids):
         made = []
@@ -523,9 +547,10 @@ class Blog:
                 self.db.x("UPDATE bl_issues SET status='rejected', reason=?, triage=? WHERE id=?", (why[:200], tj, r["id"]))
                 continue
             sc = score_of(x, r["traffic"])
-            ok = sc >= mins and x.get("keyword") and x.get("title")
+            narrow = str(x.get("reach", "")).strip() == "1"            # 몇백 명·한 지역만 해당되는 이슈는 버린다
+            ok = sc >= mins and x.get("keyword") and x.get("title") and not narrow
             self.db.x("UPDATE bl_issues SET status=?, reason=?, category=?, angle=?, keyword=?, title_s=?, score=?, triage=? WHERE id=?",
-                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else f"점수 미달({sc}<{mins})", x.get("category"),
+                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else ("해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{mins})"), x.get("category"),
                        x.get("angle_type"), x.get("keyword"), x.get("title"), sc, tj, r["id"]))
             acc += 1 if ok else 0
         return f"선별 {len(rows) - miss}건, 채택 {acc}건" + (f" (답에 빠진 {miss}건은 다음 선별에)" if miss else ""), {}
@@ -600,12 +625,37 @@ class Blog:
                 nvmsg = " · 네이버판도 받음" + (f"(확인할 숫자 {', '.join(nv['warn'])})" if nv["warn"] else "")
             except ValueError as e:
                 nvmsg = f" · 네이버판은 못 씀({e})"
-        self.notify(f"글이 준비됐어요: {c['title']}. 확인하고 승인하면 {'네이버에 발행돼요' if nvmsg.startswith(' · 네이버판도') and self.cfg()['naver_auto'] else '발행돼요'}",
-                    "블로그 · 승인 대기", key=f"blog:ready:{pid}", link=f"#blog/post?id={pid}")
+        fix = self._auto_fix(pid, chk, res)
+        if fix:
+            nvmsg += " · 보강 요청을 만들었어요(" + fix + ")"
+        else:
+            self.notify(f"글이 준비됐어요: {c['title']}. 확인하고 승인하면 {'네이버에 발행돼요' if nvmsg.startswith(' · 네이버판도') and self.cfg()['naver_auto'] else '발행돼요'}",
+                        "블로그 · 승인 대기", key=f"blog:ready:{pid}", link=f"#blog/post?id={pid}")
         ego = nvmsg
         if self._ego_use() and self.ego_recheck(pid):
             ego += " · 안 열린 출처는 Ego Lite로 다시 확인 중"
         return f"글 #{pid} 만들었어요(검수 {({'pass': '통과', 'warn': '확인 필요', 'fail': '실패'})[chk['level']]}){ego}", {"post": pid}
+
+    def _auto_fix(self, pid, chk, res):
+        """품질 기준(v5.96)에 못 미친 초안은 승인 대기로 알리기 전에 다시 쓰기 요청을 한 번 만든다. 만든 이유(글자) 또는 None."""
+        codes = {f["code"] for f in chk.get("flags", [])}
+        why, tell = [], []
+        if "short" in codes:
+            why.append("분량"); tell.append("본문을 1,400자 이상으로 보강(사실 목록 범위 안에서 경우별 계산 예시·대상 확인·순서를 더해서)")
+        miss = [f["id"] for f in res["facts"] if f.get("url_ok") and f.get("value_found") is False]
+        if miss:
+            why.append("출처에서 못 찾은 값"); tell.append(f"사실 {', '.join(miss)} 의 값은 출처 페이지에서 확인되지 않았습니다. 글에서 그 숫자·표현을 빼거나 '보도 기준'이라고 밝혀 주세요")
+        if "official" in codes and "밝혀" in " ".join(f["msg"] for f in chk["flags"]):
+            why.append("보도 기준 표시"); tell.append("공식 출처가 없으니 첫 구역에 '(언론 보도 기준)'이라고 밝혀 주세요")
+        if "tone" in codes:
+            why.append("글투"); tell.append("기계가 쓴 티 나는 표현을 글투에 맞게 고쳐 주세요")
+        if not why:
+            return None
+        try:
+            self.request_rewrite(pid, " / ".join(tell))
+        except ValueError:
+            return None
+        return ", ".join(why)
 
     def _html(self, c, res, keyword):
         hay = " ".join([keyword or "", c.get("title", ""), " ".join(c.get("labels", []))])
@@ -640,6 +690,7 @@ class Blog:
                   (c["title"], json.dumps(c["alt_titles"], ensure_ascii=False), c["slug"], json.dumps(c["labels"], ensure_ascii=False),
                    c["meta_description"], json.dumps(c, ensure_ascii=False), self._html(c, res, p["keyword"]), json.dumps(chk, ensure_ascii=False),
                    chk["level"], _iso(), _iso(), p["id"]))
+        self.notify(f"글이 준비됐어요(보강함): {c['title']}. 확인하고 승인해 주세요", "블로그 · 승인 대기", key=f"blog:ready:{p['id']}:r{p['rewrites'] + 1}", link=f"#blog/post?id={p['id']}")
         return f"글 #{p['id']} 다시 반영(검수 {chk['level']})", {"post": p["id"]}
 
     def request_naver(self, pid):
@@ -1110,8 +1161,8 @@ class Blog:
             flag("warn", "title", f"제목 {len(c['title'])}자(권장 25~42자)")
         if n < 900:
             flag("fail", "short", f"본문 {n}자 - 너무 짧아요")
-        elif n < 1200:
-            flag("warn", "short", f"본문 {n}자(권장 1,400자 이상)")
+        elif n < 1400:
+            flag("warn", "short", f"본문 {n}자(1,400자 이상으로 보강)")
         elif n > 4500:
             flag("warn", "long", f"본문 {n}자 - 너무 길어요")
         if len(c["sections"]) < 3:
@@ -1141,7 +1192,7 @@ class Blog:
         if FAKE_EXP.search(full):
             flag("fail", "fake", "지어낸 경험담 같은 표현")
         if not any(f.get("official") for f in res["facts"]):
-            flag("warn", "official", "공식 출처(정부·기관) 없이 보도만으로 썼어요")
+            flag("warn", "official", "공식 출처(정부·기관) 없이 보도만으로 썼어요" + ("" if "보도 기준" in full else " - 글에 '보도 기준'이라고 밝혀 주세요"))
         checked = [f for f in res["facts"] if f.get("url_ok") is not None]
         if checked:
             dead = [f["id"] for f in checked if f["url_ok"] is False]
@@ -1304,6 +1355,7 @@ class Blog:
         k.update({"refresh_token": d["refresh_token"], "access_token": d.get("access_token", ""), "access_exp": time.time() + int(d.get("expires_in", 3000)) - 60,
                   "linked": time.time(), "refresh_exp": (time.time() + int(d["refresh_token_expires_in"])) if d.get("refresh_token_expires_in") else 0})
         self._set_keys(k)
+        self.db.set_setting("blog_perf", {})          # 새 권한으로 성과를 바로 다시 읽게
         blogs = self.blogs(refresh=True)
         c = self.cfg()
         if len(blogs) == 1 and not c.get("blog_id"):
@@ -1333,6 +1385,47 @@ class Blog:
         elif left <= 86400:
             self.notify(f"블로그스팟 구글 로그인이 {day}쯤 풀려요. 미리 채널 › 원본 블로그 2단계 '구글 로그인'을 다시 눌러 두면 끊기지 않아요", "블로그 · 로그인 만료 하루 전",
                         key=f"blog:gexp:{int(exp)}:1", link="#blog/chan")
+
+    # ---------- 성과 되먹임(v5.96): 구글 검색 성과를 주 1회 읽어 선별 요청문에 알려 준다 ----------
+    def perf_pull(self):
+        """서치콘솔에서 최근 28일 페이지별 클릭·노출을 읽어 갈래별로 모은다. 권한이 없으면(다시 로그인 전) 조용히 넘어간다."""
+        c = self.cfg()
+        if not (self.blogger_ready() and c.get("blog_url")):
+            return None
+        from urllib.parse import quote
+        end, start = _now().date(), (_now() - timedelta(days=28)).date()
+        r = self.http("POST", f"https://www.googleapis.com/webmasters/v3/sites/{quote(c['blog_url'], safe='')}/searchAnalytics/query",
+                      headers={"Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"},
+                      data=json.dumps({"startDate": str(start), "endDate": str(end), "dimensions": ["page"], "rowLimit": 250}), timeout=30)
+        if not r.ok:
+            self.db.set_setting("blog_perf", {"at": _iso(), "error": f"{r.status_code}", "cats": {}})
+            return None
+        rows = {x["keys"][0].rstrip("/"): x for x in (r.json().get("rows") or [])}
+        cats = {}
+        for p in self.db.q("SELECT p.url, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.status='published' AND p.url LIKE 'http%'"):
+            x = rows.get((p["url"] or "").rstrip("/"))
+            d = cats.setdefault(p["category"] or "other", {"posts": 0, "clicks": 0, "impr": 0})
+            d["posts"] += 1
+            if x:
+                d["clicks"] += int(x.get("clicks", 0))
+                d["impr"] += int(x.get("impressions", 0))
+        out = {"at": _iso(), "cats": cats, "days": 28}
+        self.db.set_setting("blog_perf", out)
+        return out
+
+    def perf_block(self):
+        """선별 요청문에 넣을 성과 한 단락. 자료가 모자라면 빈 글자."""
+        cats = (self.db.get_setting("blog_perf") or {}).get("cats") or {}
+        rows = sorted(((k, v) for k, v in cats.items() if v["posts"] >= 2 and v["impr"] >= 20), key=lambda x: -x[1]["clicks"] / x[1]["posts"])
+        if len(rows) < 2:
+            return ""
+        return ("\n[내 블로그 최근 28일 구글 검색 성과] 갈래(category)별 글 한 편당 클릭·노출입니다. 점수가 비슷하면 성과가 좋은 갈래를 고르세요.\n"
+                + "\n".join(f"- {k}: 글 {v['posts']}편, 편당 클릭 {v['clicks'] / v['posts']:.1f}, 편당 노출 {v['impr'] / v['posts']:.0f}" for k, v in rows) + "\n")
+
+    def _perf_weekly(self):
+        last = (self.db.get_setting("blog_perf") or {}).get("at", "")
+        if not last or last < _iso(_now() - timedelta(days=7)):
+            self.perf_pull()
 
     def _token(self):
         k = self.keys()
@@ -1494,6 +1587,10 @@ class Blog:
             self._blogger_warn()
         except Exception:
             pass
+        try:
+            self._perf_weekly()
+        except Exception as e:
+            self.db.set_setting("blog_perf", {"at": _iso(), "error": str(e)[:80], "cats": {}})
 
     # ---------- 화면 ----------
     def brief(self):

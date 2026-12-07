@@ -482,3 +482,22 @@ def test_google_login_expiry_is_announced_a_day_before(env):
     assert "다시 로그인" in sent[-1][0]
     b.disconnect("blogger")
     assert b.blogger_exp() is None
+
+
+def test_quality_rules_reach_season_and_auto_fix(env):
+    """품질 기준(v5.96): 해당 인원이 적은 이슈는 버리고, 달마다 시즌 주제를 넣고, 기준 미달 초안은 다시 쓰기 요청을 먼저 만든다."""
+    import moa.blog as BM
+    rt, _ = env
+    b = rt.blog
+    base = {"demand": 4, "commercial": 4, "urgency": 3, "evergreen": 3}
+    assert BM.score_of(dict(base, reach=5), "") > BM.score_of(dict(base, reach=2), "")
+    assert BM.score_of(base, "") == BM.score_of(dict(base, reach=3), "")
+    season = b._season()
+    assert season and all(x["source"] == "시즌" for x in season)
+    b.collect()
+    assert b._season() == []                                   # 한 번 넣은 시즌 주제는 다시 넣지 않는다
+    res = {"facts": [{"id": "F1", "url_ok": True, "value_found": False}, {"id": "F2", "url_ok": True, "value_found": True}]}
+    made = []
+    b.request_rewrite = lambda pid, ins="": made.append(ins) or {"ask": 1}
+    assert b._auto_fix(1, {"flags": [{"code": "short", "msg": "본문 900자"}]}, res) == "분량, 출처에서 못 찾은 값" and "F1" in made[0] and "F2" not in made[0]
+    assert b._auto_fix(1, {"flags": []}, {"facts": []}) is None

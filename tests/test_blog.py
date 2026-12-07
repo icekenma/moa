@@ -655,3 +655,16 @@ def test_naver_stat_pages_are_stored_per_day(env):
     assert d["device"] == {"pc": 6, "mobile": 10} and d["final"] is False
     assert st._day(yest) == {"cv": 3, "final": True, "uv": 2}                      # 어제는 합계만(자세한 답이 깨져 있었다)
     assert BS.stat_sets("x") == {} and [x["day"] for x in st.view()["nd"]] == [yest, today]
+
+
+def test_naver_highlight_and_font():
+    """형광펜·글꼴(v6.12): ==문장==은 배경색으로, 표시가 없는 글은 구역 첫 문장에 긋고, 글자만 판에는 표시를 남기지 않는다."""
+    from moa import blog_render as R
+    assert 'background-color:#' in R.t("==기한은 12월 31일까지입니다==") and "==" not in R.plain("==a== **b**") and R.plain("==a== **b**") == "a b"
+    nv = {"title": "t", "intro": ["a"], "faq": [], "tags": [],
+          "sections": [{"heading": "h1", "lines": ["첫 문장은 이 구역의 결론입니다.", "둘째 줄"]}, {"heading": "h2", "lines": ["- **목록:** 줄", "셋째"]}]}
+    html, text = R.naver_parts(nv, "")
+    assert html.count("background-color") == 1 and "나눔스퀘어" in html and "==" not in text and "==" not in html
+    nv["sections"][1]["lines"][1] = "==직접 그은 문장입니다=="
+    html, _ = R.naver_parts(nv, "")
+    assert html.count("background-color") == 1 and "직접 그은" in html.split("background-color")[1][:60]

@@ -10,12 +10,17 @@ STEP_HINT = re.compile(r"방법|순서|단계|절차|하는 법")
 DISCLOSURE = "이 글은 작성일 기준 내용입니다. 최신 내용은 공식 안내를 함께 확인하세요."   # AI 표기는 의무가 아니라 뺐다(사용자 결정 2026-12-07)
 
 
+HL = ("#FFF5B1", "#E3FDC8")                    # 형광펜 두 색(노랑·연두)을 번갈아 쓴다
+
+
 def t(text):
-    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escape(text or ""))
+    """글자 → HTML. **굵게**, ==형광펜==(v6.12)."""
+    s = re.sub(r"==(.+?)==", lambda m: f'<span style="background-color:{HL[len(m.group(1)) % 2]}">{m.group(1)}</span>', escape(text or ""))
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
 
 
 def plain(text):
-    return re.sub(r"\*\*(.+?)\*\*", r"\1", text or "")
+    return re.sub(r"\*\*(.+?)\*\*|==(.+?)==", lambda m: m.group(1) or m.group(2), text or "")
 
 
 def as_of_sentence(as_of, n_off, n_other):
@@ -114,11 +119,26 @@ def document(title, body, desc=""):
 # 네이버 글쓰기(스마트에디터)는 붙여 넣을 때 h3·문단 간격을 버리고 글자 크기·색·굵기·빈 줄만 남긴다(2026-12-07 실제 발행 화면).
 # 그래서 소제목은 큰 글자+색, 구역 사이는 빈 줄, 본문은 16px로 직접 준다.
 _NV_GAP = "<p><br></p>"
+NV_FONT = "'나눔스퀘어',NanumSquare,nanumsquare,sans-serif"      # 스마트에디터의 '나눔스퀘어'(2026-12-07 사용자가 고른 글꼴)
+
+
+def hl_sections(n):
+    """형광펜 표시가 하나도 없는 글(예전 글)은 구역마다 첫 문장(그 구역의 결론)에 형광펜을 긋는다. 표시가 있으면 그대로."""
+    secs = n.get("sections", [])
+    if any("==" in str(x) for s in secs for x in s.get("lines", [])):
+        return secs
+    out = []
+    for s in secs:
+        lines = [str(x) for x in s.get("lines", [])]
+        if lines and not re.match(r"\s*(-|\d+\.)\s", lines[0]) and 8 <= len(lines[0]) <= 110:
+            lines = ["==" + lines[0].replace("**", "") + "=="] + lines[1:]
+        out.append(dict(s, lines=lines))
+    return out
 
 
 def _nv(text, size=16, color="#222222", bold=False):
     # 색·굵기를 줄마다 직접 준다: 안 주면 바로 앞 소제목의 초록·굵게가 다음 문단에 묻어난다(2026-12-07 실제 화면)
-    st = f"font-size:{size}px;color:{color};font-weight:{700 if bold else 400};"
+    st = f"font-family:{NV_FONT};font-size:{size}px;color:{color};font-weight:{700 if bold else 400};"
     body = f"<b>{text}</b>" if bold else text
     return f'<p style="line-height:1.8"><span style="{st}">{body}</span></p>'
 
@@ -136,7 +156,7 @@ def naver_parts(n, url):
     for line in n.get("intro", []):
         hs.append(_nv("✔ " + t(line), 19, "#1f2d3d", True))
         ts.append(plain(line))
-    for s in n.get("sections", []):
+    for s in hl_sections(n):
         hs += [_NV_GAP, _NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP]
         ts += ["", f"■ {plain(s.get('heading', ''))}"]
         for ln in s.get("lines", []):
@@ -196,7 +216,7 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])] + [_NV_GAP], [plain(x) for x in n.get("intro", [])])
     if table:
         out.append({"img": table})
-    secs = n.get("sections", [])
+    secs = hl_sections(n)
     mid = {1: extra.get("key3"), 2: extra.get("compare")}        # 첫 구역 뒤에 핵심 3가지, 둘째 구역 뒤에 비교 표
     for i, s in enumerate(secs):
         if i and mid.get(i):

@@ -110,7 +110,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const list = bundleAsks(asks), st = B.open.bundle || 0, len = bundleText(list).length;
     const cnt = (k) => list.filter((a) => a.kind === k).length, fix = cnt("rewrite") + cnt("naver");
     const head = [cnt("triage") ? `이슈 선별 ${cnt("triage")}건` : "", cnt("article") ? `새 글 ${cnt("article")}건` : "", fix ? `받은 글 보강 ${fix}건` : ""].filter(Boolean).join(" · ");
-    const tag = { triage: "선별", article: "새 글", rewrite: "보강(다시 쓰기)", naver: "보강(네이버판)" };
+    const tag = { triage: "선별", article: "새 글", rewrite: "보강(다시 쓰기)", naver: "글 보강" };
     const step = (n, title, body, on) => `<li class="bl-step${on ? " now" : ""}${st > n ? " done" : ""}"><span class="bl-sn">${st > n ? "✓" : n + 1}</span><div><b>${title}</b>${body}</div></li>`;
     return `<article class="bl-ask bl-bundle">
       <header><span class="bl-kind k-bundle">한 번에</span><h3>열린 요청 ${list.length}건 묶어서 처리</h3></header>

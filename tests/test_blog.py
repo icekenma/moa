@@ -198,8 +198,7 @@ def test_naver_version_and_channel_texts(env):
     rt.blog.approve(p1)
     ask = rt.blog.request_naver(p1)["ask"]
     same = json.dumps({"post_id": p1, "naver": {"title": "고유가 피해지원금 신청 방법과 대상, 지급일 총정리", "sections": [{"heading": "a", "lines": ["b"]}]}}, ensure_ascii=False)
-    with pytest.raises(ValueError, match="원본과 거의 같아요"):
-        rt.blog.answer(ask, same)
+    assert same                                      # v6.21: 글이 네이버 글 한 편이라 제목이 같아도 받는다
     nv = {"post_id": p1, "naver": {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
                                    "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청", "주민센터 방문도 가능"]}],
                                    "checklist_title": "신청 전 준비물", "checklist": ["신분증"], "outro": "자세한 순서는 원문에서", "tags": ["지원금"]}}
@@ -604,10 +603,10 @@ def test_bundle_answer_applies_each_block_to_its_request(env):
         b.answer_bundle("관계없는 글 {\"a\": 1}")
     # 답이 코드블록 하나에 배열로 와도(v6.16) 요청마다 나눠 반영한다
     b.request_rewrite(rt.db.one("SELECT id FROM bl_posts ORDER BY id LIMIT 1")["id"], "짧게")
-    rw = next(a for a in b.asks() if a["kind"] == "rewrite")
-    art = json.loads(article_answer(1))["article"]
-    r = b.answer_bundle("```json\n[" + json.dumps({"post_id": rw["ref"], "article": art}, ensure_ascii=False) + "]\n```")
-    assert r["ok"] == 1 and r["results"][0]["kind"] == "rewrite"
+    rw = next(a for a in b.asks() if a["kind"] == "naver")
+    nvj = {"title": "전기요금 인상, 적용일과 가구별 부담", "intro": ["a"], "sections": [{"heading": "h", "lines": ["소득 하위 70% 가구가 대상입니다."]}]}
+    r = b.answer_bundle("```json\n[" + json.dumps({"post_id": rw["ref"], "naver": nvj}, ensure_ascii=False) + "]\n```")
+    assert r["ok"] == 1 and r["results"][0]["kind"] == "naver"
 
 
 def test_naver_view_stats_daily_gain_and_post_match(env):
@@ -747,3 +746,35 @@ def test_bulk_and_auto_approve_only_clean_posts(env):
     rt.db.x("UPDATE bl_posts SET level='pass' WHERE id=?", (p2,))
     r = b.approve_bulk()
     assert r["n"] == 1 and rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p2,))["status"] in ("approved", "published")
+
+
+def test_one_post_flow_naver_is_the_post(env):
+    """글 한 편만 받기(v6.21): 답에 naver만 와도 글이 되고, 모자라면 '글 보강' 요청 하나로 모이며, 보강 답이 글 전체를 바꾼다."""
+    rt, _ = env
+    b = rt.blog
+    b.collect()
+    tri = next(a for a in b.asks() if a["kind"] == "triage")
+    b.answer(tri["id"], triage_answer(tri["prompt"]))
+    iid = rt.db.one("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")["id"]
+    b.request_articles([iid])
+    ask = next(a for a in b.asks() if a["kind"] == "article")
+    assert '"article"' not in ask["prompt"] and '"naver"' in ask["prompt"] and "이 한 편이 글의 전부" in ask["prompt"]
+    body = json.loads(article_answer(iid, "고유가 피해지원금 신청 방법과 대상, 지급일 총정리"))
+    art = body.pop("article")
+    line = "소득 하위 70% 가구가 대상이고 1인당 15만 원을 받습니다."
+    body["naver"] = {"title": art["title"], "alt_titles": ["다른 제목"], "slug": "fuel-aid", "intro": ["대상은 소득 하위 70%"],
+                     "key_table": {"rows": [["대상", "소득 하위 70%"]]}, "sections": [{"heading": "누가 받나", "lines": ["==" + line + "==", "- **대상:** 소득 하위 70%", "1. **신청:** 카드사 앱"]}],
+                     "faq": [{"q": "언제 받나요", "a": "12월 15일부터입니다."}], "tags": ["지원금", "고유가"]}
+    b.answer(ask["id"], json.dumps(body, ensure_ascii=False))
+    p = rt.db.one("SELECT * FROM bl_posts ORDER BY id DESC LIMIT 1")
+    c = json.loads(p["content"])
+    assert c["sections"][0]["paragraphs"] == [line] and len(c["sections"][0]["bullets"]) == 2 and c["key_table"] == [["대상", "소득 하위 70%"]] and p["slug"] == "fuel-aid"
+    assert json.loads(p["naver"])["title"] == p["title"]
+    fixes = [a for a in b.asks() if a["kind"] in ("naver", "rewrite")]
+    assert len(fixes) == 1 and fixes[0]["kind"] == "naver" and "고칠 점" in fixes[0]["prompt"] and "2,500자 이상" in fixes[0]["prompt"]      # 보강은 하나로
+    long = {"title": art["title"], "intro": ["대상은 소득 하위 70%"],
+            "sections": [{"heading": f"구역 {i}", "lines": [line + " 신청은 12월 15일부터입니다. 카드사 앱이나 주민센터에서 합니다."] * 8} for i in range(6)]}
+    msg = b.answer(fixes[0]["id"], json.dumps({"post_id": p["id"], "naver": long}, ensure_ascii=False))["msg"]
+    p2 = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (p["id"],))
+    assert "보강 반영" in msg and len(json.loads(p2["content"])["sections"]) == 6 and p2["rewrites"] == 1 and json.loads(p2["naver"])["chars"] >= 2200
+    assert not [a for a in b.asks() if a["kind"] in ("naver", "rewrite")]

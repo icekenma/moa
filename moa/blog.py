@@ -62,7 +62,7 @@ AI_WORDS = ("알아보겠습니다", "살펴보겠습니다", "알아볼까요",
 FAKE_EXP = re.compile(r"제가 직접|직접 해보니|직접 써보니|써봤는데|다녀왔는데|해봤더니")
 GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급일", "지급", "총정리", "정리", "조회", "안내", "일정", "적용일",
            "변경점", "변경", "대처요령", "요령", "한눈에", "보기", "순서", "확인", "언제", "얼마", "누가", "어떻게", "올해", "내년", "이번"}
-ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "네이버판"}
+ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "글 보강"}
 BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/webmasters.readonly"   # 뒤쪽은 검색 성과 읽기(v5.96, 읽기 전용)
 THREADS = "https://graph.threads.net/v1.0"
 
@@ -211,6 +211,25 @@ def _list(x, n=None):
     return v[:n] if n else v
 
 
+def article_from_naver(n):
+    """네이버 글 → 검수·블로그스팟용 글 모양(v6.21). 이제 글은 네이버 글 한 편만 받고, 나머지는 여기서 만든다."""
+    n = n if isinstance(n, dict) else {}
+    clean = lambda x: re.sub(r"==(.+?)==", r"\1", str(x)).strip()      # noqa: E731
+    secs = []
+    for sec in _list(n.get("sections")):
+        if not isinstance(sec, dict) or not sec.get("heading"):
+            continue
+        ps, bs = [], []
+        for ln in _list(sec.get("lines")):
+            m = re.match(r"^(?:-|\d+\.)\s+(.*)", clean(ln))
+            (bs if m else ps).append(m.group(1) if m else clean(ln))
+        secs.append({"heading": clean(sec["heading"]), "paragraphs": ps, "bullets": bs, "fact_refs": []})
+    intro = [clean(x) for x in _list(n.get("intro"), 4)]
+    return {"title": n.get("title"), "alt_titles": n.get("alt_titles") or [], "slug": n.get("slug") or "",
+            "meta_description": n.get("meta_description") or " ".join(intro)[:150], "labels": [str(t).lstrip("#") for t in _list(n.get("tags"), 4)],
+            "bottom_line": intro, "key_table": n.get("key_table") or {"rows": []}, "sections": secs, "faq": n.get("faq") or [], "caution": n.get("caution") or ""}
+
+
 def normalize_article(d, fallback):
     secs = []
     for s in _list(d.get("sections")):
@@ -226,7 +245,7 @@ def normalize_article(d, fallback):
     return {"title": title, "alt_titles": [str(x).strip() for x in _list(d.get("alt_titles"), 3) if str(x).strip() != title],
             "slug": slug, "meta_description": str(d.get("meta_description", "")).strip()[:160],
             "labels": [str(x).strip() for x in _list(d.get("labels"), 5)], "bottom_line": [str(x).strip() for x in _list(d.get("bottom_line"), 4)],
-            "key_table": rows[:8], "sections": secs[:6], "faq": faq[:6], "caution": str(d.get("caution", "")).strip()}
+            "key_table": rows[:8], "sections": secs[:8], "faq": faq[:6], "caution": str(d.get("caution", "")).strip()}
 
 
 def facts_block(facts):
@@ -712,11 +731,14 @@ class Blog:
         om = self.own.meta(iss["id"])
         if om:                                    # 내 자료 글: 자료에 적힌 숫자(분량·날짜)는 근거로 친다
             res["own"], res["own_kind"] = om["material"], om["kind"]
+        one = not isinstance(data.get("article"), dict) and isinstance(data.get("naver"), dict)      # v6.21: 네이버 글 한 편만 받는다
+        if one:
+            data["article"] = article_from_naver(data["naver"])
         if not isinstance(data.get("article"), dict):
-            raise ValueError("article 항목이 없어요. 답 전체를 붙여 넣었는지 확인해 주세요")
+            raise ValueError("naver 항목이 없어요. 답 전체를 붙여 넣었는지 확인해 주세요")
         c = normalize_article(data["article"], iss["title_s"] or iss["title"])
         if not c["sections"]:
-            raise ValueError("article.sections가 비어 있어요")
+            raise ValueError("글의 sections가 비어 있어요")
         self.verify(res)
         chk = self.check(c, res)
         pid = self.db.x("""INSERT INTO bl_posts(issue_id,keyword,angle,title,alts,slug,labels,meta,content,html,research,chk,level,score,status,created,updated)
@@ -726,21 +748,17 @@ class Blog:
                          self._html(c, res, iss["keyword"]), json.dumps(res, ensure_ascii=False), json.dumps(chk, ensure_ascii=False),
                          chk["level"], iss["score"], "pending", _iso(), _iso()))
         self.db.x("UPDATE bl_issues SET status='drafted' WHERE id=?", (iss["id"],))
-        nvmsg = ""
+        nvmsg, short = "", ""
         if isinstance(data.get("naver"), dict):          # 네이버판을 같이 받았으면(v5.87~) 붙여 넣기 한 번이 준다
             try:
-                nv = self._naver_from(data["naver"], c, res)
+                nv = self._naver_from(data["naver"], c, res, same=one)
                 self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
                 nvmsg = " · 네이버판도 받음" + (f"(확인할 숫자 {', '.join(nv['warn'])})" if nv["warn"] else "")
-                if nv.get("chars", 9999) < 2200:          # 네이버판이 얕으면 한 번 더 쓰게 한다(v5.99)
-                    try:
-                        self.request_naver(pid)
-                        nvmsg += f" · 네이버판이 {nv['chars']}자라 보강 요청을 만들었어요"
-                    except ValueError:
-                        pass
+                if nv.get("chars", 9999) < 2200:          # 글이 얕으면 한 번 더 쓰게 한다(보강 요청은 글마다 하나로 모은다)
+                    short = f"글이 {nv['chars']}자입니다. 2,500자 이상으로 늘려 주세요(구역 6개 이상, 구역마다 줄 7개 이상. 사실 목록 범위 안에서 계산 예시·대상 확인·순서·예외를 더해서)"
             except ValueError as e:
                 nvmsg = f" · 네이버판은 못 씀({e})"
-        fix = self._auto_fix(pid, chk, res)
+        fix = self._auto_fix(pid, chk, res, short)
         if fix:
             nvmsg += " · 보강 요청을 만들었어요(" + fix + ")"
         else:
@@ -751,12 +769,14 @@ class Blog:
             ego += " · 안 열린 출처는 Ego Lite로 다시 확인 중"
         return f"글 #{pid} 만들었어요(검수 {({'pass': '통과', 'warn': '확인 필요', 'fail': '실패'})[chk['level']]}){ego}", {"post": pid}
 
-    def _auto_fix(self, pid, chk, res):
+    def _auto_fix(self, pid, chk, res, short=""):
         """품질 기준(v5.96)에 못 미친 초안은 승인 대기로 알리기 전에 다시 쓰기 요청을 한 번 만든다. 만든 이유(글자) 또는 None."""
         codes = {f["code"] for f in chk.get("flags", [])}
         why, tell = [], []
-        if "short" in codes:
-            why.append("분량"); tell.append("본문을 1,400자 이상으로 보강(사실 목록 범위 안에서 경우별 계산 예시·대상 확인·순서를 더해서)")
+        if short:
+            why.append("분량"); tell.append(short)
+        elif "short" in codes:
+            why.append("분량"); tell.append("글을 2,500자 이상으로 보강(구역 6개 이상, 구역마다 줄 7개 이상. 사실 목록 범위 안에서 경우별 계산 예시·대상 확인·순서를 더해서)")
         miss = [f["id"] for f in res["facts"] if f.get("url_ok") and f.get("value_found") is False]
         if miss:
             why.append("출처에서 못 찾은 값"); tell.append(f"사실 {', '.join(miss)} 의 값은 출처 페이지에서 확인되지 않았습니다. 글에서 그 숫자·표현을 빼거나 '보도 기준'이라고 밝혀 주세요")
@@ -778,19 +798,8 @@ class Blog:
         return R.html(c, res, links)
 
     def request_rewrite(self, pid, instruction=""):
-        p = self.post_row(pid)
-        if p["status"] in ("published", "publishing"):
-            raise ValueError("이미 발행한 글은 다시 쓸 수 없어요")
-        old = self.db.one("SELECT id FROM bl_asks WHERE kind='rewrite' AND ref=? AND status='open'", (p["id"],))
-        if old:
-            return {"ask": old["id"]}
-        res, chk = json.loads(p["research"]), json.loads(p["chk"] or "{}")
-        fb = ([instruction] if instruction else []) + [f["msg"] for f in chk.get("flags", [])] or ["더 간결하고 두괄식으로, 검색자가 바로 행동할 수 있게"]
-        prompt = PR.REWRITE.format(voice=PR.voice_block(self.voice()), post_id=p["id"], feedback="\n".join(f"- {x}" for x in fb), facts=facts_block(res["facts"]),
-                                   unknowns="\n".join(f"- {u}" for u in res.get("unknowns", [])) or "- 없음", previous=p["content"])
-        if res.get("own"):
-            prompt += PR.own_block(res.get("own_kind") or "recipe", res["own"], len((self.own.meta(p["issue_id"]) or {}).get("photos") or []), again=True)
-        return {"ask": self._ask("rewrite", prompt, p["id"])}
+        """글 다시 쓰기 요청. v6.21부터 글은 네이버 글 한 편이라 '글 보강' 요청 하나로 만든다."""
+        return self.request_naver(pid, instruction)
 
     def _answer_rewrite(self, a, data):
         p = self.post_row(a["ref"])
@@ -810,25 +819,36 @@ class Blog:
         self.notify(f"글이 준비됐어요(보강함): {c['title']}. 확인하고 승인해 주세요", "블로그 · 승인 대기", key=f"blog:ready:{p['id']}:r{p['rewrites'] + 1}", link=f"#blog/post?id={p['id']}")
         return f"글 #{p['id']} 다시 반영(검수 {chk['level']})", {"post": p["id"]}
 
-    def request_naver(self, pid):
+    def request_naver(self, pid, feedback=""):
+        """글 보강 요청(글 전체를 다시 받는다). 열려 있는 요청이 있으면 그것을 쓴다."""
         p = self.post_row(pid)
+        if p["status"] in ("published", "publishing") and (json.loads(p["naver"] or "null") or {}).get("posted"):
+            raise ValueError("이미 네이버에 올린 글은 다시 쓰지 않아요")
         old = self.db.one("SELECT id FROM bl_asks WHERE kind='naver' AND ref=? AND status='open'", (p["id"],))
         if old:
             return {"ask": old["id"]}
-        res = json.loads(p["research"])
-        prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]), original=p["content"])
+        res, chk = json.loads(p["research"]), json.loads(p["chk"] or "{}")
+        nv = json.loads(p["naver"] or "null")
+        cur = {k: nv.get(k) for k in ("title", "intro", "sections", "checklist_title", "checklist", "faq", "outro")} if nv else json.loads(p["content"])
+        prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]),
+                                 original=json.dumps(cur, ensure_ascii=False))
+        tips = [x for x in [feedback.strip(), *[f["msg"] for f in chk.get("flags", [])]] if x]
+        if tips:
+            prompt += "\n\n■ 고칠 점(꼭 반영)\n" + "\n".join(f"- {x}" for x in dict.fromkeys(tips))
+        if res.get("unknowns"):
+            prompt += "\n\n■ 아직 확정되지 않은 것\n" + "\n".join(f"- {u}" for u in res["unknowns"])
         if res.get("own"):
             prompt += PR.own_block(res.get("own_kind") or "recipe", res["own"], len((self.own.meta(p["issue_id"]) or {}).get("photos") or []), again=True)
         return {"ask": self._ask("naver", prompt, p["id"])}
 
-    def _naver_from(self, n, c, res):
+    def _naver_from(self, n, c, res, same=False):
         """답의 naver 항목을 검사해 저장할 모양으로. 문제가 있으면 ValueError."""
         if not isinstance(n, dict) or not n.get("title") or not n.get("sections"):
             raise ValueError("naver 항목(title·sections)이 없어요")
         secs = [{"heading": str(x.get("heading", "")), "lines": [str(y) for y in _list(x.get("lines"))]} for x in n["sections"] if isinstance(x, dict)]
         faq = [{"q": str(x.get("q", "")), "a": str(x.get("a", ""))} for x in _list(n.get("faq"), 4) if isinstance(x, dict) and x.get("q") and x.get("a")]
         full = " ".join([str(n.get("title", "")), *map(str, _list(n.get("intro"))), *[" ".join(x["lines"]) for x in secs], *[f"{x['q']} {x['a']}" for x in faq]])
-        if similar(n["title"], c["title"]) >= 0.85:
+        if not same and similar(n["title"], c["title"]) >= 0.85:
             raise ValueError("네이버판 제목이 원본과 거의 같아요. '제목을 원본과 다르게'라고 다시 요청해 주세요")
         key3 = [{"title": str(x.get("title", ""))[:30], "points": [str(y)[:60] for y in _list(x.get("points"), 3)]} for x in _list(n.get("key3"), 3) if isinstance(x, dict) and x.get("title")]
         cmp_ = n.get("compare") if isinstance(n.get("compare"), dict) else None
@@ -851,9 +871,26 @@ class Blog:
     def _answer_naver(self, a, data):
         p = self.post_row(a["ref"])
         n = data.get("naver") if isinstance(data, dict) and "naver" in data else data
-        nv = self._naver_from(n, json.loads(p["content"]), json.loads(p["research"]))
+        res = json.loads(p["research"])
+        nv = self._naver_from(n, json.loads(p["content"]), res, same=True)
+        old = json.loads(p["naver"] or "null") or {}
+        for k in ("own_ok", "own_drop"):                    # 내 사진 확정은 이어 간다
+            if k in old:
+                nv[k] = old[k]
         warn = nv["warn"]
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        if p["status"] in ("pending", "rejected", "expired", "failed"):      # 아직 발행 전이면 이 글이 글 전체다: 검수도 다시
+            c = normalize_article(article_from_naver(n), p["title"])
+            if c["sections"]:
+                c["slug"] = c["slug"] if c["slug"] != "issue" else p["slug"]
+                chk = self.check(c, res, exclude=p["id"])
+                self.db.x("""UPDATE bl_posts SET title=?, alts=?, slug=?, labels=?, meta=?, content=?, html=?, chk=?, level=?, status='pending',
+                             rewrites=rewrites+1, error=NULL, created=?, updated=? WHERE id=?""",
+                          (c["title"], json.dumps(c["alt_titles"], ensure_ascii=False), c["slug"], json.dumps(c["labels"], ensure_ascii=False),
+                           c["meta_description"], json.dumps(c, ensure_ascii=False), self._html(c, res, p["keyword"]), json.dumps(chk, ensure_ascii=False),
+                           chk["level"], _iso(), _iso(), p["id"]))
+                self.notify(f"글이 준비됐어요(보강함): {c['title']}. 확인하고 승인해 주세요", "블로그 · 승인 대기", key=f"blog:ready:{p['id']}:r{p['rewrites'] + 1}", link=f"#blog/post?id={p['id']}")
+                return f"글 #{p['id']} 보강 반영(검수 {({'pass': '통과', 'warn': '확인 필요', 'fail': '실패'})[chk['level']]}, {nv['chars']}자)" + (f" · 확인할 숫자 {', '.join(warn)}" if warn else ""), {"post": p["id"]}
         auto = ""
         if p["status"] == "published" and self.cfg()["naver_auto"] and not warn:
             auto = " · 글 화면에서 '네이버에 발행'을 누르면 올라가요"

@@ -579,3 +579,26 @@ def test_own_material_becomes_issue_and_keeps_its_numbers(env, tmp_path):
     assert [x["img"] for x in out if "img" in x] == ["a.jpg", "b.jpg", "c.jpg"] and any("호수" in x.get("text", "") for x in out)
     b.save_cfg({"own_on": False})
     assert b.own.sync(force=True)["added"] == []
+
+
+def test_bundle_answer_applies_each_block_to_its_request(env):
+    """묶음 답(v6.08): 한 번에 붙여 넣은 답에서 요청마다 맞는 JSON을 찾아 반영하고, 잘린 답은 건너뛴다."""
+    rt, _ = env
+    b = rt.blog
+    b.collect()
+    tri = next(a for a in b.asks() if a["kind"] == "triage")
+    r = b.answer_bundle("선별 결과입니다\n" + triage_answer(tri["prompt"]))
+    assert r["ok"] == 1 and r["results"][0]["kind"] == "triage"
+    cands = [c["id"] for c in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    b.request_articles(cands)
+    arts = [a for a in b.asks() if a["kind"] == "article"]
+    one = article_answer(arts[1]["ref"], "전기요금 인상 적용일과 가구별 부담 정리")
+    two = article_answer(arts[0]["ref"], "고유가 피해지원금 신청 방법과 대상, 지급일 총정리")
+    text = f"첫 번째 답\n```json\n{one}\n```\n두 번째 답\n```json\n{two[:len(two) // 2]}"          # 둘째 답은 중간에 잘림
+    r = b.answer_bundle(text)
+    assert r["ok"] == 1 and len(r["results"]) == 1 and r["results"][0]["ask"] == arts[1]["id"] and r["results"][0]["post"]
+    assert [a["id"] for a in b.asks() if a["kind"] == "article"] == [arts[0]["id"]]
+    r = b.answer_bundle(f"```json\n{two}\n```")                                                       # 이어서 받은 답
+    assert r["ok"] == 1 and not [a for a in b.asks() if a["kind"] == "article"] and rt.db.one("SELECT COUNT(*) n FROM bl_posts")["n"] == 2
+    with pytest.raises(ValueError):
+        b.answer_bundle("관계없는 글 {\"a\": 1}")

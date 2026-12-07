@@ -568,6 +568,53 @@ class Blog:
             self.ensure_triage()
         return dict({"msg": msg, "kind": a["kind"]}, **extra)
 
+    def answer_bundle(self, text):
+        """묶음 답(v6.08): 한 번에 받은 답에서 JSON 덩어리를 차례로 꺼내, 각각 맞는 요청에 반영한다.
+        맞추는 법: items → 선별, issue_id → 그 이슈의 글 작성, post_id → 그 글의 다시 쓰기·네이버판. 잘린 덩어리·못 맞춘 덩어리는 건너뛰고 요청은 열린 채 둔다."""
+        t = re.sub(r"```(?:json)?", "", text or "")
+        if not t.strip():
+            raise ValueError("붙여 넣은 답이 비어 있어요")
+        dec, objs, i = json.JSONDecoder(), [], 0
+        while True:
+            i = t.find("{", i)
+            if i < 0:
+                break
+            try:
+                o, n = dec.raw_decode(t[i:])
+                if isinstance(o, dict):
+                    objs.append(o)
+                i += n
+            except ValueError:
+                i += 1
+        asks, done, out = self.asks(), set(), []
+        num = lambda v: int(v) if str(v).lstrip("-").isdigit() else None      # noqa: E731
+
+        def pick(o):
+            if isinstance(o.get("items"), list):
+                return next((a for a in asks if a["kind"] == "triage" and a["id"] not in done), None)
+            if o.get("issue_id") is not None:
+                return next((a for a in asks if a["kind"] == "article" and a["ref"] == num(o["issue_id"]) and a["id"] not in done), None)
+            if o.get("post_id") is not None:
+                kinds = ("naver", "rewrite") if "naver" in o and "article" not in o else ("rewrite", "naver")
+                return next((a for k in kinds for a in asks if a["kind"] == k and a["ref"] == num(o["post_id"]) and a["id"] not in done), None)
+            return None
+        for o in objs:
+            a = pick(o)
+            if not a:
+                continue
+            done.add(a["id"])
+            try:
+                r = self.answer(a["id"], json.dumps(o, ensure_ascii=False))
+                out.append({"ask": a["id"], "kind": a["kind"], "ok": True, "msg": r["msg"], "post": r.get("post")})
+            except ValueError as e:
+                out.append({"ask": a["id"], "kind": a["kind"], "ok": False, "msg": str(e)})
+        if not out:
+            raise ValueError("답에서 열려 있는 요청과 맞는 내용을 찾지 못했어요. 답 전체를 붙여 넣었는지 확인해 주세요")
+        ok = sum(1 for x in out if x["ok"])
+        left = len(self.asks())
+        return {"results": out, "ok": ok, "fail": len(out) - ok, "left": left,
+                "msg": f"{ok}건 반영" + (f", {len(out) - ok}건 실패" if len(out) - ok else "") + (f", 남은 요청 {left}건" if left else "")}
+
     def _answer_triage(self, a, data):
         data = data if isinstance(data, dict) else {"items": data}
         res = {}

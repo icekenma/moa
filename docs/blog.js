@@ -75,6 +75,39 @@
       </ol></article>`;
   }
 
+  // ---------- 묶음 요청(v6.08): 열린 요청을 한 번에 복사하고 답도 한 번에 반영 ----------
+  const BUNDLE_ARTICLES = 3;        // 글 작성은 한 묶음에 3건까지(답이 너무 길면 대화창에서 잘린다)
+  function bundleAsks(asks) {
+    let n = 0;
+    return asks.filter((a) => a.kind !== "article" || ++n <= BUNDLE_ARTICLES);
+  }
+  function bundleText(list) {
+    return `[우석World 블로그 · 묶음 요청 ${list.length}건]
+아래 ${list.length}개의 요청을 위에서부터 차례로, 서로 섞지 말고 따로따로 처리합니다. 각 요청의 규칙과 답변 형식은 그 요청문에 적힌 대로입니다.
+
+■ 답하는 방법
+- 요청 하나에 JSON 코드블록 하나씩, 요청 순서대로 모두 ${list.length}개를 냅니다. 코드블록 사이에 설명은 넣지 않습니다.
+- 각 답의 맨 앞 번호 키(issue_id 또는 post_id)는 요청문에 적힌 값 그대로 둡니다(앱이 이 번호로 어느 요청의 답인지 맞춥니다).
+- 글 작성 요청은 요청마다 따로 웹 검색을 합니다. 한 요청의 사실을 다른 요청의 글에 쓰지 않습니다.
+- 답이 길어 한 번에 다 못 내면, 끝낸 요청의 코드블록까지만 온전히 내고 멈춥니다. "계속"이라고 하면 다음 요청부터 이어서 냅니다.
+
+${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} (${a.kind_name}) ━━━━━━━━\n${a.prompt}`).join("\n\n")}`;
+  }
+  function bundleCard(asks) {
+    if (asks.length < 2) return "";
+    const list = bundleAsks(asks), st = B.open.bundle || 0, len = bundleText(list).length;
+    const step = (n, title, body, on) => `<li class="bl-step${on ? " now" : ""}${st > n ? " done" : ""}"><span class="bl-sn">${st > n ? "✓" : n + 1}</span><div><b>${title}</b>${body}</div></li>`;
+    return `<article class="bl-ask bl-bundle">
+      <header><span class="bl-kind k-bundle">한 번에</span><h3>열린 요청 ${list.length}건 묶어서 처리</h3></header>
+      <p class="bl-sub">${list.map((a) => esc(a.label || a.kind_name)).join(" · ")}${asks.length > list.length ? ` <b>· 글 작성은 한 번에 ${BUNDLE_ARTICLES}건까지라 남은 ${asks.length - list.length}건은 다음 묶음으로 해요</b>` : ""}</p>
+      <ol class="bl-steps">
+        ${step(0, "묶음 요청문 복사", `<button type="button" class="bl-btn ${st === 0 ? "main" : ""}" data-bcopy>묶음 요청문 복사 <small>${(len / 1000).toFixed(1)}천 자</small></button>`, st === 0)}
+        ${step(1, "Claude 대화창에 붙여 넣기", `<a class="bl-btn ${st === 1 ? "main" : ""}" href="${esc((B.v && B.v.cfg.chat_url) || "https://claude.ai/new")}" target="_blank" rel="noopener" data-bwent>${B.v && B.v.cfg.chat_url ? "고정 대화방 열기" : "새 대화 열기"}</a>`, st === 1)}
+        ${step(2, "받은 답 전체를 붙여 넣기", `<textarea class="bl-paste" id="blAnsBundle" rows="${st >= 2 ? 6 : 2}" placeholder="답 전체를 통째로 붙여 넣어요. 답이 나뉘어 왔으면 받은 만큼 먼저 넣어도 돼요" aria-label="받은 답"></textarea>
+          <button type="button" class="bl-btn ${st >= 1 ? "main" : ""}" data-banswer>한꺼번에 반영</button>`, st >= 1)}
+      </ol></article>`;
+  }
+
   // ---------- 오늘 ----------
   function today(v) {
     const c = v.cfg, last = v.last || {}, P = v.posts;
@@ -91,7 +124,7 @@
         <dl class="bl-meta">${lines.map(([k, t]) => `<div><dt>${k}</dt><dd>${esc(t)}</dd></div>`).join("")}</dl>
         <div class="bl-row"><button type="button" class="bl-btn on-dark" data-collect>${v.on ? "지금 이슈 모으기" : "지금 이슈 모으기(자동 수집 꺼짐)"}</button></div>
       </section>
-      ${asks.length ? `<section class="bl-sec"><h2>대화창 요청</h2>${asks.map(askCard).join("")}</section>` : ""}
+      ${asks.length ? `<section class="bl-sec"><h2>대화창 요청</h2>${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</section>` : ""}
       ${cands.length ? `<section class="bl-sec"><h2>글로 만들 이슈 <small>점수 높은 순 · ${c.pick}개 미리 골라 둠</small></h2>
         <ul class="bl-cands">${cands.map((x) => `<li><label><input type="checkbox" data-pick="${x.id}" ${B.picks.has(x.id) ? "checked" : ""}>
           <span class="bl-score">${x.score ?? "–"}</span><span class="bl-ct"><b>${esc(x.title_s || x.title)}</b>
@@ -433,6 +466,24 @@
     if ((b = t("[data-copy]"))) {
       const a = B.v.asks.find((x) => x.id === Number(b.dataset.copy));
       if (a && await copyText(a.prompt, "요청문을 복사했어요. 대화창에 붙여 넣어 주세요")) { B.open[a.id] = Math.max(1, B.open[a.id] || 0); draw(); }
+      return;
+    }
+    if ((b = t("[data-bcopy]"))) {
+      if (await copyText(bundleText(bundleAsks(B.v.asks)), "묶음 요청문을 복사했어요. 대화창에 붙여 넣어 주세요")) { B.open.bundle = Math.max(1, B.open.bundle || 0); draw(); }
+      return;
+    }
+    if ((b = t("[data-bwent]"))) { B.open.bundle = 2; setTimeout(draw, 300); return; }
+    if ((b = t("[data-banswer]"))) {
+      const text = $("#blAnsBundle").value;
+      if (!text.trim()) return toast("받은 답을 먼저 붙여 넣어 주세요", true);
+      b.disabled = true; b.textContent = "반영하는 중…";
+      try {
+        const r = await run(() => api("POST", "/api/blog/asks/bundle", { text }), null);
+        const bad = r.results.filter((x) => !x.ok);
+        toast(r.msg + (bad.length ? ` — ${bad[0].msg}` : ""), !!bad.length);
+        if (!r.left) delete B.open.bundle;
+        await reload(true);
+      } catch (err) { await reload(); }
       return;
     }
     if ((b = t("[data-went]"))) { B.open[b.dataset.went] = 2; setTimeout(draw, 300); return; }

@@ -1681,6 +1681,10 @@ def create_app(rt, updater=None):
     def blog_answer(aid):
         return _blog(rt.blog.answer, aid, body().get("text", ""))
 
+    @app.post("/api/blog/asks/bundle")
+    def blog_answer_bundle():
+        return _blog(rt.blog.answer_bundle, body().get("text", ""))
+
     @app.post("/api/blog/ask/<int:aid>/cancel")
     def blog_cancel(aid):
         return _blog(rt.blog.cancel, aid)

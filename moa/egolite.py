@@ -1,0 +1,227 @@
+"""Ego Lite 브라우저(citrolabs/ego-lite) 연결: 노트북에 깔린 Ego Lite를 우석World가 직접 부려 쓴다(v5.74).
+
+- Ego Lite는 내 크롬 로그인 상태를 그대로 쓰는 크로미움 브라우저이고, `ego-browser nodejs`로 자바스크립트 작업을 받는다.
+  작업은 브라우저 안의 따로 떨어진 공간(Space)에서 돌아 내가 쓰는 탭을 건드리지 않는다.
+- 우석World는 작업 파일(.mjs, UTF-8)을 data/ego/에 쓰고 `ego-browser nodejs < 파일`로 돌린 뒤, 마지막 줄의 @@EGO@@{json}을 읽는다.
+- 한 번에 한 작업만(잠금). 오래 걸리니 화면 요청은 뒤에서 돌리고(job) 상태만 돌려준다.
+- 설치 직후에는 이미 켜 둔 우석World 서버의 PATH에 ego-browser가 없을 수 있어 윈도 사용자 PATH(레지스트리)도 찾아본다.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime
+
+MARK = "@@EGO@@"
+DOWNLOAD = "https://lite.ego.app/"
+
+
+def _win_user_paths():
+    if sys.platform != "win32":
+        return []
+    try:
+        import winreg
+        out = []
+        for root, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    out += os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]).split(";")
+            except OSError:
+                pass
+        return [p for p in out if p]
+    except Exception:
+        return []
+
+
+class EgoError(RuntimeError):
+    pass
+
+
+class EgoLite:
+    def __init__(self, data_dir=None, runner=None):
+        self.dir = os.path.join(data_dir or tempfile.gettempdir(), "ego")
+        self.runner = runner            # 시험용: runner(js, timeout) -> stdout 글
+        self.lock = threading.Lock()
+        self._st = None
+        self._st_at = 0.0
+        self.sync = False               # 시험용: 뒤에서 돌리지 않고 바로
+
+    # ---------- 찾기·상태 ----------
+    def exe(self):
+        p = shutil.which("ego-browser")
+        if p:
+            return p
+        for d in _win_user_paths():
+            for name in ("ego-browser.cmd", "ego-browser.exe", "ego-browser.bat", "ego-browser"):
+                f = os.path.join(d, name)
+                if os.path.isfile(f):
+                    return f
+        return None
+
+    def status(self, fresh=False):
+        """{installed, ready, path, msg} — 10분 동안 기억(확인할 때마다 노드 프로세스가 뜨므로)."""
+        if not fresh and self._st and time.time() - self._st_at < 600:
+            return self._st
+        if self.runner:
+            st = {"installed": True, "ready": True, "path": "(test)", "msg": "준비됨"}
+        else:
+            p = self.exe()
+            if not p:
+                st = {"installed": False, "ready": False, "path": "", "msg": "노트북에 Ego Lite가 없어요"}
+            else:
+                try:
+                    out = self._exec(p, f'console.log("{MARK}" + JSON.stringify({{ok: true}}));', 40)
+                    ok = MARK in out
+                    st = {"installed": True, "ready": ok, "path": p, "msg": "준비됨" if ok else "Ego Lite가 응답하지 않아요. 앱을 켜 두세요"}
+                except Exception as e:
+                    st = {"installed": True, "ready": False, "path": p, "msg": f"Ego Lite를 켜 주세요({str(e)[:80]})"}
+        st["at"] = datetime.now().isoformat(timespec="seconds")
+        self._st, self._st_at = st, time.time()
+        return st
+
+    def ready(self):
+        try:
+            return bool(self.status()["ready"])
+        except Exception:
+            return False
+
+    # ---------- 실행 ----------
+    def _exec(self, exe, js, timeout):
+        os.makedirs(self.dir, exist_ok=True)
+        fn = os.path.join(self.dir, f"task-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}-{threading.get_ident() % 10000}.mjs")
+        with open(fn, "w", encoding="utf-8") as f:
+            f.write(js)
+        try:
+            with open(fn, "rb") as fin:
+                r = subprocess.run([exe, "nodejs"], stdin=fin, capture_output=True, timeout=timeout,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        finally:
+            try:
+                os.remove(fn)
+            except OSError:
+                pass
+        out = (r.stdout or b"").decode("utf-8", "replace")
+        err = (r.stderr or b"").decode("utf-8", "replace")
+        if r.returncode and MARK not in out:
+            raise EgoError((err or out).strip()[-300:] or f"ego-browser 종료 코드 {r.returncode}")
+        return out
+
+    def run(self, js, timeout=180):
+        """작업 하나를 돌리고 마지막 @@EGO@@ 결과(dict)를 돌려준다."""
+        if not self.lock.acquire(timeout=timeout):
+            raise EgoError("다른 Ego Lite 작업이 끝나길 기다리다 멈췄어요")
+        try:
+            if self.runner:
+                out = self.runner(js, timeout)
+            else:
+                exe = self.exe()
+                if not exe:
+                    raise EgoError("노트북에 Ego Lite(ego-browser)가 없어요. lite.ego.app에서 설치하고 첫 실행 안내를 마쳐 주세요")
+                out = self._exec(exe, js, timeout)
+        except subprocess.TimeoutExpired:
+            raise EgoError(f"Ego Lite 작업이 {timeout}초 안에 끝나지 않았어요")
+        finally:
+            self.lock.release()
+        line = next((ln for ln in reversed(out.splitlines()) if ln.startswith(MARK)), None)
+        if not line:
+            raise EgoError("Ego Lite 결과를 읽지 못했어요: " + out.strip()[-200:])
+        res = json.loads(line[len(MARK):])
+        if res.get("error"):
+            raise EgoError(res["error"])
+        return res
+
+    def job(self, fn):
+        """화면 요청이 기다리지 않게 뒤에서 돌린다(시험에서는 바로)."""
+        if self.sync:
+            fn()
+            return
+        threading.Thread(target=fn, daemon=True, name="ego-job").start()
+
+    @staticmethod
+    def script(name, data, body):
+        """작업 하나: 공간을 열고 body를 돌린 뒤 결과를 찍는다. 실패해도 결과 줄은 남긴다."""
+        return ("const D = " + json.dumps(data, ensure_ascii=True) + ";\n"
+                "const out = {};\n"
+                "let task = null;\n"
+                "try {\n"
+                f"  task = await taskSpace({json.dumps(name, ensure_ascii=True)} + ' ' + Date.now());\n"
+                "  const page = task.page('p1');\n"
+                "  await (async () => {\n"
+                f"{body}\n"
+                "  })();\n"
+                "} catch (e) { out.error = String((e && e.message) || e).slice(0, 400); }\n"
+                "try { if (task && !out.handoff) await task.finish({ keep: out.keep || [] }); } catch (e) { out.finish_error = String(e).slice(0, 120); }\n"
+                f"console.log({json.dumps(MARK)} + JSON.stringify(out));\n")
+
+    # ---------- 작업들 ----------
+    def read_pages(self, urls, per=20000):
+        """실제 브라우저(내 로그인·쿠키)로 페이지를 열어 본문 글자를 읽는다. 자동 접속을 막는 사이트용."""
+        body = """
+  out.pages = [];
+  for (const u of D.urls) {
+    try {
+      await page.goto(u, { timeout: 25000 });
+      try { await page.waitForLoadState('load', { timeout: 8000 }); } catch (e) {}
+      const text = await page.evaluate((n) => (document.body ? document.body.innerText : '').slice(0, n), D.per);
+      out.pages.push({ url: u, ok: true, final: await page.url(), text });
+    } catch (e) { out.pages.push({ url: u, ok: false, err: String((e && e.message) || e).slice(0, 160) }); }
+  }"""
+        return self.run(self.script("blog source check", {"urls": list(urls)[:6], "per": per}, body), timeout=60 + 35 * len(urls))["pages"]
+
+    def open_keep(self, url, name="woosuk world"):
+        """노트북 Ego Lite에 주소를 열어 두고 사람에게 넘긴다(구글 로그인 동의처럼 사람이 눌러야 하는 화면)."""
+        body = """
+  await page.goto(D.url, { timeout: 30000 });
+  out.url = await page.url();
+  out.keep = ['p1'];"""
+        return self.run(self.script(name, {"url": url}, body), timeout=60)
+
+    def naver_draft(self, title, text, html, shot):
+        """네이버 블로그 글쓰기 화면을 열어 제목·본문(서식)을 채우고 '저장'(임시저장)까지만 누른다. 발행은 사람이.
+        반환: {state: saved|filled|login, title_ok, body_len, shot, url}"""
+        body = r"""
+  await page.goto('https://blog.naver.com/GoBlogWrite.naver', { timeout: 40000 });
+  try { await page.waitForLoadState('load', { timeout: 15000 }); } catch (e) {}
+  if (/nid\.naver\.com/.test(await page.url())) {
+    out.state = 'login'; out.handoff = true; await task.handOff(); return;
+  }
+  // 편집기가 mainFrame 안에 있으면 그 주소로 바로 연다(같은 네이버 블로그 주소)
+  const inner = await page.evaluate(() => { const f = document.querySelector('#mainFrame'); return f ? f.src : ''; });
+  if (inner) { await page.goto(inner, { timeout: 40000 }); }
+  await page.waitForSelector('.se-documentTitle', { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  // '작성 중인 글이 있어요' 창은 새로 쓰기(취소), 도움말 창은 닫기
+  await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    const c = q('.se-popup-button-cancel'); if (c) c.click();
+    const h = q('.se-help-panel-close-button'); if (h) h.click();
+  });
+  await page.waitForTimeout(600);
+  await page.click('.se-documentTitle .se-text-paragraph', { label: 'title field' });
+  await page.keyboard.insertText(D.title);
+  await page.click('.se-component.se-text .se-text-paragraph', { label: 'body field' });
+  await page.keyboard.paste({ text: D.text, html: D.html });
+  await page.waitForTimeout(1500);
+  const st = await page.evaluate(() => ({
+    title: (document.querySelector('.se-documentTitle') || {}).innerText || '',
+    body: [...document.querySelectorAll('.se-component.se-text')].map((x) => x.innerText).join('\n').length,
+  }));
+  out.title_ok = st.title.replace(/\s/g, '').includes(D.title.replace(/\s/g, '').slice(0, 10));
+  out.body_len = st.body;
+  out.state = 'filled';
+  if (out.title_ok && out.body_len > 200) {
+    const saved = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /^저장/.test((x.innerText || '').trim()) && !/발행/.test(x.innerText));
+      if (!b) return false; b.click(); return true;
+    });
+    if (saved) { await page.waitForTimeout(2500); out.state = 'saved'; }
+  }
+  try { out.shot = await page.screenshot({ path: D.shot }); } catch (e) {}
+  out.url = await page.url();
+  if (out.state !== 'saved') out.keep = ['p1'];"""
+        return self.run(self.script("naver blog draft", {"title": title, "text": text, "html": html, "shot": shot.replace("\\", "/")}, body), timeout=240)

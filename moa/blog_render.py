@@ -1,0 +1,151 @@
+"""블로그 앱: 글 내용(JSON) → 발행용 HTML, 네이버판 붙여넣기 글, 채널별 짧은 문구(v5.74).
+원본 HTML은 블로그 테마와 부딪히지 않게 인라인 스타일만 쓴다. 모든 글은 이스케이프한 뒤 **굵게**만 살린다."""
+import json
+import re
+from html import escape
+
+INK, MUTED, LINE, PANEL, ACCENT = "#1d2a36", "#5d6b78", "#dbe2e9", "#f2f6f9", "#0b6e79"
+WARN_BG, WARN_LINE = "#fff7e8", "#efd6a6"
+STEP_HINT = re.compile(r"방법|순서|단계|절차|하는 법")
+DISCLOSURE = "이 글은 AI 도구로 공식 자료와 보도를 정리한 뒤, 게시 전 사람이 검토했습니다. 최신 내용은 출처 원문을 함께 확인하세요."
+
+
+def t(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escape(text or ""))
+
+
+def plain(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"\1", text or "")
+
+
+def as_of_sentence(as_of, n_off, n_other):
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})", as_of or "")
+    when = f"{int(m[1])}년 {int(m[2])}월 {int(m[3])}일 {int(m[4])}시 {m[5]}분" if m else (as_of or "")
+    parts = [p for p in (f"공식 자료 {n_off}건" if n_off else "", f"보도 {n_other}건" if n_other else "") if p]
+    return f"{when} 기준으로 {'과 '.join(parts) if parts else '공개 자료'}을 확인해 정리했습니다."
+
+
+def sources_of(research):
+    seen, out = set(), []
+    for f in research.get("facts", []):
+        if f["source_url"] in seen:
+            continue
+        seen.add(f["source_url"])
+        out.append({"url": f["source_url"], "name": f["source_name"], "official": f.get("official", False)})
+    return sorted(out, key=lambda s: not s["official"])
+
+
+def plain_text(c):
+    """검수용 전체 텍스트(표·FAQ 포함)."""
+    parts = [c.get("title", ""), *c.get("bottom_line", [])]
+    parts += [" ".join(r) for r in c.get("key_table", [])]
+    for s in c.get("sections", []):
+        parts += [s["heading"], *s["paragraphs"], *s["bullets"]]
+    for f in c.get("faq", []):
+        parts += [f["q"], f["a"]]
+    parts.append(c.get("caution", ""))
+    return "\n".join(p for p in parts if p)
+
+
+def body_text(c):
+    """분량 측정용(표·FAQ 제외)."""
+    parts = list(c.get("bottom_line", []))
+    for s in c.get("sections", []):
+        parts += s["paragraphs"] + s["bullets"]
+    parts.append(c.get("caution", ""))
+    return "\n".join(parts)
+
+
+def html(c, research, links=None, jsonld=True):
+    srcs = sources_of(research)
+    n_off = sum(1 for s in srcs if s["official"])
+    h = [f'<div style="color:{INK};line-height:1.8;font-size:16px;word-break:keep-all;">',
+         f'<p style="margin:0 0 18px;color:{MUTED};font-size:14px;">{escape(as_of_sentence(research.get("as_of", ""), n_off, len(srcs) - n_off))}</p>']
+    if c.get("bottom_line"):
+        h.append(f'<div style="background:{PANEL};border:1px solid {LINE};border-radius:12px;padding:18px 20px;margin:0 0 28px;">'
+                 f'<p style="margin:0 0 8px;font-weight:700;color:{ACCENT};font-size:15px;">결론부터</p><ul style="margin:0;padding-left:20px;">'
+                 + "".join(f'<li style="margin:4px 0;">{t(b)}</li>' for b in c["bottom_line"]) + "</ul></div>")
+    if c.get("key_table"):
+        h.append('<table style="width:100%;border-collapse:collapse;margin:0 0 32px;font-size:15px;">' + "".join(
+            f'<tr><th scope="row" style="text-align:left;vertical-align:top;width:32%;padding:10px 12px;background:{PANEL};border:1px solid {LINE};font-weight:600;">{t(k)}</th>'
+            f'<td style="padding:10px 12px;border:1px solid {LINE};">{t(v)}</td></tr>' for k, v in c["key_table"]) + "</table>")
+    h2 = f'font-size:21px;line-height:1.4;margin:36px 0 12px;padding-bottom:8px;border-bottom:2px solid {INK};'
+    for s in c.get("sections", []):
+        h.append(f'<h2 style="{h2}">{t(s["heading"])}</h2>')
+        h += [f'<p style="margin:0 0 14px;">{t(p)}</p>' for p in s["paragraphs"]]
+        if s["bullets"]:
+            tag = "ol" if STEP_HINT.search(s["heading"]) else "ul"
+            h.append(f'<{tag} style="margin:0 0 16px;padding-left:22px;">' + "".join(f'<li style="margin:6px 0;">{t(b)}</li>' for b in s["bullets"]) + f"</{tag}>")
+    if c.get("caution"):
+        h.append(f'<div style="background:{WARN_BG};border:1px solid {WARN_LINE};border-radius:12px;padding:16px 20px;margin:32px 0;">'
+                 f'<p style="margin:0 0 6px;font-weight:700;">확인이 필요한 부분</p><p style="margin:0;">{t(c["caution"])}</p></div>')
+    if c.get("faq"):
+        h.append(f'<h2 style="{h2}">자주 묻는 질문</h2>' + "".join(
+            f'<h3 style="font-size:17px;margin:20px 0 6px;">Q. {t(f["q"])}</h3><p style="margin:0 0 10px;">{t(f["a"])}</p>' for f in c["faq"]))
+    if links:
+        h.append(f'<div style="border-top:1px solid {LINE};margin:36px 0 0;padding-top:16px;"><p style="margin:0 0 8px;font-weight:700;">함께 보면 좋은 페이지</p>'
+                 '<ul style="margin:0;padding-left:20px;">' + "".join(f'<li style="margin:4px 0;"><a href="{escape(l["url"])}">{escape(l["title"])}</a></li>' for l in links) + "</ul></div>")
+    if srcs:
+        h.append(f'<div style="border-top:1px solid {LINE};margin:28px 0 0;padding-top:16px;font-size:14px;"><p style="margin:0 0 8px;font-weight:700;">출처</p><ol style="margin:0;padding-left:20px;">'
+                 + "".join(f'<li style="margin:4px 0;word-break:break-all;"><a href="{escape(s["url"])}" rel="nofollow noopener" target="_blank">{escape(s["name"])}</a>'
+                           + (f' <span style="color:{ACCENT};font-weight:600;">(공식)</span>' if s["official"] else "") + "</li>" for s in srcs) + "</ol></div>")
+    h.append(f'<p style="margin:24px 0 0;color:{MUTED};font-size:13px;">{escape(DISCLOSURE)}</p></div>')
+    if jsonld:
+        graph = [{"@type": "Article", "headline": c["title"][:110], "description": c.get("meta_description", ""),
+                  "dateModified": (research.get("as_of") or "").replace(" ", "T"), "inLanguage": "ko-KR"}]
+        if c.get("faq"):
+            graph.append({"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": f["q"],
+                          "acceptedAnswer": {"@type": "Answer", "text": f["a"]}} for f in c["faq"]]})
+        h.append('<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", "@graph": graph},
+                                                                   ensure_ascii=False).replace("</", "<\\/") + "</script>")
+    return "\n".join(h)
+
+
+def document(title, body, desc=""):
+    """로컬 발행(테스트 저장)용 완전한 HTML 문서."""
+    return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{escape(title)}</title><meta name="description" content="{escape(desc)}"><style>body{{margin:0;background:#fff;'
+            f'font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}}main{{max-width:720px;margin:0 auto;'
+            f'padding:28px 20px 64px}}h1{{font-size:28px;line-height:1.35;margin:0 0 14px;color:{INK};word-break:keep-all}}a{{color:{ACCENT}}}</style>'
+            f'</head><body><main><h1>{escape(title)}</h1>\n{body}\n</main></body></html>')
+
+
+# ---------- 네이버판: 스마트에디터에 붙여 넣을 글(서식 있는 HTML + 글자만) ----------
+def naver_parts(n, url):
+    """(html, text). 링크는 앱이 붙인다(원본이 발행된 뒤)."""
+    hs, ts = [], []
+    for line in n.get("intro", []):
+        hs.append(f"<p><b>{t(line)}</b></p>")
+        ts.append(plain(line))
+    for s in n.get("sections", []):
+        hs.append(f"<h3>{t(s.get('heading', ''))}</h3>")
+        ts += ["", f"■ {plain(s.get('heading', ''))}"]
+        for ln in s.get("lines", []):
+            hs.append(f"<p>{t(ln)}</p>")
+            ts.append(plain(ln))
+    if n.get("checklist"):
+        title = n.get("checklist_title") or "체크리스트"
+        hs.append(f"<h3>{t(title)}</h3><ul>" + "".join(f"<li>{t(x)}</li>" for x in n["checklist"]) + "</ul>")
+        ts += ["", f"■ {plain(title)}", *[f"✓ {plain(x)}" for x in n["checklist"]]]
+    outro = n.get("outro") or "자세한 신청 순서와 출처는 원문에서 확인하세요"
+    hs.append(f"<p>{t(outro)}</p>")
+    ts += ["", plain(outro)]
+    if url:
+        hs.append(f'<p><a href="{escape(url)}">{escape(url)}</a></p>')
+        ts.append(url)
+    hs.append(f"<p><small>{escape(DISCLOSURE)}</small></p>")
+    ts += ["", DISCLOSURE]
+    return "".join(hs), "\n".join(ts).strip()
+
+
+# ---------- 채널별 짧은 문구(AI 없이 원본에서 만든다) ----------
+def channel_texts(c, url):
+    title, bl = c.get("title", ""), [plain(b) for b in c.get("bottom_line", [])][:3]
+    tags = " ".join("#" + re.sub(r"\s+", "", x) for x in c.get("labels", [])[:5] if x)
+    link = url or "(발행 후 원본 주소가 붙어요)"
+    threads = f"{title}\n\n" + "\n".join(f"• {b}" for b in bl) + f"\n\n자세히 보기 {link}"
+    if len(threads) > 500:            # 쓰레드는 500자까지
+        threads = threads[:500 - len(link) - 12].rstrip() + f"…\n\n자세히 보기 {link}"
+    pin = {"title": title[:100], "desc": (plain(c.get("meta_description", "")) or " ".join(bl))[:480], "link": url or ""}
+    insta = f"{title}\n\n" + "\n".join(f"✔ {b}" for b in bl) + "\n\n자세한 신청 순서는 프로필 링크에서 확인하세요.\n\n" + tags
+    return {"threads": threads, "pin": pin, "insta": insta.strip()}

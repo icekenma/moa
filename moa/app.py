@@ -1472,6 +1472,10 @@ def create_app(rt, updater=None):
             out["fire"] = rt.fire.brief()
         except Exception:
             out["fire"] = None
+        try:
+            out["blog"] = rt.blog.brief()
+        except Exception:
+            out["blog"] = None
         return jsonify(apps=out, version=version())
 
     @app.get("/api/div/events")
@@ -1636,6 +1640,123 @@ def create_app(rt, updater=None):
             return jsonify(rt.fire.save(body()))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+
+    # ---------- 블로그(이슈형 반자동 블로그, v5.74) ----------
+    def _blog(fn, *a):
+        try:
+            return jsonify(fn(*a))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.get("/api/blog")
+    def blog_view():
+        return jsonify(rt.blog.view())
+
+    @app.post("/api/blog/collect")
+    def blog_collect():
+        return _blog(rt.blog.collect)
+
+    @app.put("/api/blog/config")
+    def blog_config():
+        return _blog(rt.blog.save_cfg, body())
+
+    @app.put("/api/blog/on")
+    def blog_on():
+        rt.db.set_setting("blog_on", bool(body().get("on")))
+        return jsonify(ok=True)
+
+    @app.post("/api/blog/ask/<int:aid>/answer")
+    def blog_answer(aid):
+        return _blog(rt.blog.answer, aid, body().get("text", ""))
+
+    @app.post("/api/blog/ask/<int:aid>/cancel")
+    def blog_cancel(aid):
+        return _blog(rt.blog.cancel, aid)
+
+    @app.post("/api/blog/articles")
+    def blog_articles():
+        return _blog(rt.blog.request_articles, body().get("ids") or [])
+
+    @app.post("/api/blog/issue/<int:iid>/skip")
+    def blog_skip(iid):
+        return _blog(rt.blog.skip_issue, iid)
+
+    @app.get("/api/blog/issues")
+    def blog_issues():
+        return jsonify(rows=rt.blog.issues(request.args.get("f", "all")))
+
+    @app.get("/api/blog/post/<int:pid>")
+    def blog_post(pid):
+        return _blog(rt.blog.detail, pid)
+
+    @app.post("/api/blog/post/<int:pid>/<act>")
+    def blog_post_act(pid, act):
+        d = body()
+        acts = {"approve": lambda: rt.blog.approve(pid, d.get("title")), "reject": lambda: rt.blog.reject(pid, d.get("why", "")),
+                "rewrite": lambda: rt.blog.request_rewrite(pid, d.get("instruction", "")), "naver": lambda: rt.blog.request_naver(pid),
+                "naver_done": lambda: rt.blog.naver_done(pid, d.get("url", "")), "republish": lambda: rt.blog.republish(pid),
+                "threads": lambda: rt.blog.post_threads(pid, d.get("text")), "naver_ego": lambda: rt.blog.naver_ego(pid),
+                "recheck": lambda: {"ok": bool(rt.blog.ego_recheck(pid))}, "mark": lambda: rt.blog.mark_channel(pid, d.get("ch"), d.get("done", True))}
+        if act not in acts:
+            return jsonify(error="없는 주소예요"), 404
+        return _blog(acts[act])
+
+    @app.get("/api/blog/post/<int:pid>/naver_shot")
+    def blog_naver_shot(pid):
+        f = rt.blog.naver_shot(pid)
+        if not os.path.exists(f):
+            return jsonify(error="화면 사진이 없어요"), 404
+        return send_from_directory(os.path.dirname(f), os.path.basename(f), max_age=0)
+
+    @app.post("/api/blog/ego/test")
+    def blog_ego_test():
+        return _blog(rt.blog.ego_test)
+
+    @app.put("/api/blog/check")
+    def blog_check():
+        return _blog(rt.blog.set_check, body().get("key"), body().get("done"))
+
+    @app.put("/api/blog/client")
+    def blog_client():
+        return _blog(rt.blog.set_client, body().get("json", ""))
+
+    @app.post("/api/blog/oauth")
+    def blog_oauth():
+        return _blog(rt.blog.oauth_start, getattr(rt, "port", 8780))
+
+    @app.put("/api/blog/blog")
+    def blog_pick():
+        return _blog(rt.blog.pick_blog, body().get("id"))
+
+    @app.post("/api/blog/blogs")
+    def blog_blogs():
+        return _blog(lambda: {"blogs": rt.blog.blogs(refresh=True)})
+
+    @app.put("/api/blog/threads")
+    def blog_threads():
+        d = body()
+        return _blog(rt.blog.set_threads, d.get("user_id", ""), d.get("token", ""))
+
+    @app.delete("/api/blog/conn/<what>")
+    def blog_disconnect(what):
+        return _blog(rt.blog.disconnect, what)
+
+    @app.get("/oauth/blogger")
+    def blog_oauth_back():
+        """구글 로그인 뒤 돌아오는 곳(이 노트북 브라우저). /api 밖이라 토큰 검사를 받지 않고, 대신 한 번 쓰는 state로 확인한다."""
+        page = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>블로그 연결</title>'
+                '<body style="font-family:-apple-system,Segoe UI,Malgun Gothic,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px;color:#0C2E33">'
+                '<h1 style="font-size:22px">{h}</h1><p style="line-height:1.6">{p}</p></body>')
+        if request.args.get("error"):
+            return page.format(h="연결하지 않았어요", p="구글 화면에서 취소했거나 허용하지 않았어요. 우석World 블로그 › 채널에서 다시 시도해 주세요."), 400
+        try:
+            blogs = rt.blog.oauth_finish(request.args.get("code", ""), request.args.get("state", ""))
+        except ValueError as e:
+            from html import escape as _esc
+            return page.format(h="연결하지 못했어요", p=_esc(str(e))), 400
+        names = ", ".join(b["name"] for b in blogs) or "(블로그 없음)"
+        from html import escape as _esc
+        return page.format(h="원본 블로그를 연결했어요", p=f"블로그: {_esc(names)}<br>이 창은 닫고 휴대폰의 우석World 블로그 › 채널에서 발행할 블로그와 발행 대상을 확인해 주세요.")
 
     @app.get("/api/rulebt")
     def rulebt_view():

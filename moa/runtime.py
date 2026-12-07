@@ -21,6 +21,8 @@ from .trading.scalp import ScalpEngine
 class Runtime:
     def __init__(self, db, start_thread=True, data_dir=None):
         self.db = db
+        self.data_dir = data_dir
+        self.port = 8780                   # run.py가 실제 포트로 바꾼다(블로그 구글 로그인이 이 노트북 주소로 돌아온다)
         db.x("CREATE TABLE IF NOT EXISTS notify_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, cat TEXT NOT NULL, title TEXT, msg TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)")
         _log = db.log
 
@@ -57,6 +59,8 @@ class Runtime:
         self.chat = ChatBridge(self)      # 자동 개선 AI 복기를 대화창으로 주고받기(질의 → 답 올리기)
         from .fire import Fire
         self.fire = Fire(self)            # 파이어(일찍 은퇴) 계획 — 개인 자료는 DB에만
+        from .blog import Blog
+        self.blog = Blog(self, data_dir)  # 블로그(이슈형 반자동 블로그) — 대화창으로 글을 받는다(API 안 씀)
         from .rulebt import RuleBT
         self.rulebt = RuleBT(self)        # 규칙 추천 과거 시험(AI 안 씀, 스윙·국내)
         from .calmdays import CalmDays
@@ -166,16 +170,17 @@ class Runtime:
     #           / paper 모의 매매 하나하나(기본 끔: 요약으로 충분) / ledger 가계부 자동 기록 / info 그 밖(가격 알림·배당·고정비·복기)
     NOTIFY_CATS = {"urgent": ("꼭 알아야 할 것", 5, "rotating_light"), "real": ("실전 자동매매", 4, "chart_with_upwards_trend"),
                    "daily": ("장 마감 요약", 3, "bar_chart"), "paper": ("모의 매매 하나하나", 2, "test_tube"),
-                   "ledger": ("가계부 자동 기록", 2, "receipt"), "health": ("건강관리", 3, "seedling"), "info": ("그 밖의 알림", 3, "bell")}
+                   "ledger": ("가계부 자동 기록", 2, "receipt"), "health": ("건강관리", 3, "seedling"), "blog": ("블로그", 3, "memo"),
+                   "info": ("그 밖의 알림", 3, "bell")}
     # 알림 제목 앞 표시: 아이폰 알림 배너는 색을 바꿀 수 없어, 앱마다 다른 그림 문자로 한눈에 가른다
-    NOTIFY_MARK = {"urgent": "🚨", "real": "📈", "daily": "📊", "paper": "🧪", "ledger": "🧾", "health": "🌿", "info": "🔔"}
+    NOTIFY_MARK = {"urgent": "🚨", "real": "📈", "daily": "📊", "paper": "🧪", "ledger": "🧾", "health": "🌿", "blog": "📝", "info": "🔔"}
     NOTIFY_OFF = ("paper",)          # 기본으로 꺼 둔 갈래
 
     def notify_on(self, cat):
         conf = self.settings.get("notify") or {}
         return bool(conf.get(cat, cat not in self.NOTIFY_OFF)) or cat == "urgent"
 
-    NOTIFY_LINK = {"urgent": "#invest/auto", "real": "#invest/auto", "daily": "#invest/atlog", "paper": "#invest/auto", "ledger": "#ledger/list", "health": "#health/today"}
+    NOTIFY_LINK = {"urgent": "#invest/auto", "real": "#invest/auto", "daily": "#invest/atlog", "paper": "#invest/auto", "ledger": "#ledger/list", "health": "#health/today", "blog": "#blog/today"}
 
     def notify(self, msg, cat="info", title=None, key=None, quiet_min=0, force=False, link=None):
         """휴대폰으로 알린다(앱 알림 + ntfy, 켜 둔 쪽 모두). key를 주면 같은 key는 quiet_min분(0이면 하루) 안에 한 번만 보낸다.
@@ -198,7 +203,7 @@ class Runtime:
         mark = self.NOTIFY_MARK.get(cat, "🔔")
         # 제목은 짧게(앱 이름은 배너에 따로 나온다) → 배너에 본문이 더 보인다. 앞에 앱 표시(건강 🌿, 투자 📈 …)
         title = str(title or label).replace("우석World · ", "")
-        if not title.startswith(mark) and not title[:1] in "🌿📈📊🧪🧾🚨🔔":
+        if not title.startswith(mark) and not title[:1] in "🌿📈📊🧪🧾🚨🔔📝":
             title = f"{mark} {title}"
         nid = None
         try:
@@ -272,6 +277,10 @@ class Runtime:
                             self.trial.tick()  # 2주 점검 중간·끝 알림(한 번씩)
                         except Exception as e:
                             self.db.log("system", "error", f"2주 점검 오류: {e}", datetime.now().isoformat(timespec="seconds"))
+                        try:
+                            self.blog.tick()  # 블로그: 하루 한 번 수집·만료·발행 대기열(1분에 한 번)
+                        except Exception as e:
+                            self.db.log("system", "error", f"블로그 오류: {e}", datetime.now().isoformat(timespec="seconds"))
                         try:
                             self.hlalert.tick()  # 건강관리 알림(1분에 한 번)
                         except Exception as e:

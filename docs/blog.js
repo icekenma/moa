@@ -1,0 +1,429 @@
+"use strict";
+/* 블로그 앱(우석World, v5.74): 이슈형 반자동 블로그. 앱이 요청문을 만들고 → Claude 대화창에 붙여 넣고 → 답을 앱에 붙여 넣으면
+   검수·발행·채널 문구까지 이어진다. AI API를 부르지 않는다. 서버는 moa/blog.py(/api/blog). 비밀값(구글·쓰레드 토큰)은 화면에 오지 않는다. */
+(function () {
+  const IC = {
+    today: '<path d="M4 6h16M4 12h10M4 18h7"/><path d="M17 15l2 2 4-4"/>',
+    posts: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
+    chan: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8"/>',
+    guide: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6"/>',
+  };
+  const svg = (p, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+
+  addApp({
+    id: "blog", name: "블로그", desc: "이슈 글 쓰기·발행", home: "#blog", secs: ["blog"],
+    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/guide", "가이드", IC.guide]],
+    skin: { meta: "#0B2B30", vars: { "--deep": "#0B2B30", "--deep2": "#12404A", "--bg": "#E9EFEB", "--hl": "#D4F25C", "--solid": "#0B2B30",
+      "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
+    tile: { bg: "linear-gradient(155deg,#12404A 0%,#0B2B30 70%)", ink: "#FFFFFF", sub: "#BFD6D1", accent: "#D4F25C" },
+    live: (d) => (!d ? [] : [d.asks ? `대화창 요청 ${d.asks}건` : d.pending ? `승인 대기 ${d.pending}편` : "오늘 할 일 없음",
+      `오늘 발행 ${d.today}/${d.cap}${d.target === "local" ? " · 테스트 저장" : ""}`]),
+    art: () => `<svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><rect x="26" y="18" width="62" height="80" rx="8" stroke="#fff" stroke-width="5"/>
+      <path d="M38 42h38M38 56h38M38 70h22" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M70 92l26-26 10 10-26 26H70z" fill="currentColor"/></svg>`,
+  });
+
+  const B = { v: null, sub: "today", tab: "pending", post: null, open: {}, picks: null };
+  const STATUS = { pending: ["승인 대기", "wait"], approved: ["발행 예정", "go"], publishing: ["발행 중", "go"], published: ["발행됨", "done"],
+    rejected: ["반려", "off"], expired: ["만료", "off"], failed: ["발행 실패", "bad"] };
+  const LEVEL = { pass: ["검수 통과", "pass"], warn: ["확인 필요", "warn"], fail: ["검수 실패", "fail"] };
+  const ANGLE_ICON = { "신청방법": "✍︎", "대상조회": "⌕", "금액계산": "₩", "일정정리": "◷", "변경점": "↻", "대처요령": "!", "비교": "⇄" };
+  const hm = (s) => (s ? s.slice(11, 16) : "");
+  const md = (s) => (s ? `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}` : "");
+  const pill = (txt, cls) => `<span class="bl-pill ${cls}">${esc(txt)}</span>`;
+
+  async function copyText(text, ok) {
+    try { await navigator.clipboard.writeText(text); toast(ok || "복사했어요"); return true; }
+    catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;opacity:0;top:0";
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+      let done = false;
+      try { done = document.execCommand("copy"); } catch (x) { /* 안 되는 브라우저 */ }
+      ta.remove();
+      toast(done ? (ok || "복사했어요") : "복사하지 못했어요. 글을 길게 눌러 복사해 주세요", !done);
+      return done;
+    }
+  }
+  // 네이버 스마트에디터에 붙일 때 굵기·소제목이 살아 있게 HTML로 복사(안 되면 글자만)
+  async function copyRich(html, text, ok) {
+    try {
+      if (!window.ClipboardItem) throw new Error("no");
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
+      toast(ok || "서식째 복사했어요");
+    } catch (e) { await copyText(text, (ok || "복사했어요") + " (글자만)"); }
+  }
+
+  // ---------- 대화창 요청 카드: 실제 순서가 있는 3단계 ----------
+  const KIND_HELP = {
+    triage: "오늘 모은 이슈 중 글로 쓸 만한 것을 골라 달라는 요청이에요",
+    article: "자료를 찾아 확인하고 글까지 쓰는 요청이에요. 웹 검색이 켜진 대화창에서 하세요",
+    rewrite: "검수에서 걸린 점을 고쳐 다시 써 달라는 요청이에요",
+    naver: "네이버용으로 다시 쓴 원고(제목·구성 다르게)를 받는 요청이에요",
+  };
+  function askCard(a) {
+    const st = B.open[a.id] || 0;   // 0: 복사 전 · 1: 복사함 · 2: 붙여넣기 칸 열림
+    const step = (n, title, body, on) => `<li class="bl-step${on ? " now" : ""}${st > n ? " done" : ""}"><span class="bl-sn">${st > n ? "✓" : n + 1}</span><div><b>${title}</b>${body}</div></li>`;
+    return `<article class="bl-ask" data-ask="${a.id}">
+      <header><span class="bl-kind k-${a.kind}">${esc(a.kind_name)}</span><h3>${esc(a.label || "")}</h3><button type="button" class="bl-x" data-cancel="${a.id}" aria-label="이 요청 취소">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></header>
+      <p class="bl-sub">${esc(KIND_HELP[a.kind] || "")}</p>
+      ${a.error ? `<p class="bl-err">지난번 붙여 넣은 답: ${esc(a.error)}</p>` : ""}
+      <ol class="bl-steps">
+        ${step(0, "요청문 복사", `<button type="button" class="bl-btn ${st === 0 ? "main" : ""}" data-copy="${a.id}">요청문 복사 <small>${(a.prompt.length / 1000).toFixed(1)}천 자</small></button>`, st === 0)}
+        ${step(1, "Claude 대화창에 붙여 넣기", `<a class="bl-btn ${st === 1 ? "main" : ""}" href="https://claude.ai/new" target="_blank" rel="noopener" data-went="${a.id}">새 대화 열기</a>`, st === 1)}
+        ${step(2, "받은 답 전체를 붙여 넣기", `<textarea class="bl-paste" id="blAns${a.id}" rows="${st >= 2 ? 6 : 2}" placeholder="대화창 답을 설명까지 통째로 붙여 넣어도 돼요" aria-label="받은 답"></textarea>
+          <button type="button" class="bl-btn ${st >= 1 ? "main" : ""}" data-answer="${a.id}">앱에 반영</button>`, st >= 1)}
+      </ol></article>`;
+  }
+
+  // ---------- 오늘 ----------
+  function today(v) {
+    const c = v.cfg, last = v.last || {}, P = v.posts;
+    const asks = v.asks, cands = v.cands, pend = P.pending;
+    if (!B.picks) B.picks = new Set(cands.slice(0, c.pick).map((x) => x.id));
+    const nothing = !asks.length && !cands.length && !pend.length && !v.naver_next;
+    const lines = [
+      ["수집", last.at ? `${md(last.at)} ${hm(last.at)} · ${last.msg || ""}` : `아직 안 함 · 매일 ${c.daily_time}에 자동`],
+      ["발행", `오늘 ${v.today}/${c.publish_cap}${v.next_slot ? ` · 다음 ${hm(v.next_slot)} 이후` : ""}${P.queue.length ? ` · 대기열 ${P.queue.length}` : ""}`],
+      ["대상", c.target === "blogger" ? `블로그스팟 ${esc(c.blog_name || "")}` : "테스트 저장(노트북 파일) — 채널에서 원본 블로그를 연결하세요"],
+    ];
+    return `<section class="bl-hero">
+        <h1>${asks.length ? `대화창에 보낼 요청 ${asks.length}건` : pend.length ? `승인할 글 ${pend.length}편` : "오늘 할 일을 마쳤어요"}</h1>
+        <dl class="bl-meta">${lines.map(([k, t]) => `<div><dt>${k}</dt><dd>${esc(t)}</dd></div>`).join("")}</dl>
+        <div class="bl-row"><button type="button" class="bl-btn on-dark" data-collect>${v.on ? "지금 이슈 모으기" : "지금 이슈 모으기(자동 수집 꺼짐)"}</button></div>
+      </section>
+      ${asks.length ? `<section class="bl-sec"><h2>대화창 요청</h2>${asks.map(askCard).join("")}</section>` : ""}
+      ${cands.length ? `<section class="bl-sec"><h2>글로 만들 이슈 <small>점수 높은 순 · ${c.pick}개 미리 골라 둠</small></h2>
+        <ul class="bl-cands">${cands.map((x) => `<li><label><input type="checkbox" data-pick="${x.id}" ${B.picks.has(x.id) ? "checked" : ""}>
+          <span class="bl-score">${x.score ?? "–"}</span><span class="bl-ct"><b>${esc(x.title_s || x.title)}</b>
+          <small>${esc(x.angle || "")}${x.traffic ? ` · 검색 ${esc(x.traffic)}` : ""} · ${esc(x.source)}</small></span></label>
+          <button type="button" class="bl-x" data-skip="${x.id}" aria-label="이 이슈 빼기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 15)}</button></li>`).join("")}</ul>
+        <button type="button" class="bl-btn main wide" data-articles>고른 ${B.picks.size}개 글 요청 만들기</button></section>` : ""}
+      ${pend.length ? `<section class="bl-sec"><h2>승인 대기 <small>${c.expire_h}시간 지나면 닫혀요</small></h2>${pend.map(postCard).join("")}</section>` : ""}
+      ${v.naver_next ? `<section class="bl-sec"><h2>네이버에 옮길 글</h2>${postCard(v.naver_next)}</section>` : ""}
+      ${nothing ? `<section class="bl-empty"><p>새 요청·대기 글이 없어요. 내일 ${esc(c.daily_time)}에 이슈를 모으면 알림이 와요.</p></section>` : ""}`;
+  }
+
+  function postCard(p) {
+    const [st, sc] = STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
+    const when = p.status === "published" ? `${md(p.published)} ${hm(p.published)}` : p.status === "approved" ? `승인 ${hm(p.approved)}` : `${md(p.created)} ${hm(p.created)}`;
+    const nv = p.status !== "published" ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : pill("네이버 전", "wait");
+    return `<a class="bl-post" href="#blog/post?id=${p.id}">
+      <div class="bl-pt">${pill(st, sc)}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
+      <b>${esc(p.title)}</b>
+      ${p.status === "pending" && p.flags.length ? `<ul class="bl-flags">${p.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}${p.nflags > p.flags.length ? `<li>외 ${p.nflags - p.flags.length}건</li>` : ""}</ul>` : ""}
+      ${p.error && p.status !== "published" ? `<small class="bl-err">${esc(p.error)}</small>` : ""}
+      ${!p.flags.length && p.bottom.length && p.status === "pending" ? `<small>${esc(p.bottom[0])}</small>` : ""}</a>`;
+  }
+
+  // ---------- 글 목록 ----------
+  function posts(v) {
+    const tabs = [["pending", "대기"], ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
+    const list = v.posts[B.tab] || [];
+    return `<div class="bl-seg" role="group" aria-label="글 상태">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${B.tab === k}">${l}<small>${v.posts[k].length}</small></button>`).join("")}</div>
+      ${list.length ? list.map(postCard).join("") : `<section class="bl-empty"><p>${{ pending: "승인할 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
+      <a class="bl-link" href="#blog/issues">모은 이슈 전체 보기</a>`;
+  }
+
+  // ---------- 글 상세 ----------
+  function detail(p) {
+    const [st, sc] = STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
+    const R = p.research || {}, facts = R.facts || [];
+    const editable = ["pending", "rejected", "expired", "failed"].includes(p.status);
+    const titles = [p.title, ...p.alts];
+    const asks = (B.v ? B.v.asks : []).filter((a) => a.ref === p.id && (a.kind === "rewrite" || a.kind === "naver"));
+    const mark = (f) => f.url_ok == null ? `<i class="q" title="확인 안 함">?</i>` : !f.url_ok ? `<i class="x" title="주소가 안 열림">✕</i>` : f.value_found === false ? `<i class="w" title="값을 못 찾음">!</i>` : `<i class="o" title="${f.by === "ego" ? "Ego Lite로 확인" : "주소·값 확인"}">✓</i>`;
+    const ch = p.channels, cd = p.chan || {}, pub = p.status === "published";
+    const chRow = (k, name, body) => `<div class="bl-ch"><div class="bl-chh"><b>${name}</b>${cd[k] ? pill(`${md(cd[k].at)} 올림`, "done") : ""}
+      <button type="button" class="bl-tg" data-mark="${k}" aria-pressed="${!!cd[k]}">${cd[k] ? "올림 취소" : "올렸어요"}</button></div>${body}</div>`;
+    return `<section class="bl-dhead">
+        <div class="bl-pt">${pill(st, sc)}${pill(lv, lc)}${p.keyword ? `<span class="bl-when">키워드 ${esc(p.keyword)}</span>` : ""}</div>
+        <h1>${esc(p.title)}</h1>
+        ${p.url ? `<a class="bl-url" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>` : pub && p.target === "local" ? `<small>테스트 저장으로 발행됨(노트북 data/blog_out)</small>` : ""}
+        ${p.error ? `<p class="bl-err">${esc(p.error)}</p>` : ""}
+      </section>
+      ${asks.map(askCard).join("")}
+      ${p.check.flags && p.check.flags.length ? `<section class="bl-card"><h2>검수 결과 <small>본문 ${p.check.chars.toLocaleString("ko-KR")}자</small></h2>
+        <ul class="bl-flags big">${p.check.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}</ul></section>` : ""}
+      ${editable ? `<section class="bl-card"><h2>제목 고르기</h2><div class="bl-titles">${titles.map((t, i) => `<label><input type="radio" name="blTitle" value="${esc(t)}" ${i === 0 ? "checked" : ""}><span>${esc(t)}<small>${t.length}자</small></span></label>`).join("")}</div>
+        <div class="bl-row"><button type="button" class="bl-btn main" data-approve>${B.v && B.v.cfg.target === "blogger" ? "승인하고 발행" : "승인(테스트 저장)"}</button>
+        <button type="button" class="bl-btn" data-rewrite>다시 쓰기 요청</button><button type="button" class="bl-btn ghost" data-reject>반려</button></div></section>` : ""}
+      ${pub && p.target === "local" && B.v && B.v.conn.blogger ? `<section class="bl-card"><h2>원본 블로그로 다시 보내기</h2><p class="bl-sub">테스트 저장으로 나간 글이에요. 연결한 블로그스팟에 올릴 수 있어요.</p><button type="button" class="bl-btn main" data-republish>블로그스팟에 발행</button></section>` : ""}
+      ${pub ? `<section class="bl-card"><h2>다른 채널</h2>
+        <div class="bl-ch"><div class="bl-chh"><b>네이버 블로그</b>${p.naver_full ? (p.naver_full.posted ? pill(`${md(p.naver_full.posted)} 올림`, "done") : pill("원고 준비됨", "go")) : pill("원고 없음", "wait")}</div>
+          ${!p.naver_full ? `<p class="bl-sub">네이버는 자동으로 올리지 않아요. 원본과 제목·구성이 다른 원고를 받아 직접 붙여 넣어요.</p>
+            ${p.asks.includes("naver") ? "" : `<button type="button" class="bl-btn main" data-naver>네이버판 요청 만들기</button>`}`
+          : `<p class="bl-nt">${esc(p.naver_full.title)}</p>${p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">근거 확인할 숫자: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}
+            ${egoNaver(p)}
+            <div class="bl-row"><button type="button" class="bl-btn" data-ncopy="title">제목 복사</button><button type="button" class="bl-btn ${egoOn(p) ? "" : "main"}" data-ncopy="body">본문 복사(서식)</button><button type="button" class="bl-btn" data-ncopy="tags">태그 복사</button></div>
+            ${p.naver_full.posted ? "" : `<div class="bl-row"><input class="bl-in" id="blNurl" type="url" placeholder="올린 네이버 글 주소(없어도 돼요)"><button type="button" class="bl-btn" data-ndone>올렸어요</button></div>`}`}
+        </div>
+        ${p.url ? chRow("threads", "쓰레드", `<pre class="bl-pre">${esc(ch.threads)}</pre><div class="bl-row"><button type="button" class="bl-btn" data-ccopy="threads">복사</button>${B.v && B.v.conn.threads && !cd.threads ? `<button type="button" class="bl-btn main" data-thpost>지금 게시</button>` : ""}</div>`)
+          + chRow("pin", "핀터레스트", `<pre class="bl-pre">${esc(ch.pin.title)}\n\n${esc(ch.pin.desc)}</pre><div class="bl-row"><button type="button" class="bl-btn" data-ccopy="pin">제목·설명 복사</button><a class="bl-btn" href="https://www.pinterest.com/pin-creation-tool/" target="_blank" rel="noopener">핀 만들기</a></div>`)
+          + chRow("insta", "인스타그램", `<pre class="bl-pre">${esc(ch.insta)}</pre><div class="bl-row"><button type="button" class="bl-btn" data-ccopy="insta">캡션 복사</button></div>`)
+          : `<p class="bl-sub">쓰레드·핀터레스트·인스타 문구는 원본 블로그 주소가 생기면 만들어져요.</p>`}
+      </section>` : ""}
+      <section class="bl-card"><h2>미리 보기</h2><div class="bl-prev">${p.html}</div></section>
+      <section class="bl-card"><h2>근거 ${facts.length}개 <small>${R.as_of ? `${esc(R.as_of)} 기준` : ""}</small></h2>
+        <ol class="bl-facts">${facts.map((f) => `<li>${mark(f)}<div><b>${esc(f.claim)}</b>${f.value ? `<small>값: ${esc(f.value)}</small>` : ""}
+          <a href="${esc(f.source_url)}" target="_blank" rel="noopener">${esc(f.source_name)}${f.official ? " · 공식" : ""}</a></div></li>`).join("")}</ol>
+        ${R.ego ? `<p class="bl-ego">${R.ego.state === "running" ? `<span class="bl-dot"></span>Ego Lite가 안 열린 출처 ${R.ego.n}곳을 실제 브라우저로 다시 여는 중`
+          : R.ego.state === "done" ? `Ego Lite로 다시 확인: ${R.ego.n}곳 중 ${R.ego.fixed}곳 열림` : `Ego Lite 확인 실패: ${esc(R.ego.msg || "")}`}</p>` : ""}
+        ${(R.unknowns || []).length ? `<p class="bl-sub">아직 모르는 것: ${esc(R.unknowns.join(" / "))}</p>` : ""}
+        <p class="bl-sub">✓ 주소가 열리고 값도 찾음 · ! 열렸지만 값을 못 찾음 · ✕ 안 열림 · ? 확인 안 함</p></section>
+      ${p.issue && p.issue.title ? `<p class="bl-foot">이슈: ${esc(p.issue.title)} · ${esc(p.issue.source || "")}${p.issue.traffic ? ` · 검색 ${esc(p.issue.traffic)}` : ""} · 다시 쓴 횟수 ${p.rewrites}</p>` : ""}`;
+  }
+
+  // ---------- Ego Lite ----------
+  const egoOn = (p) => !!(p && p.ego && p.ego.on && p.ego.ready);
+  function egoNaver(p) {
+    const e = p.naver_full.ego || {}, on = egoOn(p);
+    const S = { running: ["채우는 중", "go"], saved: ["임시저장됨", "done"], filled: ["채움 · 저장 전", "wait"], login: ["네이버 로그인 필요", "bad"], fail: ["실패", "bad"] };
+    const [lb, cl] = S[e.state] || [];
+    if (p.naver_full.posted) return "";
+    return `<div class="bl-egobox">
+      <div class="bl-chh"><b>Ego Lite로 임시저장</b>${lb ? pill(lb, cl) : ""}</div>
+      <p class="bl-sub">${e.state === "running" ? `<span class="bl-dot"></span>노트북 Ego Lite가 네이버 글쓰기에 제목·본문·태그를 채우는 중이에요`
+        : e.msg ? esc(e.msg) : on ? "내 네이버 로그인으로 글쓰기 화면에 채우고 '저장'까지 눌러요. 발행은 네이버 블로그 앱의 임시저장 글에서 직접 해요" : p.ego && !p.ego.installed ? "노트북에 Ego Lite를 깔면 이 단계를 대신해 줘요(채널 탭)" : "노트북의 Ego Lite를 켜면 이 단계를 대신해 줘요"}</p>
+      <div class="bl-row">${e.state !== "running" ? `<button type="button" class="bl-btn ${on ? "main" : ""}" data-negov ${on ? "" : "disabled"}>${e.state ? "다시 채우기" : "임시저장 맡기기"}</button>` : ""}
+        ${e.shot ? `<button type="button" class="bl-btn" data-nshot>채운 화면 보기</button>` : ""}
+        ${e.state === "saved" ? `<a class="bl-btn" href="https://m.blog.naver.com/" target="_blank" rel="noopener">네이버 블로그 열기</a>` : ""}</div></div>`;
+  }
+  function egoCard(v) {
+    const e = v.conn.ego || {}, c = v.cfg;
+    const st = e.ready ? pill("준비됨", "done") : e.ready == null ? pill("확인 중", "wait") : e.installed ? pill("꺼져 있음", "bad") : pill("설치 전", "wait");
+    return `<section class="bl-card bl-egocard"><h2>Ego Lite ${st}</h2>
+      <p class="bl-sub">노트북의 에이전트 브라우저예요. 내 크롬 로그인을 그대로 쓰고, 따로 떨어진 공간에서 일해서 내 탭을 건드리지 않아요. 켜 두면 블로그가 기본으로 이렇게 써요.</p>
+      <ul class="bl-uses">
+        <li><b>출처 다시 확인</b><span>자동 접속을 막아 안 열린 출처를 실제 브라우저로 열어 값 대조</span></li>
+        <li><b>네이버 임시저장</b><span>네이버판을 내 로그인으로 글쓰기에 채우고 저장까지. 발행은 앱에서 한 번</span></li>
+        <li><b>구글 로그인 띄우기</b><span>원본 블로그 연결 때 휴대폰에서 눌러도 노트북에 동의 화면이 떠요</span></li>
+      </ul>
+      ${e.ready ? "" : `<p class="bl-err">${esc(e.msg || "")}</p>`}
+      <label class="bl-sw"><input type="checkbox" data-cfg="ego" ${c.ego ? "checked" : ""}><span>Ego Lite 쓰기(기본)</span></label>
+      <label class="bl-sw"><input type="checkbox" data-cfg="ego_naver" ${c.ego_naver ? "checked" : ""}><span>네이버판을 받으면 바로 임시저장</span></label>
+      <div class="bl-row"><button type="button" class="bl-btn" data-egotest>연결 확인</button>${e.installed ? "" : `<a class="bl-btn main" href="${esc(e.download || "https://lite.ego.app/")}" target="_blank" rel="noopener">설치 파일 받기</a>`}</div>
+      ${e.installed ? "" : `<p class="bl-sub">노트북에서 설치 → 처음 실행 때 크롬 자료 가져오기 → 끝나면 '연결 확인'. 네이버·구글에는 Ego Lite 안에서 한 번 로그인돼 있어야 해요.</p>`}</section>`;
+  }
+
+  // ---------- 채널 ----------
+  function chan(v) {
+    const c = v.cfg, k = v.conn;
+    const step = (n, done, title, body) => `<li class="bl-step${done ? " done" : ""}"><span class="bl-sn">${done ? "✓" : n}</span><div><b>${title}</b>${body}</div></li>`;
+    const onLaptop = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    const egoReady = !!(k.ego && k.ego.ready && c.ego);
+    return `${egoCard(v)}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
+        <p class="bl-sub">글은 여기에 먼저 올라가고, 다른 채널은 이 주소로 이어져요. 구글이 공식으로 열어 둔 글쓰기 통로를 써요.</p>
+        <ol class="bl-steps">
+          ${step(1, k.client, "구글 클라우드에서 OAuth 클라이언트 만들기", `<p class="bl-sub">Blogger API 사용 설정 → 사용자 인증 정보 → OAuth 클라이언트 ID(데스크톱 앱) → JSON 내려받기. 가이드 4장 1단계.</p>
+            <div class="bl-row"><a class="bl-btn" href="https://console.cloud.google.com/apis/library/blogger.googleapis.com" target="_blank" rel="noopener">Blogger API 열기</a><button type="button" class="bl-btn ${k.client ? "" : "main"}" data-client>JSON 붙여넣기</button></div>`)}
+          ${step(2, k.blogger || (k.blogs || []).length, "구글 로그인(노트북에서)", `<p class="bl-sub">로그인 뒤 노트북 주소(127.0.0.1)로 돌아오기 때문에 노트북에서 동의해야 해요.${egoReady ? " 누르면 노트북 Ego Lite에 동의 화면이 떠요." : onLaptop ? "" : " 휴대폰이면 링크를 복사해 노트북에서 여세요."}</p>
+            <div class="bl-row"><button type="button" class="bl-btn ${k.client && !k.blogger ? "main" : ""}" data-oauth ${k.client ? "" : "disabled"}>${egoReady ? "노트북에 구글 로그인 띄우기" : onLaptop ? "구글 로그인 열기" : "로그인 링크 복사"}</button></div>`)}
+          ${step(3, !!c.blog_id, "발행할 블로그 고르기", (k.blogs || []).length ? `<div class="bl-row"><select class="bl-in" id="blBlog">${k.blogs.map((b) => `<option value="${esc(b.id)}" ${b.id === c.blog_id ? "selected" : ""}>${esc(b.name)} · ${esc(b.url)}</option>`).join("")}</select><button type="button" class="bl-btn" data-pickblog>정하기</button></div>` : `<p class="bl-sub">로그인하면 내 블로그 목록이 나와요.</p>`)}
+        </ol>
+        <div class="bl-opt"><span>발행 대상</span><div class="bl-seg sm" role="group" aria-label="발행 대상">
+          <button type="button" data-target="local" aria-pressed="${c.target === "local"}">테스트 저장</button><button type="button" data-target="blogger" aria-pressed="${c.target === "blogger"}" ${k.blogger ? "" : "disabled"}>블로그스팟</button></div></div>
+        ${k.blogger || k.client ? `<button type="button" class="bl-link" data-disc="blogger">원본 블로그 연결 끊기</button>` : ""}</section>
+      <section class="bl-card"><h2>쓰레드 ${k.threads ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
+        <p class="bl-sub">원본이 발행되면 요약 + 링크 하나를 올려요(500자, 링크 1개). Meta 개발자 앱에서 threads_content_publish 권한의 장기 토큰을 받아 넣어요. 토큰은 45일이 지나면 앱이 스스로 연장해요.</p>
+        ${k.threads ? `<p class="bl-sub">사용자 ${esc(k.threads_user)} · ${md(k.threads_set)} 넣음</p>
+          <label class="bl-sw"><input type="checkbox" data-cfg="threads_auto" ${c.threads_auto ? "checked" : ""}><span>원본 발행 뒤 자동 게시</span></label>
+          <button type="button" class="bl-link" data-disc="threads">쓰레드 연결 끊기</button>`
+        : `<div class="bl-row"><input class="bl-in" id="blThU" placeholder="쓰레드 사용자 ID" inputmode="numeric" autocomplete="off"><input class="bl-in" id="blThT" placeholder="장기 액세스 토큰" autocomplete="off"></div>
+          <button type="button" class="bl-btn" data-thset>쓰레드 연결</button>`}</section>
+      <section class="bl-card"><h2>네이버 블로그 ${pill("직접 붙여넣기", "go")}</h2>
+        <p class="bl-sub">네이버는 글쓰기 API가 없고 허락 없는 자동 게시를 막아요. 그래서 원본 발행 뒤 글 화면에서 제목·구성이 다른 '네이버판'을 받아, ${k.ego && k.ego.ready && c.ego ? "Ego Lite가 내 로그인으로 글쓰기에 채우고 임시저장까지 해요. 발행은 네이버 블로그 앱의 임시저장 글에서 직접 눌러요." : "서식째 복사해 붙여 넣어요. Ego Lite를 켜 두면 임시저장까지 대신해요."}</p></section>
+      <section class="bl-card"><h2>검색 등록</h2>
+        <div class="bl-links">
+          <a href="https://search.google.com/search-console" target="_blank" rel="noopener"><b>구글 서치콘솔</b><small>사이트맵 sitemap.xml 제출</small></a>
+          <a href="https://searchadvisor.naver.com/" target="_blank" rel="noopener"><b>네이버 서치어드바이저</b><small>RSS(/feeds/posts/default?alt=rss)·사이트맵 제출</small></a>
+          <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener"><b>Bing 웹마스터도구</b><small>서치콘솔에서 가져오기</small></a>
+        </div></section>
+      <section class="bl-card"><h2>운영 기준</h2>
+        <form class="bl-form" id="blCfg">
+          <label class="bl-sw"><input type="checkbox" data-on ${v.on ? "checked" : ""}><span>매일 자동으로 이슈 모으기</span></label>
+          <label><span>모으는 시각</span><input class="bl-in" name="daily_time" type="time" value="${esc(c.daily_time)}"></label>
+          <label><span>미리 고를 이슈 수</span><input class="bl-in" name="pick" type="number" min="1" max="6" value="${c.pick}"></label>
+          <label><span>최소 점수(30~90)</span><input class="bl-in" name="min_score" type="number" min="30" max="90" value="${c.min_score}"></label>
+          <label><span>하루 발행 상한</span><input class="bl-in" name="publish_cap" type="number" min="1" max="6" value="${c.publish_cap}"></label>
+          <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
+          <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
+          <label class="bl-sw"><input type="checkbox" name="verify_urls" ${c.verify_urls ? "checked" : ""}><span>출처 주소를 열어 값 확인</span></label>
+          <label class="wide"><span>상시 페이지 <small>한 줄에 하나: 제목 | 주소 | 키워드,키워드</small></span>
+            <textarea class="bl-in" name="links" rows="3" placeholder="연말정산 총정리 | https://… | 연말정산,세금">${esc((c.links || []).map((l) => `${l.title} | ${l.url} | ${(l.keywords || []).join(",")}`).join("\n"))}</textarea></label>
+          <button type="submit" class="bl-btn main wide">기준 저장</button>
+        </form></section>`;
+  }
+
+  // ---------- 가이드 ----------
+  function guide(v) {
+    const areas = [...new Set(v.checks.map((x) => x.area))], done = v.checks.filter((x) => x.done).length;
+    return `<section class="bl-card bl-guide"><h2>생성글 다채널 게시 가이드</h2>
+        <p class="bl-sub">원본 허브(블로그스팟) + 네이버 재작성판 + SNS 요약 링크 + 검색 등록. 플랫폼별 규칙·할 일·하지 말 것을 11쪽에 정리했어요.</p>
+        <a class="bl-btn main" href="blog/guide.pdf" target="_blank" rel="noopener">가이드 PDF 열기</a></section>
+      <section class="bl-card"><h2>하루 흐름</h2>
+        <ol class="bl-flow">
+          <li><b>이슈 모으기</b><span>매일 정한 시각에 자동(구글 트렌드·뉴스). 알림이 와요</span></li>
+          <li><b>선별 요청 1번</b><span>요청문 복사 → 대화창 → 답 붙여넣기</span></li>
+          <li><b>글 요청 2~3번</b><span>고른 이슈마다. 웹 검색이 켜진 대화창에서</span></li>
+          <li><b>검수 보고 승인</b><span>숫자 근거·출처 주소·베끼기·중복을 앱이 먼저 확인</span></li>
+          <li><b>채널 옮기기</b><span>네이버판 붙여넣기, 쓰레드는 자동, 핀은 복사</span></li>
+        </ol></section>
+      <section class="bl-card"><h2>시작 체크리스트 <small>${done}/${v.checks.length}</small></h2>
+        ${areas.map((a) => `<h3 class="bl-ah">${esc(a)}</h3><ul class="bl-checks">${v.checks.filter((x) => x.area === a).map((x) => `<li><label>
+          <input type="checkbox" data-check="${x.key}" ${x.done ? "checked" : ""} ${x.auto ? "disabled" : ""}><span>${esc(x.text)}${x.auto ? "<small>앱이 연결 상태로 체크</small>" : ""}</span></label></li>`).join("")}</ul>`).join("")}</section>`;
+  }
+
+  async function issues() {
+    const d = await GET("/api/blog/issues?f=all"), ST = { new: "선별 전", accepted: "채택", drafting: "글 요청 중", drafted: "글 됨", rejected: "버림", skipped: "건너뜀" };
+    return `<ul class="bl-iss">${d.rows.map((r) => `<li><span class="bl-pill ${r.status === "rejected" || r.status === "skipped" ? "off" : r.status === "drafted" ? "done" : "wait"}">${ST[r.status] || r.status}</span>
+      <div><b>${esc(r.title)}</b><small>${esc(r.source)}${r.traffic ? ` · ${esc(r.traffic)}` : ""}${r.score != null ? ` · ${r.score}점` : ""} · ${md(r.fetched)}${r.reason ? ` · ${esc(r.reason)}` : ""}</small></div></li>`).join("") || `<li><div>아직 모은 이슈가 없어요</div></li>`}</ul>`;
+  }
+
+  // ---------- 그리기 ----------
+  async function draw() {
+    const host = $("#blApp");
+    if (!host) return;
+    clearTimeout(B.pollT);
+    if (B.sub === "post") {
+      host.innerHTML = detail(B.post);
+      const busy = ((B.post.naver_full || {}).ego || {}).state === "running" || ((B.post.research || {}).ego || {}).state === "running";
+      if (busy) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 4000);
+      return;
+    }
+    if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
+    if (B.sub === "issues") { host.innerHTML = await issues(); return; }
+    host.innerHTML = ({ today, posts, chan, guide }[B.sub] || today)(B.v);
+  }
+  async function reload(full) {
+    B.v = await GET("/api/blog");
+    if (full) B.picks = null;
+    if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);
+    await draw();
+  }
+  const act = async (fn, ok, full) => { const r = await run(fn, ok); await reload(full); return r; };
+
+  function parseLinks(text) {
+    return String(text || "").split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((x) => x[1] && x[1].startsWith("http"))
+      .map(([title, url, kw]) => ({ title, url, keywords: (kw || "").split(",").map((w) => w.trim()).filter(Boolean) }));
+  }
+
+  async function onClick(e) {
+    const t = (sel) => e.target.closest(sel);
+    let b;
+    if ((b = t("[data-copy]"))) {
+      const a = B.v.asks.find((x) => x.id === Number(b.dataset.copy));
+      if (a && await copyText(a.prompt, "요청문을 복사했어요. 대화창에 붙여 넣어 주세요")) { B.open[a.id] = Math.max(1, B.open[a.id] || 0); draw(); }
+      return;
+    }
+    if ((b = t("[data-went]"))) { B.open[b.dataset.went] = 2; setTimeout(draw, 300); return; }
+    if ((b = t("[data-answer]"))) {
+      const id = Number(b.dataset.answer), text = $(`#blAns${id}`).value;
+      if (!text.trim()) return toast("받은 답을 먼저 붙여 넣어 주세요", true);
+      b.disabled = true; b.textContent = "반영하는 중…";
+      try {
+        const r = await run(() => api("POST", `/api/blog/ask/${id}/answer`, { text }), null);
+        toast(r.msg); delete B.open[id];
+        if (r.post && B.sub !== "post") { location.hash = `#blog/post?id=${r.post}`; return; }
+        await reload(r.kind === "triage");
+      } catch (err) { await reload(); }
+      return;
+    }
+    if ((b = t("[data-cancel]"))) { if (confirm("이 요청을 취소할까요?")) await act(() => api("POST", `/api/blog/ask/${b.dataset.cancel}/cancel`), "취소했어요"); return; }
+    if ((b = t("[data-collect]"))) { b.disabled = true; b.textContent = "모으는 중…"; const r = await run(() => api("POST", "/api/blog/collect")).catch(() => null); if (r) toast(r.msg); await reload(true); return; }
+    if ((b = t("[data-skip]"))) { await act(() => api("POST", `/api/blog/issue/${b.dataset.skip}/skip`), "뺐어요"); B.picks.delete(Number(b.dataset.skip)); return; }
+    if ((b = t("[data-articles]"))) {
+      const ids = [...B.picks];
+      if (!ids.length) return toast("글로 만들 이슈를 골라 주세요", true);
+      await act(() => api("POST", "/api/blog/articles", { ids }), `글 요청 ${ids.length}건을 만들었어요`, true); window.scrollTo(0, 0); return;
+    }
+    if ((b = t("[data-tab]")) && b.closest(".bl-seg")) { B.tab = b.dataset.tab; return draw(); }
+    if ((b = t("[data-approve]"))) {
+      const title = ($("input[name=blTitle]:checked") || {}).value;
+      b.disabled = true;
+      const r = await run(() => api("POST", `/api/blog/post/${B.post.id}/approve`, { title })).catch(() => null);
+      if (r) toast(r.msg);
+      return reload();
+    }
+    if ((b = t("[data-rewrite]"))) {
+      openSheet("다시 쓰기 요청", `<label class="field">고칠 점(비우면 검수에서 걸린 점만)<textarea id="blRw" rows="4" placeholder="예: 도입부를 더 짧게, 표에 신청 기간 추가"></textarea></label>
+        <button type="button" class="btn dark wide" id="blRwGo">요청 만들기</button>`, () => {
+        $("#blRwGo").onclick = async () => { await act(() => api("POST", `/api/blog/post/${B.post.id}/rewrite`, { instruction: $("#blRw").value }), "다시 쓰기 요청을 만들었어요"); closeSheet(); window.scrollTo(0, 0); };
+      });
+      return;
+    }
+    if ((b = t("[data-reject]"))) { if (confirm("이 글을 반려할까요?")) await act(() => api("POST", `/api/blog/post/${B.post.id}/reject`, {}), "반려했어요"); return; }
+    if ((b = t("[data-republish]"))) { const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/republish`)); toast(r.msg); return; }
+    if ((b = t("[data-naver]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver`), "네이버판 요청을 만들었어요"); window.scrollTo(0, 0); return; }
+    if ((b = t("[data-ncopy]"))) {
+      const n = B.post.naver_full, k = b.dataset.ncopy;
+      if (k === "title") return copyText(n.title, "제목을 복사했어요");
+      if (k === "tags") return copyText((n.tags || []).join(" "), "태그를 복사했어요");
+      return copyRich(B.post.naver_html, B.post.naver_text, "본문을 서식째 복사했어요. 스마트에디터에 붙여 넣어 주세요");
+    }
+    if ((b = t("[data-negov]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_ego`)); toast(r.msg); return; }
+    if ((b = t("[data-nshot]"))) {
+      const res = await fetch(apiBase() + `/api/blog/post/${B.post.id}/naver_shot?t=${Date.now()}`, { headers: authHeaders() });
+      if (!res.ok) return toast("화면 사진이 없어요", true);
+      const u = URL.createObjectURL(await res.blob());
+      openSheet("Ego Lite가 채운 화면", `<img class="bl-shot" src="${u}" alt="네이버 글쓰기 화면">`);
+      return;
+    }
+    if ((b = t("[data-egotest]"))) { b.disabled = true; b.textContent = "확인하는 중…"; const r = await act(() => api("POST", "/api/blog/ego/test")); toast(r.ok ? "Ego Lite와 연결돼 있어요" : r.msg, !r.ok); return; }
+    if ((b = t("[data-ndone]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_done`, { url: ($("#blNurl") || {}).value || "" }), "네이버에 올림으로 표시했어요"); return; }
+    if ((b = t("[data-ccopy]"))) {
+      const c = B.post.channels, k = b.dataset.ccopy;
+      return copyText(k === "pin" ? `${c.pin.title}\n\n${c.pin.desc}\n${c.pin.link}` : c[k], "복사했어요");
+    }
+    if ((b = t("[data-thpost]"))) { b.disabled = true; await act(() => api("POST", `/api/blog/post/${B.post.id}/threads`, {}), "쓰레드에 올렸어요").catch(() => {}); return; }
+    if ((b = t("[data-mark]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/mark`, { ch: b.dataset.mark, done: b.getAttribute("aria-pressed") !== "true" })); return; }
+    if ((b = t("[data-client]"))) {
+      openSheet("OAuth 클라이언트 JSON", `<label class="field">내려받은 client_secret_….json 파일 내용을 통째로 붙여 넣어요<textarea id="blCj" rows="7" placeholder='{"installed":{"client_id":"…","client_secret":"…"}}'></textarea></label>
+        <p class="tiny">노트북 서버 DB에만 저장되고 화면·백업 파일로는 나가지 않아요.</p><button type="button" class="btn dark wide" id="blCjGo">넣기</button>`, () => {
+        $("#blCjGo").onclick = async () => { await act(() => api("PUT", "/api/blog/client", { json: $("#blCj").value }), "넣었어요. 이제 구글 로그인을 해 주세요"); closeSheet(); };
+      });
+      return;
+    }
+    if ((b = t("[data-oauth]"))) {
+      const r = await run(() => api("POST", "/api/blog/oauth"));
+      if (r.ego) toast("노트북 Ego Lite에 구글 동의 화면을 띄웠어요. 계정을 고르고 허용을 눌러 주세요");
+      else if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.open(r.url, "_blank", "noopener");
+      else await copyText(r.url, "로그인 링크를 복사했어요. 15분 안에 노트북 브라우저에서 열어 주세요");
+      return;
+    }
+    if ((b = t("[data-pickblog]"))) { await act(() => api("PUT", "/api/blog/blog", { id: $("#blBlog").value }), "발행할 블로그를 정했어요"); return; }
+    if ((b = t("[data-target]")) && !b.disabled) { await act(() => api("PUT", "/api/blog/config", { target: b.dataset.target }), b.dataset.target === "blogger" ? "이제 블로그스팟으로 발행해요" : "테스트 저장으로 바꿨어요"); return; }
+    if ((b = t("[data-disc]"))) { if (confirm("연결을 끊을까요? 넣어 둔 토큰이 지워져요.")) await act(() => api("DELETE", `/api/blog/conn/${b.dataset.disc}`), "연결을 끊었어요"); return; }
+    if ((b = t("[data-thset]"))) { await act(() => api("PUT", "/api/blog/threads", { user_id: $("#blThU").value, token: $("#blThT").value }), "쓰레드를 연결했어요"); return; }
+  }
+  async function onChange(e) {
+    const x = e.target;
+    if (x.dataset.pick) { const id = Number(x.dataset.pick); x.checked ? B.picks.add(id) : B.picks.delete(id); const btn = $("[data-articles]"); if (btn) btn.textContent = `고른 ${B.picks.size}개 글 요청 만들기`; return; }
+    if (x.dataset.check) { B.v.checks = await run(() => api("PUT", "/api/blog/check", { key: x.dataset.check, done: x.checked })); return draw(); }
+    if (x.dataset.cfg) { await act(() => api("PUT", "/api/blog/config", { [x.dataset.cfg]: x.checked }), x.checked ? "켰어요" : "껐어요").catch(() => {}); return; }
+    if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
+  }
+  async function onSubmit(e) {
+    if (e.target.id !== "blCfg") return;
+    e.preventDefault();
+    const f = e.target, n = (k) => Number(f.elements[k].value);
+    await act(() => api("PUT", "/api/blog/config", { daily_time: f.elements.daily_time.value, pick: n("pick"), min_score: n("min_score"), publish_cap: n("publish_cap"),
+      gap_min: n("gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
+  }
+
+  pages.blog = {
+    async mount(h) {
+      B.sub = ["today", "posts", "chan", "guide", "post", "issues"].includes(h.sub) ? h.sub : "today";
+      const back = B.sub === "post" ? "#blog/posts" : B.sub === "issues" ? "#blog/posts" : null;
+      setTop(B.sub === "post" ? "글 보기" : B.sub === "issues" ? "모은 이슈" : "블로그", back ? { back } : {});
+      view.innerHTML = `<div class="bl-app" id="blApp"><p class="bl-sub">불러오는 중…</p></div>`;
+      const host = $("#blApp");
+      const safe = (fn) => (e) => { fn(e).catch((err) => { if (!err.shown) toast(err.message, true); }); };
+      host.addEventListener("click", safe(onClick));
+      host.addEventListener("change", safe(onChange));
+      host.addEventListener("submit", safe(onSubmit));
+      B.post = null;
+      if (B.sub === "post") B.post = await GET(`/api/blog/post/${Number(h.params.get("id"))}`);
+      await reload(B.sub === "today");
+    },
+  };
+})();

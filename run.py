@@ -24,6 +24,7 @@ def main():
     os.makedirs(os.path.join(BASE, "data"), exist_ok=True)
     db = DB(os.path.join(BASE, "data", "moa.db"))
     rt = Runtime(db, data_dir=os.path.join(BASE, "data"))
+    rt.port = a.port
     updater = Updater(rt, BASE)
     from moa.ship import AlbumShip, git_reader      # 사진편집 프로그램 수정분 자동 배달
     rt.ship = AlbumShip(db, os.path.join(BASE, "data"), BASE, rt.album, git=git_reader(updater.git_path, BASE) if updater.available else None)

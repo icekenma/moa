@@ -1,0 +1,1169 @@
+"""블로그(이슈형 반자동 블로그, v5.74): 하루 한 번 이슈를 모으고, 글은 대화창(Claude 구독)으로 받아 검수한 뒤
+승인하면 원본 블로그에 순서대로 올리고, 다른 채널(네이버판·쓰레드·핀·인스타) 문구를 함께 만든다.
+
+- AI API를 부르지 않는다(우석World AI 스위치와 상관없이 비용 0). 앱은 '요청문'을 만들고, 사용자가 대화창 답을 붙여 넣는다.
+- 하루 흐름: 수집(자동, 설정 시각) → 선별 요청 1번 → 고른 이슈마다 글 작성 요청 1번 → 검수 → 승인 → 발행(하루 상한·간격).
+- 안전장치: 사람 승인, 하루 발행 상한·간격, 답의 출처 주소를 실제로 열어 값 대조, 근거 없는 숫자·베끼기·과장·지어낸 경험담·주제 중복 검사.
+- 네이버 블로그는 공식 글쓰기 통로가 없고 허락 없는 자동 게시를 운영정책이 막으므로 자동으로 올리지 않는다(네이버판 원고 + 사람이 붙여넣기).
+- Ego Lite(노트북의 에이전트 브라우저)가 있으면 기본으로 쓴다: 자동 접속을 막는 출처 페이지를 실제 브라우저로 다시 확인,
+  네이버판을 내 로그인으로 블로그 글쓰기 화면에 채워 '임시저장'까지(발행 버튼은 사람이, 휴대폰 네이버 블로그 앱에서도 됨),
+  구글 로그인(원본 블로그 연결) 화면을 노트북에 바로 띄우기. Ego Lite가 없거나 꺼져 있으면 예전처럼 동작한다.
+- 비밀값(구글 OAuth 클라이언트·토큰, 쓰레드 토큰)은 서버 DB 설정 blog_keys에만 둔다. 화면·백업 내보내기에는 연결 여부만 나간다.
+"""
+import json
+import os
+import re
+import secrets
+import tempfile
+import time
+import unicodedata
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta
+from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
+from html import unescape
+from urllib.parse import urlencode, urlsplit
+
+import requests
+
+from . import blog_prompts as PR
+from . import blog_render as R
+from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+TRENDS = ("https://trends.google.com/trending/rss?geo=KR", "https://trends.google.co.kr/trending/rss?geo=KR")
+NEWS = (("구글뉴스 주요", "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko"),
+        ("구글뉴스 경제", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"))
+NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간")
+HT = "{https://trends.google.com/trending/rss}"
+BLOCKED = ("사망", "숨져", "살해", "살인", "성폭행", "성범죄", "자살", "투신", "열애", "결별", "이혼", "불륜", "폭로", "루머",
+           "찌라시", "음주운전", "마약", "실종", "학폭", "부고", "별세")
+OFFICIAL = ("go.kr", "or.kr", "re.kr", "korea.kr", "fss.or.kr", "nts.go.kr", "bok.or.kr", "kostat.go.kr")
+STYLE_WORDS = ("충격", "대박", "무조건", "꼭 보세요", "경악", "소름", "난리", "역대급", "필독")
+FAKE_EXP = re.compile(r"제가 직접|직접 해보니|직접 써보니|써봤는데|다녀왔는데|해봤더니")
+GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급일", "지급", "총정리", "정리", "조회", "안내", "일정", "적용일",
+           "변경점", "변경", "대처요령", "요령", "한눈에", "보기", "순서", "확인", "언제", "얼마", "누가", "어떻게", "올해", "내년", "이번"}
+ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "네이버판"}
+BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger"
+THREADS = "https://graph.threads.net/v1.0"
+
+DEFAULTS = {
+    "daily_time": "08:30",      # 매일 이 시각에 수집 + 선별 요청 준비
+    "pick": 3,                  # 선별 뒤 미리 체크되는 상위 이슈 수
+    "min_score": 60,            # 이 점수 미만 이슈는 버림(0~100)
+    "publish_cap": 6,           # 하루 발행 상한(대량 발행 제재 방지)
+    "gap_min": 40,              # 발행 사이 최소 간격(분)
+    "expire_h": 24,             # 승인 대기 글 만료
+    "verify_urls": True,        # 답에 적힌 출처 주소를 열어 값 대조
+    "target": "local",          # local(테스트 저장) | blogger
+    "blog_id": "", "blog_url": "", "blog_name": "",
+    "threads_auto": False,      # 원본 발행 뒤 쓰레드에 요약 자동 게시
+    "ego": True,                # Ego Lite가 있으면 기본으로 쓴다(출처 재확인·네이버 임시저장·구글 로그인 띄우기)
+    "ego_naver": True,          # 네이버판을 받으면 Ego Lite로 네이버 블로그에 바로 임시저장
+    "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
+}
+CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72)}
+
+# 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
+CHECKS = [
+    ("기본", "name", "채널 이름 정하고 모든 채널 이름 통일", None),
+    ("기본", "blog", "블로그스팟 개설, 소개·개인정보처리방침·문의 페이지 작성", None),
+    ("기본", "ego", "노트북에 Ego Lite 설치·첫 실행(크롬 로그인 가져오기)", "ego"),
+    ("기본", "blogger", "원본 블로그 연결(채널 › 원본 블로그)", "blogger"),
+    ("검색", "gsc", "구글 서치콘솔 등록 + 사이트맵 제출", None),
+    ("검색", "nsa", "네이버 서치어드바이저 등록 + RSS·사이트맵 제출", None),
+    ("검색", "bing", "Bing 웹마스터도구 등록(서치콘솔에서 가져오기)", None),
+    ("네이버", "nblog", "네이버 블로그 개설·이름 통일", None),
+    ("네이버", "adpost", "애드포스트 가입·미디어 등록", None),
+    ("SNS", "threads", "쓰레드 연결(채널 › 쓰레드)", "threads"),
+    ("SNS", "pin", "핀터레스트 비즈니스 계정 만들기", None),
+    ("점검", "w2", "2주 뒤 색인 현황 확인(서치콘솔·서치어드바이저)", None),
+    ("점검", "w4", "4주 뒤 채널별 유입 비교, 효과 없는 채널 정리", None),
+]
+
+
+def _now():
+    return datetime.now()
+
+
+def _iso(dt=None):
+    return (dt or _now()).isoformat(timespec="seconds")
+
+
+def norm_key(s):
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    s = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", s)
+    return re.sub(r"[^0-9a-z가-힣]+", "", s)[:80]
+
+
+def similar(a, b):
+    return SequenceMatcher(None, norm_key(a), norm_key(b)).ratio()
+
+
+def topic_tokens(s):
+    toks = re.split(r"[^0-9a-z가-힣]+", unicodedata.normalize("NFKC", s or "").lower())
+    return {x for x in toks if len(x) >= 2 and not re.search(r"\d", x) and x not in GENERIC}
+
+
+def same_topic(a, b):
+    ta, tb = topic_tokens(a), topic_tokens(b)
+    if not ta or not tb:
+        return similar(a, b) >= 0.75
+    return len(ta & tb) / min(len(ta), len(tb)) >= 0.6
+
+
+def domain_of(url):
+    try:
+        h = urlsplit(url).netloc.lower()
+    except ValueError:
+        return ""
+    return h[4:] if h.startswith("www.") else h
+
+
+def is_official(url):
+    d = domain_of(url)
+    return any(d == o or d.endswith("." + o) for o in OFFICIAL)
+
+
+def strip_tags(s):
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s or "", flags=re.S | re.I)
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+
+
+def extract_json(text):
+    """대화창 답(설명·코드블록 섞임)에서 첫 JSON 객체를 찾는다."""
+    t = re.sub(r"```(?:json)?", "", text or "")
+    try:
+        return json.loads(t.strip())
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\{", t):
+        try:
+            return dec.raw_decode(t[m.start():])[0]
+        except ValueError:
+            continue
+    raise ValueError("답에서 JSON을 찾지 못했어요. 대화창 답 전체를 그대로 붙여 넣었는지 확인해 주세요")
+
+
+def _pub(text):
+    try:
+        return parsedate_to_datetime(text).astimezone().strftime("%Y-%m-%d %H:%M:%S") if text else None
+    except (TypeError, ValueError):
+        return None
+
+
+def traffic_bonus(tr):
+    n = int(re.sub(r"\D", "", tr or "") or 0)
+    return 12 if n >= 50000 else 9 if n >= 10000 else 6 if n >= 2000 else 3 if n >= 500 else 0
+
+
+def score_of(x, traffic):
+    def s(k):
+        try:
+            return max(1, min(5, int(x.get(k, 1))))
+        except (TypeError, ValueError):
+            return 1
+    v = (s("demand") * 8 + s("commercial") * 7 + s("urgency") * 5 + s("evergreen") * 5) * 100 / 125 + traffic_bonus(traffic)
+    return int(max(0, min(100, round(v - (10 if x.get("risk") == "low" else 0)))))
+
+
+def _list(x, n=None):
+    v = [i for i in x if i] if isinstance(x, list) else []
+    return v[:n] if n else v
+
+
+def normalize_article(d, fallback):
+    secs = []
+    for s in _list(d.get("sections")):
+        if isinstance(s, dict) and s.get("heading"):
+            secs.append({"heading": str(s["heading"]).strip(), "paragraphs": [str(p).strip() for p in _list(s.get("paragraphs"))],
+                         "bullets": [str(b).strip() for b in _list(s.get("bullets"))], "fact_refs": [str(r) for r in _list(s.get("fact_refs"))]})
+    kt = d.get("key_table") or {}
+    rows = [[str(r[0]).strip(), str(r[1]).strip()] for r in _list(kt.get("rows") if isinstance(kt, dict) else kt)
+            if isinstance(r, list) and len(r) >= 2 and r[0] != "항목"]
+    faq = [{"q": str(f["q"]).strip(), "a": str(f["a"]).strip()} for f in _list(d.get("faq")) if isinstance(f, dict) and f.get("q") and f.get("a")]
+    title = str(d.get("title") or fallback).strip()
+    slug = re.sub(r"[^0-9a-z]+", "-", unicodedata.normalize("NFKC", str(d.get("slug") or "")).lower()).strip("-")[:60] or "issue"
+    return {"title": title, "alt_titles": [str(x).strip() for x in _list(d.get("alt_titles"), 3) if str(x).strip() != title],
+            "slug": slug, "meta_description": str(d.get("meta_description", "")).strip()[:160],
+            "labels": [str(x).strip() for x in _list(d.get("labels"), 5)], "bottom_line": [str(x).strip() for x in _list(d.get("bottom_line"), 4)],
+            "key_table": rows[:8], "sections": secs[:6], "faq": faq[:6], "caution": str(d.get("caution", "")).strip()}
+
+
+def facts_block(facts):
+    return "\n".join(f"{f['id']}. {f['claim']}" + (f" (값: {f['value']})" if f.get("value") else "") + f" - 출처: {f['source_name']}"
+                     + (" [공식]" if f.get("official") else "") for f in facts)
+
+
+# ---------- 출처 실검증 ----------
+def _compact(s):
+    return re.sub(r"[\s,·\-~()]", "", s or "")
+
+
+def value_in(value, page):
+    if not value:
+        return True
+    pc = _compact(page)
+    if _compact(value) in pc:
+        return True
+    nums = [n.replace(",", "") for n in re.findall(r"\d[\d,\.]*", value)]
+    if nums:
+        return all(n in pc for n in nums)
+    words = [w for w in re.split(r"[\s,·/]+", value) if len(w) >= 2]
+    return bool(words) and sum(1 for w in words if w in page) >= max(1, len(words) // 2)
+
+
+class Blog:
+    def __init__(self, rt, data_dir=None, http=None):
+        self.rt = rt
+        self.db = rt.db
+        self.http = http or self._http
+        self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
+        self.ego = EgoLite(data_dir)
+        self._ego_checking = False
+        db = self.db
+        db.x("""CREATE TABLE IF NOT EXISTS bl_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, title TEXT NOT NULL,
+                link TEXT, summary TEXT, traffic TEXT, related TEXT, nkey TEXT NOT NULL, pub_at TEXT, fetched TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'new', reason TEXT, category TEXT, angle TEXT, keyword TEXT, title_s TEXT, score INTEGER, triage TEXT)""")
+        db.x("CREATE INDEX IF NOT EXISTS ix_bl_issues ON bl_issues(status, fetched)")
+        db.x("""CREATE TABLE IF NOT EXISTS bl_posts(id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER, keyword TEXT, angle TEXT,
+                title TEXT NOT NULL, alts TEXT, slug TEXT, labels TEXT, meta TEXT, content TEXT, html TEXT, research TEXT, chk TEXT,
+                level TEXT, score INTEGER, status TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL, approved TEXT, published TEXT,
+                url TEXT, ref TEXT, target TEXT, error TEXT, naver TEXT, chan TEXT, rewrites INTEGER NOT NULL DEFAULT 0)""")
+        db.x("CREATE INDEX IF NOT EXISTS ix_bl_posts ON bl_posts(status)")
+        db.x("""CREATE TABLE IF NOT EXISTS bl_asks(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref INTEGER, meta TEXT,
+                prompt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created TEXT NOT NULL, answered TEXT, result TEXT, error TEXT)""")
+        self._last_tick = 0.0
+
+    # ---------- 설정·비밀값 ----------
+    def cfg(self):
+        c = dict(DEFAULTS)
+        c.update(self.db.get_setting("blog") or {})
+        return c
+
+    def save_cfg(self, patch):
+        c = self.cfg()
+        for k, v in (patch or {}).items():
+            if k not in DEFAULTS or k in ("blog_name",):
+                continue
+            if k in CAPS:
+                lo, hi = CAPS[k]
+                v = max(lo, min(hi, int(v)))
+            elif k == "daily_time":
+                if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
+                    raise ValueError("수집 시각은 08:30처럼 넣어 주세요")
+            elif k == "target":
+                if v not in ("local", "blogger"):
+                    raise ValueError("발행 대상은 local 또는 blogger예요")
+                if v == "blogger" and not self.blogger_ready():
+                    raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver"):
+                v = bool(v)
+                if k == "threads_auto" and v and not self.threads_ready():
+                    raise ValueError("쓰레드를 먼저 연결해 주세요")
+            elif k == "links":
+                v = [{"title": str(x.get("title", ""))[:60], "url": str(x.get("url", "")), "keywords": [str(w) for w in _list(x.get("keywords"), 8)]}
+                     for x in _list(v, 10) if isinstance(x, dict) and str(x.get("url", "")).startswith("http")]
+            c[k] = v
+        self.db.set_setting("blog", c)
+        return c
+
+    def keys(self):
+        return self.db.get_setting("blog_keys") or {}
+
+    def _set_keys(self, k):
+        self.db.set_setting("blog_keys", k)
+
+    def blogger_ready(self):
+        k = self.keys()
+        return bool(k.get("refresh_token") and k.get("client_id") and self.cfg().get("blog_id"))
+
+    def threads_ready(self):
+        th = self.keys().get("threads") or {}
+        return bool(th.get("user_id") and th.get("token"))
+
+    # ---------- 바깥 요청 ----------
+    @staticmethod
+    def _http(method, url, **kw):
+        kw.setdefault("timeout", 15)
+        kw.setdefault("headers", {}).setdefault("User-Agent", UA)
+        return requests.request(method, url, **kw)
+
+    def _get_text(self, url):
+        r = self.http("GET", url, headers={"Accept-Language": "ko-KR,ko;q=0.9"})
+        r.raise_for_status()
+        return r.content
+
+    def notify(self, msg, title, key=None, link="#blog/today"):
+        try:
+            self.rt.notify(msg, "blog", title, key=key, link=link)
+        except Exception:
+            pass
+
+    # ---------- 1. 수집 ----------
+    def _trends(self):
+        last = None
+        for u in TRENDS:
+            try:
+                root = ET.fromstring(self._get_text(u))
+                break
+            except Exception as e:
+                last = e
+        else:
+            raise RuntimeError(f"구글 트렌드 접속 실패: {last}")
+        out = []
+        for it in root.iter("item"):
+            title = (it.findtext("title") or "").strip()
+            if not title:
+                continue
+            rel = [{"title": strip_tags(n.findtext(f"{HT}news_item_title") or ""), "url": (n.findtext(f"{HT}news_item_url") or "").strip(),
+                    "source": (n.findtext(f"{HT}news_item_source") or "").strip()} for n in it.findall(f"{HT}news_item")]
+            rel = [r for r in rel if r["title"]]
+            out.append({"source": "구글트렌드", "title": title, "link": rel[0]["url"] if rel else "", "summary": " / ".join(r["title"] for r in rel[:3]),
+                        "traffic": (it.findtext(f"{HT}approx_traffic") or "").strip(), "related": rel, "pub": _pub(it.findtext("pubDate"))})
+        return out
+
+    def _news(self):
+        out = []
+        for name, u in NEWS:
+            try:
+                root = ET.fromstring(self._get_text(u))
+            except Exception:
+                continue
+            for it in list(root.iter("item"))[:40]:
+                title = strip_tags(it.findtext("title") or "")
+                src = name
+                if " - " in title:
+                    title, _, src = title.rpartition(" - ")
+                if title:
+                    link = (it.findtext("link") or "").strip()
+                    out.append({"source": name, "title": title.strip(), "link": link, "summary": strip_tags(it.findtext("description") or "")[:300],
+                                "traffic": "", "related": [{"title": title.strip(), "url": link, "source": src.strip()}], "pub": _pub(it.findtext("pubDate"))})
+        return out
+
+    def _naver(self):
+        nv = self.rt.settings.get("naver") or {}
+        if not (nv.get("client_id") and nv.get("client_secret")):
+            return []
+        out = []
+        for q in NAVER_Q:
+            try:
+                r = self.http("GET", "https://openapi.naver.com/v1/search/news.json", params={"query": q, "display": 10, "sort": "date"},
+                              headers={"X-Naver-Client-Id": nv["client_id"], "X-Naver-Client-Secret": nv["client_secret"]})
+                items = r.json().get("items", []) if r.ok else []
+            except Exception:
+                items = []
+            for it in items:
+                title = strip_tags(it.get("title", ""))
+                link = it.get("originallink") or it.get("link") or ""
+                out.append({"source": f"네이버뉴스({q})", "title": title, "link": link, "summary": strip_tags(it.get("description", ""))[:300],
+                            "traffic": "", "related": [{"title": title, "url": link, "source": "네이버뉴스"}], "pub": _pub(it.get("pubDate"))})
+        return out
+
+    def collect(self):
+        items, errs = [], []
+        for fn in (self._trends, self._news, self._naver):
+            try:
+                items += fn()
+            except Exception as e:
+                errs.append(str(e))
+        cutoff = _iso(_now() - timedelta(hours=72))
+        recent = self.db.q("SELECT nkey, title FROM bl_issues WHERE fetched >= ?", (cutoff,))
+        keys, titles = {r["nkey"] for r in recent}, [r["title"] for r in recent]
+        added = 0
+        for it in items:
+            k = norm_key(it["title"])
+            if len(k) < 2 or k in keys or any(similar(it["title"], x) >= 0.86 for x in titles[-400:]):
+                continue
+            hit = next((b for b in BLOCKED if b in it["title"] or b in (it.get("summary") or "")), None)
+            self.db.x("INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,pub_at,fetched,status,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                      (it["source"], it["title"], it.get("link", ""), it.get("summary", ""), it.get("traffic", ""),
+                       json.dumps(it.get("related", []), ensure_ascii=False), k, it.get("pub"), _iso(), "rejected" if hit else "new",
+                       f"차단 단어 '{hit}'" if hit else None))
+            keys.add(k)
+            titles.append(it["title"])
+            added += 1
+        rid = self.ensure_triage()
+        msg = f"새 이슈 {added}건" + (", 선별 요청 준비됨" if rid else ", 선별할 이슈 없음")
+        if errs and not items:
+            msg = "이슈를 받지 못했어요(인터넷 연결 확인): " + errs[0][:120]
+        self.db.set_setting("blog_last", {"at": _iso(), "msg": msg, "added": added})
+        return {"added": added, "ask": rid, "msg": msg}
+
+    # ---------- 대화창 요청 ----------
+    def _ask(self, kind, prompt, ref=None, meta=None):
+        return self.db.x("INSERT INTO bl_asks(kind,ref,meta,prompt,status,created) VALUES(?,?,?,?,?,?)",
+                         (kind, ref, json.dumps(meta or {}, ensure_ascii=False), prompt, "open", _iso()))
+
+    def asks(self):
+        return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open' ORDER BY id")
+
+    def cancel(self, aid):
+        a = self.db.one("SELECT * FROM bl_asks WHERE id=? AND status='open'", (int(aid),))
+        if not a:
+            raise ValueError("취소할 요청이 없어요")
+        self.db.x("UPDATE bl_asks SET status='cancelled', answered=? WHERE id=?", (_iso(), a["id"]))
+        if a["kind"] == "article" and a["ref"]:
+            self.db.x("UPDATE bl_issues SET status='accepted' WHERE id=? AND status='drafting'", (a["ref"],))
+        return {"ok": True}
+
+    def ensure_triage(self):
+        old = self.db.one("SELECT id FROM bl_asks WHERE kind='triage' AND status='open'")
+        if old:
+            return old["id"]
+        rows = self.db.q("SELECT * FROM bl_issues WHERE status='new' ORDER BY id DESC LIMIT 40")
+        if not rows:
+            return None
+        lines = "\n".join(json.dumps({"id": r["id"], "title": r["title"], "source": r["source"], "traffic": r["traffic"] or "",
+                                      "headlines": [x.get("title", "") for x in json.loads(r["related"] or "[]")[:3]]}, ensure_ascii=False) for r in rows)
+        return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines), meta={"ids": [r["id"] for r in rows]})
+
+    def request_articles(self, ids):
+        made = []
+        for iid in ids:
+            iss = self.db.one("SELECT * FROM bl_issues WHERE id=?", (int(iid),))
+            if not iss or iss["status"] not in ("accepted", "skipped"):
+                continue
+            rel = json.loads(iss["related"] or "[]")
+            ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
+            p = PR.ARTICLE.format(issue_id=iss["id"], now=_now().strftime("%Y-%m-%d %H:%M"), keyword=iss["keyword"] or iss["title"],
+                                  angle_type=iss["angle"] or "", title=iss["title_s"] or iss["title"], context=ctx)
+            self.db.x("UPDATE bl_issues SET status='drafting' WHERE id=?", (iss["id"],))
+            made.append(self._ask("article", p, iss["id"]))
+        if not made:
+            raise ValueError("글로 만들 이슈를 골라 주세요")
+        return {"asks": made}
+
+    def skip_issue(self, iid):
+        self.db.x("UPDATE bl_issues SET status='skipped', reason='사람이 뺌' WHERE id=?", (int(iid),))
+        return {"ok": True}
+
+    def answer(self, aid, text):
+        a = self.db.one("SELECT * FROM bl_asks WHERE id=?", (int(aid),))
+        if not a or a["status"] != "open":
+            raise ValueError("이미 처리됐거나 없는 요청이에요")
+        if not (text or "").strip():
+            raise ValueError("붙여 넣은 답이 비어 있어요")
+        try:
+            data = extract_json(text)
+            msg, extra = getattr(self, f"_answer_{a['kind']}")(a, data)
+        except Exception as e:
+            self.db.x("UPDATE bl_asks SET error=? WHERE id=?", (str(e)[:400], a["id"]))
+            raise ValueError(f"반영하지 못했어요: {e}")
+        self.db.x("UPDATE bl_asks SET status='done', answered=?, result=?, error=NULL WHERE id=?", (_iso(), msg, a["id"]))
+        if a["kind"] == "triage":
+            self.ensure_triage()
+        return dict({"msg": msg, "kind": a["kind"]}, **extra)
+
+    def _answer_triage(self, a, data):
+        data = data if isinstance(data, dict) else {"items": data}
+        res = {}
+        for x in data.get("items") or []:
+            try:
+                res[int(x.get("id"))] = x
+            except (TypeError, ValueError, AttributeError):
+                continue
+        if not res:
+            raise ValueError("선별 결과(items)가 비어 있어요")
+        ids = json.loads(a["meta"] or "{}").get("ids", [])
+        rows = self.db.q(f"SELECT * FROM bl_issues WHERE id IN ({','.join('?' * len(ids))}) AND status='new'", ids) if ids else []
+        mins, acc, miss = int(self.cfg()["min_score"]), 0, 0
+        for r in rows:
+            x = res.get(r["id"])
+            if not x or x.get("decision") not in ("accept", "reject"):
+                miss += 1
+                continue
+            tj = json.dumps(x, ensure_ascii=False)
+            if x["decision"] == "reject" or x.get("risk") == "high":
+                why = (x.get("reason") or "") if x["decision"] == "reject" else f"위험 높음: {x.get('risk_note', '')}"
+                self.db.x("UPDATE bl_issues SET status='rejected', reason=?, triage=? WHERE id=?", (why[:200], tj, r["id"]))
+                continue
+            sc = score_of(x, r["traffic"])
+            ok = sc >= mins and x.get("keyword") and x.get("title")
+            self.db.x("UPDATE bl_issues SET status=?, reason=?, category=?, angle=?, keyword=?, title_s=?, score=?, triage=? WHERE id=?",
+                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else f"점수 미달({sc}<{mins})", x.get("category"),
+                       x.get("angle_type"), x.get("keyword"), x.get("title"), sc, tj, r["id"]))
+            acc += 1 if ok else 0
+        return f"선별 {len(rows) - miss}건, 채택 {acc}건" + (f" (답에 빠진 {miss}건은 다음 선별에)" if miss else ""), {}
+
+    def _research(self, d):
+        if not isinstance(d, dict):
+            return None, "research 항목이 없어요"
+        facts = []
+        for f in _list(d.get("facts")):
+            if not isinstance(f, dict):
+                continue
+            url, claim = str(f.get("source_url") or "").strip(), str(f.get("claim") or "").strip()
+            if url.startswith("http") and claim:
+                facts.append({"id": f"F{len(facts) + 1}", "claim": claim, "value": str(f.get("value") or "").strip(), "source_url": url,
+                              "source_name": str(f.get("source_name") or domain_of(url)).strip(), "official": is_official(url)})
+        res = {"as_of": d.get("as_of") or _now().strftime("%Y-%m-%d %H:%M"), "summary": d.get("summary", ""), "facts": facts,
+               "unknowns": [str(u) for u in _list(d.get("unknowns"))], "sufficient": bool(d.get("sufficient")), "reason": d.get("reason", ""), "pages": []}
+        if not res["sufficient"]:
+            return None, f"근거 부족: {str(res['reason'])[:120]}"
+        if len(facts) < 3:
+            return None, f"출처가 있는 사실이 {len(facts)}개예요(3개 미만)"
+        return res, "ok"
+
+    def verify(self, res):
+        """출처 주소를 열어 보고(최대 8곳) 값이 페이지에 있는지 대조한다. 끄면 표시만 비워 둔다."""
+        if not self.cfg()["verify_urls"]:
+            return res
+        pages = {}
+        for u in list(dict.fromkeys(f["source_url"] for f in res["facts"]))[:8]:
+            try:
+                r = self.http("GET", u, timeout=12)
+                r.encoding = r.encoding if r.encoding and r.encoding.lower() != "iso-8859-1" else r.apparent_encoding
+                pages[u] = (r.ok, strip_tags(r.text) if r.ok else "")
+            except Exception:
+                pages[u] = (False, "")
+        for f in res["facts"]:
+            ok, txt = pages.get(f["source_url"], (None, ""))
+            f["url_ok"] = ok
+            f["value_found"] = value_in(f.get("value", ""), txt) if ok else None
+        res["pages"] = [txt[:6000] for ok, txt in pages.values() if ok and txt]
+        return res
+
+    def _answer_article(self, a, data):
+        if not isinstance(data, dict):
+            raise ValueError("JSON 객체가 아니에요")
+        if data.get("issue_id") not in (None, a["ref"]) and str(data.get("issue_id")) != str(a["ref"]):
+            raise ValueError(f"다른 요청의 답 같아요(이슈 번호 {data.get('issue_id')}). 맞는 카드에 붙여 넣어 주세요")
+        iss = self.db.one("SELECT * FROM bl_issues WHERE id=?", (a["ref"],))
+        res, why = self._research(data.get("research"))
+        if not res:
+            self.db.x("UPDATE bl_issues SET status='skipped', reason=? WHERE id=?", (why[:200], iss["id"]))
+            return f"건너뜀: {why}", {}
+        if not isinstance(data.get("article"), dict):
+            raise ValueError("article 항목이 없어요. 답 전체를 붙여 넣었는지 확인해 주세요")
+        c = normalize_article(data["article"], iss["title_s"] or iss["title"])
+        if not c["sections"]:
+            raise ValueError("article.sections가 비어 있어요")
+        self.verify(res)
+        chk = self.check(c, res)
+        pid = self.db.x("""INSERT INTO bl_posts(issue_id,keyword,angle,title,alts,slug,labels,meta,content,html,research,chk,level,score,status,created,updated)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (iss["id"], iss["keyword"], iss["angle"], c["title"], json.dumps(c["alt_titles"], ensure_ascii=False), c["slug"],
+                         json.dumps(c["labels"], ensure_ascii=False), c["meta_description"], json.dumps(c, ensure_ascii=False),
+                         self._html(c, res, iss["keyword"]), json.dumps(res, ensure_ascii=False), json.dumps(chk, ensure_ascii=False),
+                         chk["level"], iss["score"], "pending", _iso(), _iso()))
+        self.db.x("UPDATE bl_issues SET status='drafted' WHERE id=?", (iss["id"],))
+        ego = ""
+        if self._ego_use() and self.ego_recheck(pid):
+            ego = " · 안 열린 출처는 Ego Lite로 다시 확인 중"
+        return f"글 #{pid} 만들었어요(검수 {({'pass': '통과', 'warn': '확인 필요', 'fail': '실패'})[chk['level']]}){ego}", {"post": pid}
+
+    def _html(self, c, res, keyword):
+        hay = " ".join([keyword or "", c.get("title", ""), " ".join(c.get("labels", []))])
+        links = [l for l in self.cfg()["links"] if any(k in hay for k in l.get("keywords", []))][:4]
+        return R.html(c, res, links)
+
+    def request_rewrite(self, pid, instruction=""):
+        p = self.post_row(pid)
+        if p["status"] in ("published", "publishing"):
+            raise ValueError("이미 발행한 글은 다시 쓸 수 없어요")
+        old = self.db.one("SELECT id FROM bl_asks WHERE kind='rewrite' AND ref=? AND status='open'", (p["id"],))
+        if old:
+            return {"ask": old["id"]}
+        res, chk = json.loads(p["research"]), json.loads(p["chk"] or "{}")
+        fb = ([instruction] if instruction else []) + [f["msg"] for f in chk.get("flags", [])] or ["더 간결하고 두괄식으로, 검색자가 바로 행동할 수 있게"]
+        prompt = PR.REWRITE.format(post_id=p["id"], feedback="\n".join(f"- {x}" for x in fb), facts=facts_block(res["facts"]),
+                                   unknowns="\n".join(f"- {u}" for u in res.get("unknowns", [])) or "- 없음", previous=p["content"])
+        return {"ask": self._ask("rewrite", prompt, p["id"])}
+
+    def _answer_rewrite(self, a, data):
+        p = self.post_row(a["ref"])
+        art = data.get("article") if isinstance(data, dict) and "article" in data else data
+        if not isinstance(art, dict):
+            raise ValueError("article 항목이 없어요")
+        res = json.loads(p["research"])
+        c = normalize_article(art, p["title"])
+        if not c["sections"]:
+            raise ValueError("article.sections가 비어 있어요")
+        chk = self.check(c, res, exclude=p["id"])
+        self.db.x("""UPDATE bl_posts SET title=?, alts=?, slug=?, labels=?, meta=?, content=?, html=?, chk=?, level=?, status='pending',
+                     rewrites=rewrites+1, error=NULL, created=?, updated=? WHERE id=?""",
+                  (c["title"], json.dumps(c["alt_titles"], ensure_ascii=False), c["slug"], json.dumps(c["labels"], ensure_ascii=False),
+                   c["meta_description"], json.dumps(c, ensure_ascii=False), self._html(c, res, p["keyword"]), json.dumps(chk, ensure_ascii=False),
+                   chk["level"], _iso(), _iso(), p["id"]))
+        return f"글 #{p['id']} 다시 반영(검수 {chk['level']})", {"post": p["id"]}
+
+    def request_naver(self, pid):
+        p = self.post_row(pid)
+        old = self.db.one("SELECT id FROM bl_asks WHERE kind='naver' AND ref=? AND status='open'", (p["id"],))
+        if old:
+            return {"ask": old["id"]}
+        res = json.loads(p["research"])
+        prompt = PR.NAVER.format(post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]), original=p["content"])
+        return {"ask": self._ask("naver", prompt, p["id"])}
+
+    def _answer_naver(self, a, data):
+        p = self.post_row(a["ref"])
+        n = data.get("naver") if isinstance(data, dict) and "naver" in data else data
+        if not isinstance(n, dict) or not n.get("title") or not n.get("sections"):
+            raise ValueError("naver 항목(title·sections)이 없어요")
+        c = json.loads(p["content"])
+        full = " ".join([n.get("title", ""), *map(str, n.get("intro", [])), *[" ".join(map(str, s.get("lines", []))) for s in n["sections"] if isinstance(s, dict)]])
+        if similar(n["title"], c["title"]) >= 0.85:
+            raise ValueError("네이버판 제목이 원본과 거의 같아요. '제목을 원본과 다르게'라고 다시 요청해 주세요")
+        res = json.loads(p["research"])
+        warn = self._num_warn(full, res)
+        nv = {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)],
+              "sections": [{"heading": str(s.get("heading", "")), "lines": [str(x) for x in _list(s.get("lines"))]} for s in n["sections"] if isinstance(s, dict)],
+              "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)],
+              "outro": str(n.get("outro") or ""), "tags": [str(x) for x in _list(n.get("tags"), 10)], "warn": warn, "made": _iso(), "posted": None}
+        self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        auto = ""
+        if self.cfg()["ego_naver"] and not warn and self._ego_use():
+            try:
+                self.naver_ego(p["id"])
+                auto = " · Ego Lite가 네이버에 임시저장하는 중"
+            except ValueError:
+                pass
+        return f"네이버판 준비됨(글 #{p['id']})" + (f" · 확인할 숫자 {', '.join(warn)}" if warn else "") + auto, {"post": p["id"]}
+
+    def naver_done(self, pid, url=""):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null")
+        if not nv:
+            raise ValueError("네이버판이 아직 없어요")
+        nv["posted"], nv["url"] = _iso(), str(url or "")[:300]
+        self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        return {"ok": True}
+
+    # ---------- Ego Lite ----------
+    def ego_status(self):
+        """화면용: 확인한 지 오래면 뒤에서 다시 확인하고, 그동안은 지난 값(또는 '확인 중')을 준다."""
+        st = self.ego._st
+        if (not st or time.time() - self.ego._st_at > 600) and not self._ego_checking:
+            self._ego_checking = True
+
+            def chk():
+                try:
+                    self.ego.status(fresh=True)
+                finally:
+                    self._ego_checking = False
+            self.ego.job(chk)
+            st = self.ego._st
+        out = dict(st or {"installed": bool(self.ego.exe()) if not self.ego.runner else True, "ready": None, "msg": "확인하는 중"})
+        out.pop("path", None)
+        out["on"] = bool(self.cfg()["ego"])
+        out["download"] = EGO_DOWNLOAD
+        return out
+
+    def _ego_use(self):
+        return bool(self.cfg()["ego"]) and self.ego.ready()
+
+    def ego_test(self):
+        st = self.ego.status(fresh=True)
+        return {"ok": st["ready"], "msg": st["msg"]}
+
+    def ego_recheck(self, pid):
+        """출처 주소 중 안 열렸거나 값을 못 찾은 곳을 Ego Lite(실제 브라우저·내 로그인)로 다시 열어 본다. 뒤에서 돈다."""
+        p = self.post_row(pid)
+        res = json.loads(p["research"] or "{}")
+        urls = list(dict.fromkeys(f["source_url"] for f in res.get("facts", []) if f.get("url_ok") is False or f.get("value_found") is False))[:6]
+        if not urls:
+            return None
+        self._set_research(pid, res, ego={"state": "running", "at": _iso(), "n": len(urls)})
+
+        def work():
+            r = json.loads(self.post_row(pid)["research"])
+            try:
+                pages = {x["url"]: x for x in self.ego.read_pages(urls)}
+                for f in r["facts"]:
+                    pg = pages.get(f["source_url"])
+                    if not pg:
+                        continue
+                    txt = pg.get("text") or ""
+                    if pg.get("ok") and len(txt) > 50:
+                        f["url_ok"], f["value_found"], f["by"] = True, value_in(f.get("value", ""), txt), "ego"
+                r["pages"] = (r.get("pages") or []) + [x["text"][:6000] for x in pages.values() if x.get("ok") and x.get("text")]
+                fixed = sum(1 for f in r["facts"] if f.get("by") == "ego")
+                self._set_research(pid, r, ego={"state": "done", "at": _iso(), "n": len(urls), "fixed": fixed}, recheck=True)
+            except Exception as e:
+                self._set_research(pid, r, ego={"state": "fail", "at": _iso(), "msg": str(e)[:200]})
+        self.ego.job(work)
+        return True
+
+    def _set_research(self, pid, res, ego=None, recheck=False):
+        if ego:
+            res["ego"] = ego
+        p = self.post_row(pid)
+        if recheck:
+            chk = self.check(json.loads(p["content"]), res, exclude=pid)
+            self.db.x("UPDATE bl_posts SET research=?, chk=?, level=?, updated=? WHERE id=?",
+                      (json.dumps(res, ensure_ascii=False), json.dumps(chk, ensure_ascii=False), chk["level"], _iso(), pid))
+        else:
+            self.db.x("UPDATE bl_posts SET research=? WHERE id=?", (json.dumps(res, ensure_ascii=False), pid))
+
+    def naver_shot(self, pid):
+        return os.path.join(self.ego.dir, f"naver-{int(pid)}.png")
+
+    def naver_ego(self, pid):
+        """네이버판을 Ego Lite로 네이버 블로그 글쓰기에 채우고 '저장'(임시저장)까지. 발행은 사람이 한다(네이버 운영정책)."""
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null")
+        if not nv:
+            raise ValueError("네이버판이 아직 없어요")
+        if (nv.get("ego") or {}).get("state") == "running":
+            return {"msg": "이미 Ego Lite가 채우는 중이에요"}
+        if not self.cfg()["ego"]:
+            raise ValueError("채널 › Ego Lite에서 켜 주세요")
+        if not self.ego.ready():
+            raise ValueError("노트북의 Ego Lite를 켜 주세요(채널 › Ego Lite에서 확인)")
+        html, text = R.naver_parts(nv, p["url"])
+        tags = " ".join("#" + re.sub(r"\s+", "", x) for x in nv.get("tags", []) if x)
+        if tags:                     # 본문의 #단어는 네이버가 태그로 바꿔 준다
+            html, text = html + f"<p>{tags}</p>", text + "\n\n" + tags
+        self._naver_state(pid, {"state": "running", "at": _iso()})
+        shot = self.naver_shot(pid)
+        os.makedirs(self.ego.dir, exist_ok=True)
+
+        def work():
+            try:
+                r = self.ego.naver_draft(nv["title"], text, html, shot)
+                st = r.get("state") or "filled"
+                msg = {"saved": "네이버 블로그에 임시저장했어요. 네이버 블로그 앱 › 글쓰기 › 임시저장 글에서 확인하고 발행하세요",
+                       "login": "노트북 Ego Lite에서 네이버에 로그인해 주세요. 로그인한 뒤 다시 누르면 돼요",
+                       "filled": "글쓰기 화면에 채웠지만 저장 버튼을 못 눌렀어요. 노트북 Ego Lite 화면에서 확인해 주세요"}.get(st, st)
+                self._naver_state(pid, {"state": st, "at": _iso(), "msg": msg, "shot": bool(r.get("shot")) and os.path.exists(shot)})
+                self.notify(msg, "블로그 · 네이버", key=f"blog:nv:{pid}:{st}", link=f"#blog/post?id={pid}")
+            except Exception as e:
+                self._naver_state(pid, {"state": "fail", "at": _iso(), "msg": f"Ego Lite 작업 실패: {e}"[:300]})
+        self.ego.job(work)
+        return {"msg": "Ego Lite가 네이버 글쓰기에 채우는 중이에요(1분쯤). 끝나면 알림이 와요"}
+
+    def _naver_state(self, pid, st):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        nv["ego"] = st
+        self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+
+    # ---------- 검수 ----------
+    @staticmethod
+    def _nums(text):
+        return {n for n in (m.replace(",", "").rstrip(".") for m in re.findall(r"\d[\d,\.]*\d|\d", text)) if len(n.replace(".", "")) >= 2}
+
+    def _num_warn(self, text, res):
+        corpus = " ".join([res.get("summary", ""), *res.get("unknowns", []), *[f"{f['claim']} {f['value']}" for f in res["facts"]]])
+        y = _now().year
+        ok = self._nums(corpus) | {str(y - 1), str(y), str(y + 1)}
+        digits = re.sub(r"[,\s]", "", corpus)
+        return sorted(n for n in self._nums(text) if n not in ok and n not in digits)
+
+    def check(self, c, res, exclude=None):
+        flags = []
+
+        def flag(level, code, msg):
+            flags.append({"level": level, "code": code, "msg": msg})
+        full, n = R.plain_text(c), len(re.sub(r"\s+", "", R.body_text(c)))
+        if not 15 <= len(c["title"]) <= 50:
+            flag("warn", "title", f"제목 {len(c['title'])}자(권장 25~42자)")
+        if n < 900:
+            flag("fail", "short", f"본문 {n}자 - 너무 짧아요")
+        elif n < 1200:
+            flag("warn", "short", f"본문 {n}자(권장 1,400자 이상)")
+        elif n > 4500:
+            flag("warn", "long", f"본문 {n}자 - 너무 길어요")
+        if len(c["sections"]) < 3:
+            flag("warn", "sections", "본문 소제목 3개 미만")
+        if len(c["faq"]) < 2:
+            flag("warn", "faq", "자주 묻는 질문 2개 미만")
+        bad = self._num_warn(full, res)
+        if len(bad) >= 3:
+            flag("fail", "numbers", f"근거 없는 숫자 {len(bad)}개: {', '.join(bad[:6])}")
+        elif bad:
+            flag("warn", "numbers", f"근거 확인 필요 숫자: {', '.join(bad)}")
+        pages = " ".join(res.get("pages", []))
+        if pages:
+            sh = lambda s: {s[i:i + 12] for i in range(max(0, len(s) - 11))}   # noqa: E731
+            a, b = sh(re.sub(r"\s+", "", full)), sh(re.sub(r"\s+", "", pages))
+            r = len(a & b) / max(1, len(a))
+            if r > 0.35:
+                flag("fail", "copy", f"출처 문장과 겹침 {r:.0%} - 베끼기 의심")
+            elif r > 0.2:
+                flag("warn", "copy", f"출처 문장과 겹침 {r:.0%}")
+        hits = [w for w in STYLE_WORDS if w in full]
+        if hits:
+            flag("warn", "style", f"과장 표현: {', '.join(hits)}")
+        if FAKE_EXP.search(full):
+            flag("fail", "fake", "지어낸 경험담 같은 표현")
+        if not any(f.get("official") for f in res["facts"]):
+            flag("warn", "official", "공식 출처(정부·기관) 없이 보도만으로 썼어요")
+        checked = [f for f in res["facts"] if f.get("url_ok") is not None]
+        if checked:
+            dead = [f["id"] for f in checked if f["url_ok"] is False]
+            if len(dead) == len(checked):
+                flag("fail", "url", "출처 주소를 하나도 열 수 없어요 - 지어낸 주소일 수 있어요")
+            elif dead:
+                flag("warn", "url", f"열리지 않는 출처 {', '.join(dead)} (사이트가 자동 접속을 막았을 수도)")
+            miss = [f["id"] for f in checked if f["url_ok"] and f.get("value_found") is False]
+            if miss:
+                flag("warn", "value", f"출처 페이지에서 값을 못 찾음 {', '.join(miss)} - 링크를 직접 확인")
+        since = _iso(_now() - timedelta(days=30))
+        for o in self.db.q("SELECT id, title FROM bl_posts WHERE created >= ? AND status IN ('pending','approved','publishing','published')", (since,)):
+            if o["id"] != exclude and similar(o["title"], c["title"]) >= 0.8:
+                flag("fail", "dup", f"최근 글과 주제가 겹쳐요: #{o['id']} {o['title']}")
+                break
+        level = "fail" if any(f["level"] == "fail" for f in flags) else "warn" if flags else "pass"
+        return {"level": level, "flags": flags, "chars": n}
+
+    # ---------- 글 ----------
+    def post_row(self, pid):
+        p = self.db.one("SELECT * FROM bl_posts WHERE id=?", (int(pid),))
+        if not p:
+            raise ValueError("글이 없어요")
+        return p
+
+    def published_today(self):
+        return (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE status='published' AND published LIKE ?", (_now().strftime("%Y-%m-%d") + "%",)) or {"n": 0})["n"]
+
+    def next_slot(self):
+        last = (self.db.one("SELECT MAX(published) m FROM bl_posts WHERE status='published'") or {}).get("m")
+        if not last:
+            return None
+        t = datetime.fromisoformat(last) + timedelta(minutes=int(self.cfg()["gap_min"]))
+        return _iso(t) if t > _now() else None
+
+    def approve(self, pid, title=None):
+        p = self.post_row(pid)
+        if p["status"] not in ("pending", "rejected", "expired", "failed"):
+            raise ValueError("이미 처리한 글이에요")
+        t = (title or "").strip()[:120]
+        self.db.x("UPDATE bl_posts SET status='approved', approved=?, error=NULL, title=COALESCE(NULLIF(?, ''), title), updated=? WHERE id=?",
+                  (_iso(), t, _iso(), p["id"]))
+        self.publish_due()
+        p = self.post_row(pid)
+        if p["status"] == "published":
+            return {"msg": "발행했어요", "url": p["url"]}
+        if p["status"] == "failed":
+            raise ValueError(p["error"] or "발행하지 못했어요")
+        if self.published_today() >= int(self.cfg()["publish_cap"]):
+            return {"msg": "승인했어요. 오늘 발행 상한이라 내일 순서대로 나가요"}
+        s = self.next_slot()
+        return {"msg": f"승인했어요. {s[11:16]} 이후 발행돼요" if s else "승인했어요. 곧 발행돼요"}
+
+    def reject(self, pid, why=""):
+        p = self.post_row(pid)
+        if p["status"] in ("published", "publishing"):
+            raise ValueError("이미 발행한 글이에요")
+        self.db.x("UPDATE bl_posts SET status='rejected', error=?, updated=? WHERE id=?", (("사람이 반려 " + why).strip(), _iso(), p["id"]))
+        return {"ok": True}
+
+    def republish(self, pid):
+        """테스트 저장(local)으로 나간 글을 지금 연결된 원본 블로그로 다시 보낸다."""
+        p = self.post_row(pid)
+        if p["status"] != "published" or p["target"] != "local":
+            raise ValueError("테스트 저장으로 발행된 글만 다시 보낼 수 있어요")
+        if self.cfg()["target"] != "blogger" or not self.blogger_ready():
+            raise ValueError("원본 블로그를 연결하고 발행 대상을 블로그스팟으로 바꿔 주세요")
+        self.db.x("UPDATE bl_posts SET status='approved', approved=?, updated=? WHERE id=?", (_iso(), _iso(), p["id"]))
+        self.publish_due()
+        p = self.post_row(pid)
+        return {"msg": "다시 보냈어요" if p["status"] == "published" else f"대기열에 넣었어요({p['status']})", "url": p["url"]}
+
+    def publish_due(self):
+        c, done = self.cfg(), 0
+        while self.published_today() < int(c["publish_cap"]) and not self.next_slot():
+            p = self.db.one("SELECT * FROM bl_posts WHERE status='approved' ORDER BY approved LIMIT 1")
+            if not p:
+                break
+            self.db.x("UPDATE bl_posts SET status='publishing' WHERE id=?", (p["id"],))
+            try:
+                url, ref = (self._blogger_post(p) if c["target"] == "blogger" else self._local_post(p))
+                self.db.x("UPDATE bl_posts SET status='published', published=?, url=?, ref=?, target=?, updated=? WHERE id=?",
+                          (_iso(), url, ref, c["target"], _iso(), p["id"]))
+                done += 1
+                self.notify(f"{p['title']}", "블로그 · 발행했어요", key=f"blog:pub:{p['id']}", link=f"#blog/post?id={p['id']}")
+                if c["threads_auto"] and self.threads_ready() and c["target"] != "local":
+                    try:
+                        self.post_threads(p["id"])
+                    except Exception as e:
+                        self.notify(f"쓰레드 게시 실패: {e}"[:160], "블로그 · 쓰레드", key=f"blog:th:{p['id']}")
+            except Exception as e:
+                self.db.x("UPDATE bl_posts SET status='failed', error=?, updated=? WHERE id=?", (f"발행 실패: {e}"[:400], _iso(), p["id"]))
+                self.notify(f"{p['title']} - {e}"[:180], "블로그 · 발행 실패", key=f"blog:fail:{p['id']}", link=f"#blog/post?id={p['id']}")
+                break
+        return done
+
+    def _local_post(self, p):
+        os.makedirs(self.out_dir, exist_ok=True)
+        name = f"{_now().strftime('%Y%m%d-%H%M')}-{p['id']}-{p['slug'] or 'post'}.html"
+        with open(os.path.join(self.out_dir, name), "w", encoding="utf-8") as f:
+            f.write(R.document(p["title"], p["html"], p["meta"] or ""))
+        return "", name
+
+    def expire(self):
+        h = int(self.cfg()["expire_h"])
+        n = 0
+        for p in self.db.q("SELECT id, created FROM bl_posts WHERE status='pending'"):
+            if datetime.fromisoformat(p["created"]) < _now() - timedelta(hours=h):
+                self.db.x("UPDATE bl_posts SET status='expired', error=?, updated=? WHERE id=?", (f"{h}시간 동안 승인하지 않아 닫았어요", _iso(), p["id"]))
+                n += 1
+        return n
+
+    # ---------- 원본 블로그(블로그스팟) 연결: 구글 OAuth(데스크톱 앱 클라이언트, 이 노트북 주소로 돌아옴) ----------
+    def set_client(self, text):
+        try:
+            d = json.loads(text) if isinstance(text, str) else text
+        except ValueError:
+            raise ValueError("내려받은 OAuth 클라이언트 파일(JSON) 내용을 그대로 붙여 넣어 주세요")
+        d = (d or {}).get("installed") or (d or {}).get("web") or d or {}
+        if not (d.get("client_id") and d.get("client_secret")):
+            raise ValueError("client_id·client_secret이 없어요. '데스크톱 앱' OAuth 클라이언트 JSON인지 확인해 주세요")
+        k = self.keys()
+        k.update({"client_id": d["client_id"], "client_secret": d["client_secret"]})
+        self._set_keys(k)
+        return {"ok": True}
+
+    def oauth_start(self, port):
+        k = self.keys()
+        if not k.get("client_id"):
+            raise ValueError("OAuth 클라이언트 JSON을 먼저 넣어 주세요")
+        state, redirect = secrets.token_urlsafe(24), f"http://127.0.0.1:{int(port)}/oauth/blogger"
+        k["oauth"] = {"state": state, "redirect": redirect, "exp": time.time() + 900}
+        self._set_keys(k)
+        q = {"client_id": k["client_id"], "redirect_uri": redirect, "response_type": "code", "scope": BLOGGER_SCOPE,
+             "access_type": "offline", "prompt": "consent", "state": state}
+        url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(q)
+        ego = False
+        if self._ego_use():                 # 휴대폰에서 눌러도 노트북 Ego Lite에 구글 동의 화면을 띄운다(동의는 사람이)
+            self.ego.job(lambda: self.ego.open_keep(url, "google login for blog"))
+            ego = True
+        return {"url": url, "redirect": redirect, "ego": ego}
+
+    def oauth_finish(self, code, state):
+        k = self.keys()
+        o = k.get("oauth") or {}
+        if not state or state != o.get("state") or time.time() > o.get("exp", 0):
+            raise ValueError("연결 요청이 만료됐거나 맞지 않아요. 앱에서 '구글 로그인'을 다시 눌러 주세요")
+        r = self.http("POST", "https://oauth2.googleapis.com/token", data={"code": code, "client_id": k["client_id"],
+                      "client_secret": k["client_secret"], "redirect_uri": o["redirect"], "grant_type": "authorization_code"})
+        d = r.json() if r.content else {}
+        if not r.ok or not d.get("refresh_token"):
+            raise ValueError(f"토큰을 받지 못했어요: {d.get('error_description') or d.get('error') or r.status_code}")
+        k.pop("oauth", None)
+        k.update({"refresh_token": d["refresh_token"], "access_token": d.get("access_token", ""), "access_exp": time.time() + int(d.get("expires_in", 3000)) - 60})
+        self._set_keys(k)
+        blogs = self.blogs(refresh=True)
+        c = self.cfg()
+        if len(blogs) == 1 and not c.get("blog_id"):
+            self.pick_blog(blogs[0]["id"])
+        return blogs
+
+    def _token(self):
+        k = self.keys()
+        if not k.get("refresh_token"):
+            raise ValueError("원본 블로그가 연결돼 있지 않아요")
+        if k.get("access_token") and time.time() < k.get("access_exp", 0):
+            return k["access_token"]
+        r = self.http("POST", "https://oauth2.googleapis.com/token", data={"client_id": k["client_id"], "client_secret": k["client_secret"],
+                      "refresh_token": k["refresh_token"], "grant_type": "refresh_token"})
+        d = r.json() if r.content else {}
+        if not r.ok or not d.get("access_token"):
+            raise ValueError("구글 연결이 끊겼어요. 채널 › 원본 블로그에서 다시 로그인해 주세요" + (f" ({d.get('error')})" if d.get("error") else ""))
+        k.update({"access_token": d["access_token"], "access_exp": time.time() + int(d.get("expires_in", 3000)) - 60})
+        self._set_keys(k)
+        return d["access_token"]
+
+    def blogs(self, refresh=False):
+        k = self.keys()
+        if refresh or not k.get("blogs"):
+            r = self.http("GET", "https://www.googleapis.com/blogger/v3/users/self/blogs", headers={"Authorization": f"Bearer {self._token()}"})
+            if not r.ok:
+                raise ValueError(f"블로그 목록을 받지 못했어요({r.status_code})")
+            k = self.keys()
+            k["blogs"] = [{"id": b["id"], "name": b.get("name", ""), "url": b.get("url", "")} for b in r.json().get("items", [])]
+            self._set_keys(k)
+        return k.get("blogs", [])
+
+    def pick_blog(self, bid):
+        b = next((x for x in self.keys().get("blogs", []) if x["id"] == str(bid)), None)
+        if not b:
+            raise ValueError("목록에 없는 블로그예요")
+        c = self.cfg()
+        c.update({"blog_id": b["id"], "blog_url": b["url"], "blog_name": b["name"]})
+        self.db.set_setting("blog", c)
+        return c
+
+    def disconnect(self, what):
+        k = self.keys()
+        if what == "blogger":
+            for x in ("refresh_token", "access_token", "access_exp", "blogs", "oauth"):
+                k.pop(x, None)
+            c = self.cfg()
+            c.update({"blog_id": "", "blog_url": "", "blog_name": "", "target": "local"})
+            self.db.set_setting("blog", c)
+        elif what == "threads":
+            k.pop("threads", None)
+            self.save_cfg({"threads_auto": False})
+        self._set_keys(k)
+        return {"ok": True}
+
+    def _blogger_post(self, p):
+        c = self.cfg()
+        if not c.get("blog_id"):
+            raise ValueError("발행할 블로그를 골라 주세요")
+        body = {"kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": (["생활정보"] + json.loads(p["labels"] or "[]"))[:20]}
+        r = self.http("POST", f"https://www.googleapis.com/blogger/v3/blogs/{c['blog_id']}/posts?isDraft=false",
+                      headers={"Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"}, data=json.dumps(body), timeout=40)
+        if not r.ok:
+            raise ValueError(f"블로그스팟이 거절했어요({r.status_code}): {r.text[:160]}")
+        d = r.json()
+        return d.get("url", ""), str(d.get("id", ""))
+
+    # ---------- 쓰레드(Threads API) ----------
+    def set_threads(self, user_id, token):
+        if not str(user_id).strip() or not str(token).strip():
+            raise ValueError("쓰레드 사용자 ID와 액세스 토큰을 넣어 주세요")
+        k = self.keys()
+        k["threads"] = {"user_id": str(user_id).strip(), "token": str(token).strip(), "set": _iso()}
+        self._set_keys(k)
+        return {"ok": True}
+
+    def post_threads(self, pid, text=None):
+        th = self.keys().get("threads") or {}
+        if not (th.get("user_id") and th.get("token")):
+            raise ValueError("쓰레드가 연결돼 있지 않아요")
+        p = self.post_row(pid)
+        if p["status"] != "published" or not p["url"]:
+            raise ValueError("원본 블로그에 발행된 글만 쓰레드로 보낼 수 있어요")
+        text = (text or self.channels(p)["threads"])[:500]
+        base = f"{THREADS}/{th['user_id']}"
+        r = self.http("POST", f"{base}/threads", data={"media_type": "TEXT", "text": text, "access_token": th["token"]})
+        cid = (r.json() if r.content else {}).get("id")
+        if not r.ok or not cid:
+            raise ValueError(f"쓰레드 글 만들기 실패({r.status_code}): {r.text[:160]}")
+        time.sleep(2)
+        r = self.http("POST", f"{base}/threads_publish", data={"creation_id": cid, "access_token": th["token"]})
+        mid = (r.json() if r.content else {}).get("id")
+        if not r.ok or not mid:
+            raise ValueError(f"쓰레드 게시 실패({r.status_code}): {r.text[:160]}")
+        ch = json.loads(p["chan"] or "{}")
+        ch["threads"] = {"at": _iso(), "id": mid}
+        self.db.x("UPDATE bl_posts SET chan=?, updated=? WHERE id=?", (json.dumps(ch, ensure_ascii=False), _iso(), p["id"]))
+        return {"ok": True, "id": mid}
+
+    def _threads_refresh(self):
+        """장기 토큰은 60일짜리 → 넣은 지 45일이 지나면 하루 한 번 연장을 시도한다."""
+        k = self.keys()
+        th = k.get("threads") or {}
+        if not th.get("token") or (th.get("set") or "") > _iso(_now() - timedelta(days=45)) or th.get("try") == _now().strftime("%Y-%m-%d"):
+            return
+        th["try"] = _now().strftime("%Y-%m-%d")
+        try:
+            r = self.http("GET", "https://graph.threads.net/refresh_access_token", params={"grant_type": "th_refresh_token", "access_token": th["token"]})
+            if r.ok and r.json().get("access_token"):
+                th.update({"token": r.json()["access_token"], "set": _iso()})
+        except Exception:
+            pass
+        k["threads"] = th
+        self._set_keys(k)
+
+    def mark_channel(self, pid, ch, done=True):
+        if ch not in ("pin", "insta", "threads"):
+            raise ValueError("모르는 채널이에요")
+        p = self.post_row(pid)
+        d = json.loads(p["chan"] or "{}")
+        if done:
+            d[ch] = dict(d.get(ch) or {}, at=_iso(), by="hand")
+        else:
+            d.pop(ch, None)
+        self.db.x("UPDATE bl_posts SET chan=? WHERE id=?", (json.dumps(d, ensure_ascii=False), p["id"]))
+        return {"ok": True}
+
+    def channels(self, p):
+        return R.channel_texts(json.loads(p["content"]), p["url"] or "")
+
+    # ---------- 체크리스트 ----------
+    def checklist(self):
+        done = self.db.get_setting("blog_check") or {}
+        auto = {"blogger": self.blogger_ready(), "threads": self.threads_ready(), "ego": bool((self.ego._st or {}).get("ready"))}
+        return [{"area": a, "key": k, "text": t, "auto": bool(au), "done": bool(auto[au]) if au else bool(done.get(k))} for a, k, t, au in CHECKS]
+
+    def set_check(self, key, done):
+        if key not in {k for _, k, _, au in CHECKS if not au}:
+            raise ValueError("직접 체크할 수 없는 항목이에요")
+        d = self.db.get_setting("blog_check") or {}
+        d[key] = bool(done)
+        self.db.set_setting("blog_check", d)
+        return self.checklist()
+
+    # ---------- 반복(런타임이 30초마다) ----------
+    def tick(self):
+        if time.time() - self._last_tick < 50:
+            return
+        self._last_tick = time.time()
+        c, n = self.cfg(), _now()
+        last = (self.db.get_setting("blog_last") or {}).get("at", "")[:10]
+        if n.strftime("%H:%M") >= c["daily_time"] and last != n.strftime("%Y-%m-%d") and self.db.get_setting("blog_on") is not False:
+            r = self.collect()
+            if r["ask"]:
+                self.notify(f"{r['msg']}. 선별 요청을 대화창에 붙여 넣어 주세요", "블로그 · 오늘 이슈", key="blog:day:" + n.strftime("%Y-%m-%d"))
+        self.expire()
+        self.publish_due()
+        self._threads_refresh()
+
+    # ---------- 화면 ----------
+    def brief(self):
+        open_n = (self.db.one("SELECT COUNT(*) n FROM bl_asks WHERE status='open'") or {"n": 0})["n"]
+        pend = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE status='pending'") or {"n": 0})["n"]
+        return {"asks": open_n, "pending": pend, "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
+                "target": self.cfg()["target"]}
+
+    def _post_lite(self, p):
+        c = json.loads(p["content"] or "{}")
+        chk = json.loads(p["chk"] or "{}")
+        nv = json.loads(p["naver"] or "null")
+        return {"id": p["id"], "title": p["title"], "keyword": p["keyword"], "angle": p["angle"], "score": p["score"], "status": p["status"],
+                "level": p["level"], "flags": chk.get("flags", [])[:3], "nflags": len(chk.get("flags", [])), "bottom": c.get("bottom_line", [])[:3],
+                "created": p["created"], "approved": p["approved"], "published": p["published"], "url": p["url"], "target": p["target"],
+                "error": p["error"], "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state")}), "chan": json.loads(p["chan"] or "{}")}
+
+    def view(self):
+        c = self.cfg()
+        asks = self.asks()
+        for a in asks:
+            if a["kind"] == "triage":
+                a["label"] = f"이슈 {len(json.loads(a['meta'] or '{}').get('ids', []))}건"
+            elif a["kind"] == "article":
+                r = self.db.one("SELECT keyword, title FROM bl_issues WHERE id=?", (a["ref"],)) or {}
+                a["label"] = r.get("keyword") or r.get("title") or f"이슈 {a['ref']}"
+            else:
+                r = self.db.one("SELECT title FROM bl_posts WHERE id=?", (a["ref"],)) or {}
+                a["label"] = r.get("title") or f"글 {a['ref']}"
+            a["kind_name"] = ASK_KINDS[a["kind"]]
+            a.pop("meta", None)
+        cands = self.db.q("SELECT id, title, keyword, title_s, angle, score, traffic, source, fetched FROM bl_issues WHERE status='accepted' ORDER BY score DESC, id DESC LIMIT 20")
+        posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]
+                 for s, q, o in (("pending", "'pending'", "score DESC, id DESC"), ("queue", "'approved','publishing'", "approved"),
+                                 ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
+        naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
+        th = self.keys().get("threads") or {}
+        return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
+                "asks": asks, "cands": cands, "posts": posts, "today": self.published_today(), "next_slot": self.next_slot(),
+                "naver_next": naver_next, "checks": self.checklist(),
+                "conn": {"client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogs": self.keys().get("blogs", []),
+                         "threads": self.threads_ready(), "threads_user": th.get("user_id", ""), "threads_set": th.get("set"),
+                         "ego": self.ego_status()}}
+
+    def detail(self, pid):
+        p = self.post_row(pid)
+        out = self._post_lite(p)
+        iss = self.db.one("SELECT title, source, traffic, fetched FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}
+        res = json.loads(p["research"] or "{}")
+        res.pop("pages", None)
+        nv = json.loads(p["naver"] or "null")
+        nhtml, ntext = R.naver_parts(nv, p["url"]) if nv else ("", "")
+        out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
+                    "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
+                    "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "ego": self.ego_status(),
+                    "asks": [a["kind"] for a in self.db.q("SELECT kind FROM bl_asks WHERE ref=? AND status='open' AND kind IN ('rewrite','naver')", (p["id"],))]})
+        return out
+
+    def issues(self, f="all"):
+        where = {"accepted": "status IN ('accepted','drafting','drafted')", "rejected": "status='rejected'", "skipped": "status='skipped'",
+                 "new": "status='new'"}.get(f, "1=1")
+        return self.db.q(f"SELECT id, source, title, traffic, status, reason, keyword, score, fetched FROM bl_issues WHERE {where} ORDER BY id DESC LIMIT 120")

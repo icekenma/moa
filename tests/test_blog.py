@@ -1,0 +1,331 @@
+"""블로그(이슈형 반자동 블로그): 수집 → 선별 답 → 글 요청 → 글 답 → 검수 → 승인 → 발행 대기열, 네이버판, 채널 문구, API."""
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from moa import blog as B  # noqa: E402
+from moa.app import create_app  # noqa: E402
+from moa.db import DB  # noqa: E402
+from moa.runtime import Runtime  # noqa: E402
+
+TRENDS = """<?xml version="1.0" encoding="UTF-8"?><rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel>
+<item><title>고유가 피해지원금</title><ht:approx_traffic>20,000+</ht:approx_traffic><pubDate>Mon, 07 Dec 2026 09:50:00 +0900</pubDate>
+<ht:news_item><ht:news_item_title>고유가 피해지원금 15일부터 신청</ht:news_item_title><ht:news_item_url>https://news.example.com/1</ht:news_item_url><ht:news_item_source>예시일보</ht:news_item_source></ht:news_item></item>
+<item><title>배우 열애</title><ht:approx_traffic>50,000+</ht:approx_traffic></item>
+<item><title>전기요금 인상</title><ht:approx_traffic>5,000+</ht:approx_traffic></item>
+<item><title>프로야구 결과</title><ht:approx_traffic>10,000+</ht:approx_traffic></item>
+</channel></rss>"""
+NEWS = """<?xml version="1.0"?><rss version="2.0"><channel><item><title>연말정산 간소화 1월 15일 개통 - 예시경제</title><link>https://news.google.com/x</link></item></channel></rss>"""
+PAGE = "지원 대상은 소득 하위 70% 가구이고 1인당 15만 원을 지급합니다. 신청은 12월 15일부터 12월 31일까지. 카드사 앱과 주민센터에서 신청"
+
+
+class Resp:
+    def __init__(self, status=200, content=b"", js=None):
+        self.status_code, self.ok = status, 200 <= status < 300
+        self.content = content if content else (json.dumps(js).encode() if js is not None else b"")
+        self.text = self.content.decode("utf-8", "replace")
+        self.encoding, self.apparent_encoding = "utf-8", "utf-8"
+        self._js = js
+
+    def json(self):
+        return self._js if self._js is not None else json.loads(self.text)
+
+    def raise_for_status(self):
+        if not self.ok:
+            raise RuntimeError(self.status_code)
+
+
+class Net:
+    """바깥 요청 흉내: 트렌드·뉴스 RSS, 출처 페이지, 구글 토큰·블로그스팟, 쓰레드."""
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        if "trends.google" in url:
+            return Resp(content=TRENDS.encode())
+        if "news.google" in url:
+            return Resp(content=NEWS.encode())
+        if "mois.go.kr" in url or "yna.co.kr" in url:
+            return Resp(content=f"<html><body>{PAGE}</body></html>".encode())
+        if "oauth2.googleapis.com/token" in url:
+            return Resp(js={"access_token": "at", "refresh_token": "rt", "expires_in": 3600})
+        if "users/self/blogs" in url:
+            return Resp(js={"items": [{"id": "77", "name": "생활이슈", "url": "https://x.blogspot.com/"}]})
+        if "blogger/v3/blogs/77/posts" in url:
+            return Resp(js={"id": "p1", "url": "https://x.blogspot.com/2026/12/a.html"})
+        if "graph.threads.net" in url:
+            return Resp(js={"id": "t1"})
+        return Resp(status=404)
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    from moa.broker import kiwoom as _kw
+    _kw._SHARED.clear()
+    rt = Runtime(DB(":memory:"), start_thread=False, data_dir=str(tmp_path))
+    net = Net()
+    rt.blog.http = net
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    yield rt, net
+    rt.stop()
+
+
+def triage_answer(prompt):
+    items = []
+    for line in prompt.splitlines():
+        if line.startswith("{\"id\""):
+            it = json.loads(line)
+            if any(w in it["title"] for w in ("지원금", "요금")):
+                items.append({"id": it["id"], "decision": "accept", "reason": "신청할 일이 있음", "category": "welfare", "angle_type": "신청방법",
+                              "keyword": it["title"] + " 신청 방법", "title": it["title"] + " 신청 방법과 대상, 지급일 총정리",
+                              "demand": 5, "commercial": 4, "urgency": 4, "evergreen": 3, "risk": "none"})
+            else:
+                items.append({"id": it["id"], "decision": "reject", "reason": "할 일이 없는 화제"})
+    return "결과입니다\n```json\n" + json.dumps({"items": items}, ensure_ascii=False) + "\n```"
+
+
+PARA = ("지원 대상은 소득 하위 70% 가구이며 1인당 15만 원이 지급됩니다. 신청은 12월 15일부터 12월 31일까지 받습니다. "
+        "가구 단위로 대상 여부가 정해지므로 가구원 각자의 금액을 합산해 받게 됩니다. 기간을 놓치면 추가 접수 발표를 기다려야 하니 "
+        "기간 안에 신청을 마치는 편이 안전합니다. 온라인이 어려우면 신분증을 챙겨 주민센터를 방문하면 안내를 받을 수 있습니다.")
+
+
+PARA2 = ("신청 화면에서는 본인 인증을 먼저 거친 뒤 대상 여부를 조회하고, 받을 수단을 고르면 접수가 끝납니다. 조회 결과가 대상이 아니라고 나오면 "
+         "이의신청 메뉴로 다시 확인을 요청할 수 있습니다. 받을 수단은 한 번 고르면 바꾸기 어렵기 때문에 평소 자주 쓰는 수단을 고르는 편이 좋습니다. "
+         "가족이 대신 신청하려면 위임장과 가족관계를 확인할 서류가 필요하니 미리 준비해 두면 창구에서 시간을 아낄 수 있습니다.")
+
+
+def article_answer(iid, title="고유가 피해지원금 신청 방법과 대상, 지급일 총정리"):
+    facts = [{"claim": "지원 대상은 소득 하위 70% 가구다", "value": "소득 하위 70%", "source_url": "https://www.mois.go.kr/a.do", "source_name": "행정안전부"},
+             {"claim": "1인당 15만 원을 지급한다", "value": "15만 원", "source_url": "https://www.mois.go.kr/a.do", "source_name": "행정안전부"},
+             {"claim": "신청은 12월 15일부터 12월 31일까지", "value": "12월 15일~12월 31일", "source_url": "https://www.yna.co.kr/v/1", "source_name": "연합뉴스"}]
+    art = {"title": title, "alt_titles": ["고유가 피해지원금 신청 기간·금액 한눈에", "고유가 피해지원금 대상 조회와 신청 순서"],
+           "slug": "fuel-support", "meta_description": "고유가 피해지원금 대상·금액·기간", "labels": ["지원금", "생활정보"],
+           "bottom_line": ["소득 하위 70% 가구가 대상입니다.", "1인당 15만 원입니다.", "12월 15일~31일에 신청합니다."],
+           "key_table": {"rows": [["항목", "내용"], ["대상", "소득 하위 70%"], ["금액", "1인당 15만 원"]]},
+           "sections": [{"heading": "누가 받나", "paragraphs": [PARA, PARA2], "bullets": [], "fact_refs": ["F1"]},
+                        {"heading": "신청 방법", "paragraphs": [PARA, PARA2], "bullets": ["카드사 앱 접속", "신청 메뉴 선택"], "fact_refs": ["F3"]},
+                        {"heading": "주의할 점", "paragraphs": [PARA, PARA2], "bullets": [], "fact_refs": ["F2"]}],
+           "faq": [{"q": "주민센터에서도 되나요?", "a": "네, 됩니다."}, {"q": "얼마인가요?", "a": "1인당 15만 원입니다."}], "caution": "2차 지급은 미정입니다."}
+    return json.dumps({"issue_id": iid, "research": {"as_of": "2026-12-07 09:00", "summary": "요약", "facts": facts, "unknowns": ["2차 지급"],
+                                                      "sufficient": True}, "article": art}, ensure_ascii=False)
+
+
+def flow(rt):
+    """수집 → 선별 → 글 요청 → 글 답까지. (글 번호들)"""
+    b = rt.blog
+    r = b.collect()
+    assert r["added"] >= 4 and r["ask"]
+    tri = next(a for a in b.asks() if a["kind"] == "triage")
+    b.answer(tri["id"], triage_answer(tri["prompt"]))
+    cands = rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")
+    assert len(cands) == 2
+    b.request_articles([c["id"] for c in cands])
+    out = []
+    for i, a in enumerate(x for x in b.asks() if x["kind"] == "article"):
+        title = "고유가 피해지원금 신청 방법과 대상, 지급일 총정리" if i == 0 else "전기요금 인상 적용일과 가구별 부담 정리"
+        out.append(b.answer(a["id"], article_answer(a["ref"], title))["post"])
+    return out
+
+
+def test_collect_blocks_gossip_and_dedups(env):
+    rt, net = env
+    rt.blog.collect()
+    rows = {r["title"]: r for r in rt.db.q("SELECT * FROM bl_issues")}
+    assert rows["배우 열애"]["status"] == "rejected" and "열애" in rows["배우 열애"]["reason"]
+    assert rows["고유가 피해지원금"]["traffic"] == "20,000+"
+    assert rt.blog.collect()["added"] == 0          # 다시 모아도 같은 이슈는 안 쌓인다
+    assert len([a for a in rt.blog.asks() if a["kind"] == "triage"]) == 1   # 선별 요청은 하나만
+
+
+def test_full_flow_publishes_local_with_gap(env):
+    rt, net = env
+    p1, p2 = flow(rt)
+    d = rt.blog.detail(p1)
+    assert d["status"] == "pending" and d["level"] in ("pass", "warn")
+    assert all(f["url_ok"] for f in d["research"]["facts"]) and all(f["value_found"] for f in d["research"]["facts"])
+    assert "결론부터" in d["html"] and "application/ld+json" in d["html"]
+    assert rt.blog.approve(p1)["msg"] == "발행했어요"
+    p = rt.blog.post_row(p1)
+    assert p["status"] == "published" and p["target"] == "local"
+    assert os.path.exists(os.path.join(rt.blog.out_dir, p["ref"]))
+    msg = rt.blog.approve(p2)["msg"]                 # 발행 간격 때문에 대기열로
+    assert "이후 발행" in msg and rt.blog.post_row(p2)["status"] == "approved"
+
+
+def test_wrong_card_and_bad_json(env):
+    rt, _ = env
+    rt.blog.collect()
+    tri = rt.blog.asks()[0]
+    with pytest.raises(ValueError):
+        rt.blog.answer(tri["id"], "그냥 글")
+    assert rt.blog.asks()[0]["error"]                # 실패 사유가 카드에 남고 요청은 그대로
+    rt.blog.answer(tri["id"], triage_answer(tri["prompt"]))
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted'")]
+    rt.blog.request_articles(ids[:1])
+    a = next(x for x in rt.blog.asks() if x["kind"] == "article")
+    with pytest.raises(ValueError, match="다른 요청"):
+        rt.blog.answer(a["id"], article_answer(a["ref"] + 999))
+
+
+def test_check_catches_bad_numbers_fake_experience_and_dead_links(env):
+    rt, net = env
+    b = rt.blog
+    res, _ = b._research(json.loads(article_answer(1))["research"])
+    c = B.normalize_article(json.loads(article_answer(1))["article"], "t")
+    c["sections"][0]["paragraphs"].append("제가 직접 해보니 300만 원, 4500명, 2027년 99일 걸렸어요")
+    chk = b.check(c, res)
+    codes = {f["code"] for f in chk["flags"]}
+    assert chk["level"] == "fail" and {"fake", "numbers"} <= codes
+    for f in res["facts"]:
+        f["url_ok"] = False
+    assert any(f["code"] == "url" and f["level"] == "fail" for f in b.check(B.normalize_article(json.loads(article_answer(1))["article"], "t"), res)["flags"])
+
+
+def test_naver_version_and_channel_texts(env):
+    rt, _ = env
+    p1, _ = flow(rt)
+    rt.blog.approve(p1)
+    ask = rt.blog.request_naver(p1)["ask"]
+    same = json.dumps({"post_id": p1, "naver": {"title": "고유가 피해지원금 신청 방법과 대상, 지급일 총정리", "sections": [{"heading": "a", "lines": ["b"]}]}}, ensure_ascii=False)
+    with pytest.raises(ValueError, match="원본과 거의 같아요"):
+        rt.blog.answer(ask, same)
+    nv = {"post_id": p1, "naver": {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
+                                   "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청", "주민센터 방문도 가능"]}],
+                                   "checklist_title": "신청 전 준비물", "checklist": ["신분증"], "outro": "자세한 순서는 원문에서", "tags": ["지원금"]}}
+    rt.blog.answer(ask, json.dumps(nv, ensure_ascii=False))
+    d = rt.blog.detail(p1)
+    assert d["naver_full"]["title"].startswith("고유가") and "■ 신청 순서" in d["naver_text"] and "<h3>" in d["naver_html"]
+    assert len(d["channels"]["threads"]) <= 500 and d["channels"]["threads"].startswith(d["title"])
+    rt.blog.naver_done(p1, "https://blog.naver.com/x/1")
+    assert rt.blog.view()["naver_next"] is None or rt.blog.view()["naver_next"]["id"] != p1
+
+
+def test_expire_and_reject(env):
+    rt, _ = env
+    p1, p2 = flow(rt)
+    rt.db.x("UPDATE bl_posts SET created=? WHERE id=?", ((datetime.now() - timedelta(hours=30)).isoformat(timespec="seconds"), p1))
+    assert rt.blog.expire() == 1 and rt.blog.post_row(p1)["status"] == "expired"
+    rt.blog.reject(p2, "별로")
+    assert rt.blog.post_row(p2)["status"] == "rejected"
+
+
+def test_blogger_oauth_publish_and_threads(env):
+    rt, net = env
+    b = rt.blog
+    with pytest.raises(ValueError):
+        b.save_cfg({"target": "blogger"})            # 연결 전에는 못 바꾼다
+    b.set_client(json.dumps({"installed": {"client_id": "cid", "client_secret": "sec"}}))
+    st = b.oauth_start(8780)
+    assert "accounts.google.com" in st["url"] and st["redirect"] == "http://127.0.0.1:8780/oauth/blogger"
+    with pytest.raises(ValueError):
+        b.oauth_finish("code", "wrong-state")
+    state = b.keys()["oauth"]["state"]
+    blogs = b.oauth_finish("code", state)
+    assert blogs[0]["id"] == "77" and b.cfg()["blog_id"] == "77" and b.blogger_ready()
+    b.set_threads("u1", "tok")
+    b.save_cfg({"target": "blogger", "threads_auto": True})
+    p1, _ = flow(rt)
+    assert b.approve(p1)["msg"] == "발행했어요"
+    p = b.post_row(p1)
+    assert p["url"].startswith("https://x.blogspot.com") and json.loads(p["chan"])["threads"]["id"] == "t1"
+    v = b.view()
+    assert "refresh_token" not in json.dumps(v) and "tok" not in json.dumps(v["conn"])      # 비밀값은 화면으로 안 나간다
+
+
+def test_republish_local_post(env):
+    rt, net = env
+    b = rt.blog
+    p1, _ = flow(rt)
+    b.approve(p1)
+    with pytest.raises(ValueError):
+        b.republish(p1)
+    b.set_client({"client_id": "c", "client_secret": "s"})
+    b.oauth_finish("code", b.oauth_start(8780) and b.keys()["oauth"]["state"])
+    b.save_cfg({"target": "blogger"})
+    rt.db.x("UPDATE bl_posts SET published=? WHERE id=?", ((datetime.now() - timedelta(hours=2)).isoformat(timespec="seconds"), p1))
+    assert b.republish(p1)["url"].startswith("https://x.blogspot.com")
+
+
+def test_tick_collects_once_a_day_and_notifies(env, monkeypatch):
+    rt, _ = env
+    sent = []
+    monkeypatch.setattr(rt, "notify", lambda *a, **k: sent.append((a, k)))
+    rt.blog.save_cfg({"daily_time": "00:00"})
+    rt.blog.tick()
+    assert rt.db.q("SELECT id FROM bl_issues") and sent and sent[0][0][1] == "blog"
+    n = len(rt.db.q("SELECT id FROM bl_issues"))
+    rt.blog._last_tick = 0
+    rt.blog.tick()
+    assert len(rt.db.q("SELECT id FROM bl_issues")) == n     # 같은 날 두 번 모으지 않는다
+
+
+def test_api_routes(env):
+    rt, _ = env
+    c = create_app(rt).test_client()
+    assert c.post("/api/blog/collect").status_code == 200
+    v = c.get("/api/blog").get_json()
+    assert v["asks"][0]["kind"] == "triage" and "prompt" in v["asks"][0]
+    r = c.post(f"/api/blog/ask/{v['asks'][0]['id']}/answer", json={"text": triage_answer(v["asks"][0]["prompt"])})
+    assert r.status_code == 200
+    ids = [x["id"] for x in c.get("/api/blog").get_json()["cands"]]
+    assert c.post("/api/blog/articles", json={"ids": ids[:1]}).status_code == 200
+    assert c.post("/api/blog/articles", json={"ids": []}).status_code == 400
+    assert c.put("/api/blog/config", json={"daily_time": "25:00"}).status_code == 400
+    assert c.put("/api/blog/check", json={"key": "gsc", "done": True}).get_json()[4]["done"] is True
+    assert c.get("/api/world").get_json()["apps"]["blog"]["asks"] >= 1
+    assert c.get("/oauth/blogger?code=x&state=y").status_code == 400
+    assert c.post("/api/blog/post/1/nope").status_code in (400, 404)
+
+
+def test_ego_lite_recheck_naver_draft_and_oauth(env, monkeypatch):
+    """Ego Lite가 있으면: 막힌 출처를 실제 브라우저로 다시 확인, 네이버판을 임시저장까지, 구글 로그인 화면을 노트북에 띄운다."""
+    rt, net = env
+    b = rt.blog
+    ran = []
+
+    def runner(js, timeout):
+        ran.append(js)
+        D = json.loads(js.split("const D = ", 1)[1].split(";\n", 1)[0])
+        if "blog source check" in js:
+            return "@@EGO@@" + json.dumps({"pages": [{"url": u, "ok": True, "text": PAGE} for u in D["urls"]]})
+        if "naver blog draft" in js:
+            assert "#지원금" in D["text"] and D["title"].startswith("고유가")
+            open(D["shot"], "wb").write(b"png")
+            return "@@EGO@@" + json.dumps({"state": "saved", "title_ok": True, "body_len": 900, "shot": D["shot"]})
+        return "@@EGO@@" + json.dumps({"url": D.get("url")})
+    b.ego.runner, b.ego.sync = runner, True
+    orig = net.__call__
+
+    def blocked(method, url, **kw):          # 연합뉴스는 자동 접속을 막는다고 치자
+        return Resp(status=403) if "yna.co.kr" in url else orig(method, url, **kw)
+    b.http = blocked
+    p1, _ = flow(rt)
+    r = json.loads(b.post_row(p1)["research"])
+    assert r["ego"]["state"] == "done" and r["ego"]["fixed"] >= 1
+    assert all(f["url_ok"] for f in r["facts"]) and any(f.get("by") == "ego" for f in r["facts"])
+    b.approve(p1)
+    ask = b.request_naver(p1)["ask"]
+    nv = {"post_id": p1, "naver": {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
+                                   "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청"]}], "tags": ["지원금"]}}
+    msg = b.answer(ask, json.dumps(nv, ensure_ascii=False))["msg"]
+    assert "임시저장" in msg
+    d = b.detail(p1)
+    assert d["naver_full"]["ego"]["state"] == "saved" and d["naver_full"]["ego"]["shot"]
+    c = create_app(rt).test_client()
+    assert c.get(f"/api/blog/post/{p1}/naver_shot").status_code == 200
+    b.set_client({"client_id": "c", "client_secret": "s"})
+    assert b.oauth_start(8780)["ego"] is True and "accounts.google.com" in ran[-1]
+    b.save_cfg({"ego": False})
+    assert b.oauth_start(8780)["ego"] is False
+
+
+def test_ego_script_is_valid_module():
+    from moa.egolite import EgoLite
+    js = EgoLite.script("x", {"t": "한글"}, "  out.a = 1; return;")
+    assert "\\ud55c" in js and "await (async () => {" in js and js.rstrip().endswith('JSON.stringify(out));')

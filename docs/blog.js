@@ -69,7 +69,7 @@
       ${a.error ? `<p class="bl-err">지난번 붙여 넣은 답: ${esc(a.error)}</p>` : ""}
       <ol class="bl-steps">
         ${step(0, "요청문 복사", `<button type="button" class="bl-btn ${st === 0 ? "main" : ""}" data-copy="${a.id}">요청문 복사 <small>${(a.prompt.length / 1000).toFixed(1)}천 자</small></button>`, st === 0)}
-        ${step(1, "Claude 대화창에 붙여 넣기", `<a class="bl-btn ${st === 1 ? "main" : ""}" href="https://claude.ai/new" target="_blank" rel="noopener" data-went="${a.id}">새 대화 열기</a>`, st === 1)}
+        ${step(1, "Claude 대화창에 붙여 넣기", `<a class="bl-btn ${st === 1 ? "main" : ""}" href="${esc((B.v && B.v.cfg.chat_url) || "https://claude.ai/new")}" target="_blank" rel="noopener" data-went="${a.id}">${B.v && B.v.cfg.chat_url ? "고정 대화방 열기" : "새 대화 열기"}</a>`, st === 1)}
         ${step(2, "받은 답 전체를 붙여 넣기", `<textarea class="bl-paste" id="blAns${a.id}" rows="${st >= 2 ? 6 : 2}" placeholder="대화창 답을 설명까지 통째로 붙여 넣어도 돼요" aria-label="받은 답"></textarea>
           <button type="button" class="bl-btn ${st >= 1 ? "main" : ""}" data-answer="${a.id}">앱에 반영</button>`, st >= 1)}
       </ol></article>`;
@@ -248,6 +248,8 @@
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
           <label class="bl-sw"><input type="checkbox" name="verify_urls" ${c.verify_urls ? "checked" : ""}><span>출처 주소를 열어 값 확인</span></label>
+          <label class="wide"><span>고정 대화방 주소 <small>요청문을 붙여 넣을 Claude 대화방. 비우면 새 대화</small></span>
+            <input class="bl-in" name="chat_url" type="url" inputmode="url" placeholder="https://claude.ai/chat/…" value="${esc(c.chat_url || "")}" autocomplete="off"></label>
           <label class="wide"><span>상시 페이지 <small>한 줄에 하나: 제목 | 주소 | 키워드,키워드</small></span>
             <textarea class="bl-in" name="links" rows="3" placeholder="연말정산 총정리 | https://… | 연말정산,세금">${esc((c.links || []).map((l) => `${l.title} | ${l.url} | ${(l.keywords || []).join(",")}`).join("\n"))}</textarea></label>
           <button type="submit" class="bl-btn main wide">기준 저장</button>
@@ -407,7 +409,7 @@
     e.preventDefault();
     const f = e.target, n = (k) => Number(f.elements[k].value);
     await act(() => api("PUT", "/api/blog/config", { daily_time: f.elements.daily_time.value, pick: n("pick"), min_score: n("min_score"), publish_cap: n("publish_cap"),
-      gap_min: n("gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
+      gap_min: n("gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
   }
 
   pages.blog = {

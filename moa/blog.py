@@ -60,6 +60,7 @@ DEFAULTS = {
     "threads_auto": False,      # 원본 발행 뒤 쓰레드에 요약 자동 게시
     "ego": True,                # Ego Lite가 있으면 기본으로 쓴다(출처 재확인·네이버 임시저장·구글 로그인 띄우기)
     "ego_naver": True,          # 네이버판을 받으면 Ego Lite로 네이버 블로그에 바로 임시저장
+    "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
 CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72)}
@@ -262,6 +263,10 @@ class Blog:
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
+            elif k == "chat_url":
+                v = str(v or "").strip()
+                if v and not re.fullmatch(r"https://claude\.ai/(chat|project)/[0-9a-fA-F-]{8,}/?", v):
+                    raise ValueError("대화방 주소는 https://claude.ai/chat/… 모양이어야 해요")
             elif k == "links":
                 v = [{"title": str(x.get("title", ""))[:60], "url": str(x.get("url", "")), "keywords": [str(w) for w in _list(x.get("keywords"), 8)]}
                      for x in _list(v, 10) if isinstance(x, dict) and str(x.get("url", "")).startswith("http")]

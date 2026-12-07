@@ -277,6 +277,8 @@ def test_api_routes(env):
     assert c.post("/api/blog/articles", json={"ids": ids[:1]}).status_code == 200
     assert c.post("/api/blog/articles", json={"ids": []}).status_code == 400
     assert c.put("/api/blog/config", json={"daily_time": "25:00"}).status_code == 400
+    assert c.put("/api/blog/config", json={"chat_url": "https://evil.example/chat/1"}).status_code == 400
+    assert c.put("/api/blog/config", json={"chat_url": "https://claude.ai/chat/00000000-0000-0000-0000-000000000000"}).get_json()["chat_url"].endswith("0000")
     assert c.put("/api/blog/check", json={"key": "gsc", "done": True}).get_json()[4]["done"] is True
     assert c.get("/api/world").get_json()["apps"]["blog"]["asks"] >= 1
     assert c.get("/oauth/blogger?code=x&state=y").status_code == 400

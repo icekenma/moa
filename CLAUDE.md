@@ -70,6 +70,7 @@
 
 - 사용자 요청(2026-12-07): AI 이슈 블로그 부업을 우석World 섹션으로, 가이드 PDF 포함, Ego Lite 브라우저를 기본으로. `docs/blog.js`·`docs/blog.css`(접두사 `bl-`)·`moa/blog.py`(+ `blog_prompts.py` 요청문, `blog_render.py` 본문·채널 문구)·`moa/egolite.py`·`/api/blog`. 가이드는 `docs/blog/guide.pdf`(공개 저장소라 개인 정보 없이).
 - **AI API를 부르지 않는다.** 앱이 요청문(`bl_asks`)을 만들고 사용자가 Claude 대화창 답을 붙여 넣는다(선별 → 글 작성 → 다시 쓰기 → 네이버판). claude.ai 대화창을 스크립트·Ego Lite로 조작하는 길은 만들지 않는다(소비자 약관의 자동 접근 금지, 구독 계정 정지 위험).
+- 요청 카드의 '대화방 열기'는 설정 `blog.chat_url`(사용자가 고정해 둔 대화방, 채널 › 운영 기준)로 간다. 비면 새 대화. 개인 주소라 저장소에 적지 않는다.
 - 안전장치는 약하게 하지 않는다: 사람 승인 뒤에만 발행, 하루 발행 상한 `publish_cap`(최대 6)·간격 `gap_min`(최소 20분), 승인 대기 만료, 검수(`Blog.check`: 근거 없는 숫자·베끼기·과장·지어낸 경험담·주제 중복·출처 주소).
 - 네이버 블로그는 자동으로 **발행하지 않는다**(글쓰기 API 없음, 운영정책이 허락 없는 자동 게시를 제한). Ego Lite는 글쓰기 화면에 채우고 '저장'(임시저장)까지만 누른다. 발행 버튼을 누르게 바꾸지 말 것.
 - Ego Lite(`moa/egolite.py`): 노트북의 `ego-browser nodejs < 작업.mjs`를 서버가 돌리고 마지막 줄 `@@EGO@@{json}`을 읽는다. 한 번에 한 작업(잠금), 화면 요청은 `job`으로 뒤에서. 쓰는 곳은 셋: 안 열린 출처 재확인(`ego_recheck`), 네이버 임시저장(`naver_ego`), 구글 로그인 화면 띄우기(`oauth_start`). 설정 `blog.ego`를 끄거나 Ego Lite가 없으면 예전 방식(복사·붙여넣기)으로 돈다. Ego Lite API는 Playwright가 아니다 — 판이 오르면 `ego-browser skill` 출력으로 다시 확인한다. 네이버 편집기 선택자(`.se-documentTitle` 등)가 바뀌면 `naver_draft`만 고친다.

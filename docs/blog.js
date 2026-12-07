@@ -145,15 +145,19 @@
       ${p.check.flags && p.check.flags.length ? `<section class="bl-card"><h2>검수 결과 <small>본문 ${p.check.chars.toLocaleString("ko-KR")}자</small></h2>
         <ul class="bl-flags big">${p.check.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}</ul></section>` : ""}
       ${editable ? `<section class="bl-card"><h2>제목 고르기</h2><div class="bl-titles">${titles.map((t, i) => `<label><input type="radio" name="blTitle" value="${esc(t)}" ${i === 0 ? "checked" : ""}><span>${esc(t)}<small>${t.length}자</small></span></label>`).join("")}</div>
-        <div class="bl-row"><button type="button" class="bl-btn main" data-approve>${B.v && B.v.cfg.target === "blogger" ? "승인하고 발행" : "승인(테스트 저장)"}</button>
-        <button type="button" class="bl-btn" data-rewrite>다시 쓰기 요청</button><button type="button" class="bl-btn ghost" data-reject>반려</button></div></section>` : ""}
+        <div class="bl-row"><button type="button" class="bl-btn main" data-approve>${nvGo(p) ? "승인하고 네이버에 발행" : B.v && B.v.cfg.target === "blogger" ? "승인하고 발행" : "승인(테스트 저장)"}</button>
+        <button type="button" class="bl-btn" data-rewrite>다시 쓰기 요청</button><button type="button" class="bl-btn ghost" data-reject>반려</button></div>
+        ${nvGo(p) ? `<p class="bl-sub">승인하면 아래 '네이버에 올라갈 모습' 그대로 노트북의 Ego Lite가 네이버 블로그에 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.</p>`
+          : p.naver_full && p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">네이버판에 근거를 확인할 숫자가 있어 자동 발행하지 않아요: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}</section>` : ""}
+      ${editable ? nvPrev(p) : ""}
       ${pub && p.target === "local" && B.v && B.v.conn.blogger ? `<section class="bl-card"><h2>원본 블로그로 다시 보내기</h2><p class="bl-sub">테스트 저장으로 나간 글이에요. 연결한 블로그스팟에 올릴 수 있어요.</p><button type="button" class="bl-btn main" data-republish>블로그스팟에 발행</button></section>` : ""}
       ${pub ? `<section class="bl-card"><h2>다른 채널</h2>
         <div class="bl-ch"><div class="bl-chh"><b>네이버 블로그</b>${p.naver_full ? (p.naver_full.posted ? pill(`${md(p.naver_full.posted)} 올림`, "done") : pill("원고 준비됨", "go")) : pill("원고 없음", "wait")}</div>
           ${!p.naver_full ? `<p class="bl-sub">네이버는 자동으로 올리지 않아요. 원본과 제목·구성이 다른 원고를 받아 직접 붙여 넣어요.</p>
             ${p.asks.includes("naver") ? "" : `<button type="button" class="bl-btn main" data-naver>네이버판 요청 만들기</button>`}`
           : `<p class="bl-nt">${esc(p.naver_full.title)}</p>${p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">근거 확인할 숫자: ${esc(p.naver_full.warn.join(", "))}</p>` : ""}
-            ${egoNaver(p)}
+            ${p.naver_full.posted && p.naver_full.url ? `<a class="bl-url" href="${esc(p.naver_full.url)}" target="_blank" rel="noopener">${esc(p.naver_full.url)}</a>` : ""}
+            ${nvPub(p)}${egoNaver(p)}
             <div class="bl-row"><button type="button" class="bl-btn" data-ncopy="title">제목 복사</button><button type="button" class="bl-btn ${egoOn(p) ? "" : "main"}" data-ncopy="body">본문 복사(서식)</button><button type="button" class="bl-btn" data-ncopy="tags">태그 복사</button></div>
             ${p.naver_full.posted ? "" : `<div class="bl-row"><input class="bl-in" id="blNurl" type="url" placeholder="올린 네이버 글 주소(없어도 돼요)"><button type="button" class="bl-btn" data-ndone>올렸어요</button></div>`}`}
         </div>
@@ -162,7 +166,8 @@
           + chRow("insta", "인스타그램", `<pre class="bl-pre">${esc(ch.insta)}</pre><div class="bl-row"><button type="button" class="bl-btn" data-ccopy="insta">캡션 복사</button></div>`)
           : `<p class="bl-sub">쓰레드·핀터레스트·인스타 문구는 원본 블로그 주소가 생기면 만들어져요.</p>`}
       </section>` : ""}
-      <section class="bl-card"><h2>미리 보기</h2><div class="bl-prev">${p.html}</div></section>
+      ${editable ? "" : nvPrev(p)}
+      <section class="bl-card"><h2>${p.naver_full ? "원본 글 미리 보기" : "미리 보기"}</h2><div class="bl-prev">${p.html}</div></section>
       <section class="bl-card"><h2>근거 ${facts.length}개 <small>${R.as_of ? `${esc(R.as_of)} 기준` : ""}</small></h2>
         <ol class="bl-facts">${facts.map((f) => `<li>${mark(f)}<div><b>${esc(f.claim)}</b>${f.value ? `<small>값: ${esc(f.value)}</small>` : ""}
           <a href="${esc(f.source_url)}" target="_blank" rel="noopener">${esc(f.source_name)}${f.official ? " · 공식" : ""}</a></div></li>`).join("")}</ol>
@@ -173,15 +178,52 @@
       ${p.issue && p.issue.title ? `<p class="bl-foot">이슈: ${esc(p.issue.title)} · ${esc(p.issue.source || "")}${p.issue.traffic ? ` · 검색 ${esc(p.issue.traffic)}` : ""} · 다시 쓴 횟수 ${p.rewrites}</p>` : ""}`;
   }
 
+  // ---------- 네이버 발행(v5.87): 글마다 사람이 승인해야만 올린다 ----------
+  const nvGo = (p) => !!(B.v && B.v.cfg.naver_auto && p.naver_full && !p.naver_full.posted && !(p.naver_full.warn || []).length);
+  function nvPrev(p) {
+    if (!p.naver_full || !(p.naver_prev || []).length) return "";
+    const c = p.naver_cat || {};
+    return `<section class="bl-card"><h2>네이버에 올라갈 모습 <small>${esc(c.sub_new || c.name || "")}</small></h2>
+      ${c.sub_new ? `<p class="bl-sub">이 갈래 글이 3개가 돼서, 이번 글부터 '${esc(c.top)}' 아래에 '${esc(c.sub_new)}' 카테고리를 만들어 넣어요.</p>` : ""}
+      <div class="bl-nvp"><h3>${esc(p.naver_full.title)}</h3>${p.naver_prev.map((b) => b.img ? `<img alt="" data-nimg="${esc(b.img)}">` : b.html).join("")}
+      ${(p.naver_full.tags || []).length ? `<p class="bl-nvt">${p.naver_full.tags.map((x) => `<span>#${esc(x)}</span>`).join("")}</p>` : ""}</div></section>`;
+  }
+  async function nvImgs() {       // 그림은 로그인 머리글이 있어야 받아져서 따로 받아 끼운다(다시 그릴 때는 받아 둔 것을 쓴다)
+    const cache = B.nimg || (B.nimg = {});
+    for (const im of document.querySelectorAll("img[data-nimg]:not([src])")) {
+      const k = `${B.post.id}/${im.dataset.nimg}`;
+      try {
+        if (!cache[k]) {
+          const res = await fetch(apiBase() + `/api/blog/post/${k.replace("/", "/naver_img/")}`, { headers: authHeaders() });
+          if (!res.ok) { im.remove(); continue; }
+          cache[k] = URL.createObjectURL(await res.blob());
+        }
+        im.src = cache[k];
+      } catch (e) { im.remove(); }
+    }
+  }
+  function nvPub(p) {
+    const n = p.naver_full, e = n.ego || {}, on = egoOn(p);
+    if (n.posted || !(B.v && B.v.cfg.naver_auto)) return "";
+    if (e.state === "running") return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${pill("작업 중", "go")}</div><p class="bl-sub"><span class="bl-dot"></span>노트북 Ego Lite가 네이버 글쓰기에 채우는 중이에요(1~2분)</p></div>`;
+    if (n.want) return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${pill("승인됨 · 대기", "go")}</div><p class="bl-sub">${esc(p.naver_wait || "곧 올려요")}</p>
+      <div class="bl-row"><button type="button" class="bl-btn" data-ncancel>대기 취소</button></div></div>`;
+    return `<div class="bl-egobox"><div class="bl-chh"><b>네이버 발행</b>${e.state === "dry" ? pill("직전까지 확인함", "done") : e.state === "publish_unknown" ? pill("확인 필요", "bad") : ""}</div>
+      <p class="bl-sub">${e.msg && ["dry", "publish_unknown", "fail", "filled", "login"].includes(e.state) ? esc(e.msg) : `누르면 노트북의 Ego Lite가 카테고리·태그·그림까지 넣어 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.`}</p>
+      <div class="bl-row"><button type="button" class="bl-btn main" data-npub ${(n.warn || []).length ? "disabled" : ""}>네이버에 발행</button>
+        <button type="button" class="bl-btn" data-ndry ${on ? "" : "disabled"}>올리기 직전까지만 해 보기</button>
+        ${e.shot ? `<button type="button" class="bl-btn" data-nshot>채운 화면 보기</button>` : ""}</div></div>`;
+  }
+
   // ---------- Ego Lite ----------
   const egoOn = (p) => !!(p && p.ego && p.ego.on && p.ego.ready);
   function egoNaver(p) {
     const e = p.naver_full.ego || {}, on = egoOn(p);
-    const S = { running: ["채우는 중", "go"], saved: ["임시저장됨", "done"], filled: ["채움 · 저장 전", "wait"], login: ["네이버 로그인 필요", "bad"], fail: ["실패", "bad"] };
+    const S = { saved: ["임시저장됨", "done"], filled: ["채움 · 저장 전", "wait"], login: ["네이버 로그인 필요", "bad"], fail: ["실패", "bad"] };
     const [lb, cl] = S[e.state] || [];
     if (p.naver_full.posted) return "";
     return `<div class="bl-egobox">
-      <div class="bl-chh"><b>Ego Lite로 임시저장</b>${lb ? pill(lb, cl) : ""}</div>
+      <div class="bl-chh"><b>임시저장만 하기</b>${lb ? pill(lb, cl) : ""}</div>
       <p class="bl-sub">${e.state === "running" ? `<span class="bl-dot"></span>노트북 Ego Lite가 네이버 글쓰기에 제목·본문·태그를 채우는 중이에요`
         : e.msg ? esc(e.msg) : on ? "내 네이버 로그인으로 글쓰기 화면에 채우고 '저장'까지 눌러요. 발행은 네이버 블로그 앱의 임시저장 글에서 직접 해요" : p.ego && !p.ego.installed ? "노트북에 Ego Lite를 깔면 이 단계를 대신해 줘요(채널 탭)" : `Ego Lite와 아직 연결되지 않았어요${p.ego && p.ego.msg ? `: ${esc(p.ego.msg)}` : ""}. 켜 둔 상태면 '연결 확인'을 눌러 주세요`}</p>
       <div class="bl-row">${e.state !== "running" ? `<button type="button" class="bl-btn ${on ? "main" : ""}" data-negov ${on ? "" : "disabled"}>${e.state ? "다시 채우기" : "임시저장 맡기기"}</button>` : ""}
@@ -196,12 +238,14 @@
       <p class="bl-sub">노트북의 에이전트 브라우저예요. 내 크롬 로그인을 그대로 쓰고, 따로 떨어진 공간에서 일해서 내 탭을 건드리지 않아요. 켜 두면 블로그가 기본으로 이렇게 써요.</p>
       <ul class="bl-uses">
         <li><b>출처 다시 확인</b><span>자동 접속을 막아 안 열린 출처를 실제 브라우저로 열어 값 대조</span></li>
-        <li><b>네이버 임시저장</b><span>네이버판을 내 로그인으로 글쓰기에 채우고 저장까지. 발행은 앱에서 한 번</span></li>
+        <li><b>네이버 발행</b><span>승인한 글을 내 로그인으로 글쓰기에 채우고 카테고리·태그·그림을 넣어 발행</span></li>
         <li><b>구글 로그인 띄우기</b><span>원본 블로그 연결 때 휴대폰에서 눌러도 노트북에 동의 화면이 떠요</span></li>
       </ul>
       ${e.ready ? "" : `<p class="bl-err">${esc(e.msg || "")}</p>`}
       <label class="bl-sw"><input type="checkbox" data-cfg="ego" ${c.ego ? "checked" : ""}><span>Ego Lite 쓰기(기본)</span></label>
-      <label class="bl-sw"><input type="checkbox" data-cfg="ego_naver" ${c.ego_naver ? "checked" : ""}><span>네이버판을 받으면 바로 임시저장</span></label>
+      <label class="bl-sw"><input type="checkbox" data-cfg="naver_auto" ${c.naver_auto ? "checked" : ""}><span>승인한 글을 네이버에 발행까지(하루 ${c.naver_cap}개, ${c.naver_gap_min}분 간격)</span></label>
+      <p class="bl-sub">글마다 내가 승인해야만 올라가요. 네이버는 허락 없는 자동화로 기계적인 글을 반복해 올리면 이용을 제한할 수 있어서, 상한을 낮게 두고 승인 단계를 없애지 않았어요.${v.naver && v.naver.subs.length ? ` 만든 하위 카테고리: ${esc(v.naver.subs.join(", "))}` : ""}</p>
+      <label class="bl-sw"><input type="checkbox" data-cfg="ego_naver" ${c.ego_naver ? "checked" : ""}><span>발행을 끄면: 네이버판을 받을 때 임시저장까지</span></label>
       <div class="bl-row"><button type="button" class="bl-btn" data-egotest>연결 확인</button>${e.installed ? "" : `<a class="bl-btn main" href="${esc(e.download || "https://lite.ego.app/")}" target="_blank" rel="noopener">설치 파일 받기</a>`}</div>
       ${e.installed ? "" : `<p class="bl-sub">노트북에서 설치 → 처음 실행 때 크롬 자료 가져오기 → 끝나면 '연결 확인'. 네이버·구글에는 Ego Lite 안에서 한 번 로그인돼 있어야 해요.</p>`}</section>`;
   }
@@ -293,8 +337,10 @@
     clearTimeout(B.pollT);
     if (B.sub === "post") {
       host.innerHTML = detail(B.post);
-      const busy = ((B.post.naver_full || {}).ego || {}).state === "running" || ((B.post.research || {}).ego || {}).state === "running";
-      if (busy) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 4000);
+      nvImgs();
+      const nvf = B.post.naver_full || {};
+      const busy = (nvf.ego || {}).state === "running" || (nvf.want && !nvf.posted) || ((B.post.research || {}).ego || {}).state === "running";
+      if (busy) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
       return;
     }
     if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
@@ -367,6 +413,11 @@
       if (k === "tags") return copyText((n.tags || []).join(" "), "태그를 복사했어요");
       return copyRich(B.post.naver_html, B.post.naver_text, "본문을 서식째 복사했어요. 스마트에디터에 붙여 넣어 주세요");
     }
+    if ((b = t("[data-npub]"))) {
+      if (!confirm("이 글을 네이버 블로그에 발행할까요? 발행하면 바로 공개돼요.")) return;
+      b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_publish`)); toast(r.msg); return; }
+    if ((b = t("[data-ndry]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_dry`)); toast(r.msg); return; }
+    if ((b = t("[data-ncancel]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_cancel`), "대기를 취소했어요"); return; }
     if ((b = t("[data-negov]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_ego`)); toast(r.msg); return; }
     if ((b = t("[data-nshot]"))) {
       const res = await fetch(apiBase() + `/api/blog/post/${B.post.id}/naver_shot?t=${Date.now()}`, { headers: authHeaders() });

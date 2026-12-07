@@ -121,10 +121,41 @@ def checklist(path, title, items):
     return path
 
 
+def table(path, title, rows):
+    """한눈에 보기 카드: 항목 · 내용 표(원본 글의 핵심 표에서)."""
+    F = _fonts()
+    rows = [(str(r[0]), str(r[1])) for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0] and r[1]][:7]
+    if not F or len(rows) < 2:
+        return None
+    from PIL import Image, ImageDraw
+    fk, fv = F(30, True), F(30)
+    tmp = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    kw = min(330, max(170, int(max(tmp.textlength(_plain(k), font=fk) for k, _ in rows)) + 56))
+    lines = [(_wrap(tmp, _plain(k), fk, kw - 48, 2), _wrap(tmp, _plain(v), fv, W - PAD * 2 - kw - 48, 3)) for k, v in rows]
+    hs = [max(len(a), len(b)) * 42 + 34 for a, b in lines]
+    h = max(H, 150 + sum(hs) + 50)
+    im = Image.new("RGB", (W, h), "#F3F7F6")
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, W, 116], fill=BG)
+    d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
+    y = 150
+    for (ka, va), rh in zip(lines, hs):
+        d.rectangle([PAD, y, PAD + kw, y + rh - 6], fill="#DCEBE8")
+        d.rectangle([PAD + kw, y, W - PAD, y + rh - 6], fill="#FFFFFF")
+        for i, ln in enumerate(ka):
+            d.text((PAD + 24, y + 14 + i * 42), ln, font=fk, fill="#0E3B43")
+        for i, ln in enumerate(va):
+            d.text((PAD + kw + 24, y + 14 + i * 42), ln, font=fv, fill="#17313A")
+        y += rh
+    im.save(path, "PNG", optimize=True)
+    return path
+
+
 def photos(http, key, category, out_dir, prefix, n=2, seed=0):
     """Pixabay에서 갈래에 맞는 가로 사진 n장을 받아 저장한다. 키가 없거나 실패하면 []."""
-    if not key or n <= 0:
-        return []
+    have = [f for f in (os.path.join(out_dir, f"{prefix}-photo{i + 1}.jpg") for i in range(n)) if os.path.isfile(f)]
+    if have or not key or n <= 0:
+        return have
     q = PHOTO_Q.get(category or "other", PHOTO_Q["other"])
     try:
         r = http("GET", "https://pixabay.com/api/", params={"key": key, "q": q, "image_type": "photo", "orientation": "horizontal",

@@ -1696,10 +1696,21 @@ def create_app(rt, updater=None):
                 "rewrite": lambda: rt.blog.request_rewrite(pid, d.get("instruction", "")), "naver": lambda: rt.blog.request_naver(pid),
                 "naver_done": lambda: rt.blog.naver_done(pid, d.get("url", "")), "republish": lambda: rt.blog.republish(pid),
                 "threads": lambda: rt.blog.post_threads(pid, d.get("text")), "naver_ego": lambda: rt.blog.naver_ego(pid),
+                "naver_publish": lambda: rt.blog.naver_want(pid), "naver_dry": lambda: rt.blog.naver_want(pid, dry=True), "naver_cancel": lambda: rt.blog.naver_cancel(pid),
                 "recheck": lambda: {"ok": bool(rt.blog.ego_recheck(pid))}, "mark": lambda: rt.blog.mark_channel(pid, d.get("ch"), d.get("done", True))}
         if act not in acts:
             return jsonify(error="없는 주소예요"), 404
         return _blog(acts[act])
+
+    @app.get("/api/blog/post/<int:pid>/naver_img/<name>")
+    def blog_naver_img(pid, name):
+        try:
+            f = rt.blog.naver_img(pid, name)
+        except ValueError as e:
+            return jsonify(error=str(e)), 404
+        if not os.path.isfile(f):
+            return jsonify(error="없는 그림이에요"), 404
+        return send_from_directory(os.path.dirname(f), os.path.basename(f), max_age=3600)
 
     @app.get("/api/blog/post/<int:pid>/naver_shot")
     def blog_naver_shot(pid):

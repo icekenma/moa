@@ -116,10 +116,18 @@ def document(title, body, desc=""):
 _NV_GAP = "<p><br></p>"
 
 
-def _nv(text, size=16, color="", bold=False):
-    st = f"font-size:{size}px;" + (f"color:{color};" if color else "")
+def _nv(text, size=16, color="#222222", bold=False):
+    # 색·굵기를 줄마다 직접 준다: 안 주면 바로 앞 소제목의 초록·굵게가 다음 문단에 묻어난다(2026-12-07 실제 화면)
+    st = f"font-size:{size}px;color:{color};font-weight:{700 if bold else 400};"
     body = f"<b>{text}</b>" if bold else text
     return f'<p style="line-height:1.8"><span style="{st}">{body}</span></p>'
+
+
+def _nv_outro(n, url):
+    o = str(n.get("outro") or "").strip()
+    if not url and "원문" in o:              # 붙일 원문 주소가 없으면 '원문에서 확인' 문장은 뺀다
+        o = ""
+    return o or ("자세한 신청 순서와 출처는 원문에서 확인하세요" if url else "")
 
 
 def naver_parts(n, url):
@@ -139,7 +147,10 @@ def naver_parts(n, url):
         hs += [_NV_GAP, _NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP]
         hs += [_nv("☑ " + t(x)) for x in n["checklist"]]
         ts += ["", f"■ {plain(title)}", *[f"✓ {plain(x)}" for x in n["checklist"]]]
-    outro = n.get("outro") or ("자세한 신청 순서와 출처는 원문에서 확인하세요" if url else "")
+    fh, ft = _nv_faq(n)
+    hs += fh
+    ts += ft
+    outro = _nv_outro(n, url)
     if outro:
         hs += [_NV_GAP, _nv(t(outro))]
         ts += ["", plain(outro)]
@@ -151,8 +162,20 @@ def naver_parts(n, url):
     return "".join(hs), "\n".join(ts).strip()
 
 
-def naver_blocks(n, url, cover=None, check=None, photos=(), tags=""):
-    """네이버 글쓰기에 차례로 넣을 조각: {"html","text"} 또는 {"img": 경로}. 대표 카드 → 요약 → 구역(사이사이 사진) → 체크리스트 카드 → 맺음."""
+def _nv_faq(n):
+    faq = [x for x in (n.get("faq") or []) if isinstance(x, dict) and x.get("q") and x.get("a")][:4]
+    if not faq:
+        return [], []
+    hs, ts = [_NV_GAP, _NV_GAP, _nv("▌ 자주 묻는 질문", 24, "#00a86b", True), _NV_GAP], ["", "■ 자주 묻는 질문"]
+    for x in faq:
+        hs += [_nv("Q. " + t(x["q"]), 17, "#0E3B43", True), _nv("A. " + t(x["a"])), _NV_GAP]
+        ts += ["Q. " + plain(x["q"]), "A. " + plain(x["a"]), ""]
+    return hs[:-1], ts[:-1]
+
+
+def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None):
+    """네이버 글쓰기에 차례로 넣을 조각: {"html","text"} 또는 {"img": 경로}.
+    대표 카드 → 요약 → (한눈에 보기 표 카드) → 구역(사이사이 사진) → 체크리스트 카드 → 자주 묻는 질문 → 맺음."""
     out, ph = [], list(photos)
 
     def txt(hs, ts):
@@ -160,12 +183,14 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags=""):
             out.append({"html": "".join(hs), "text": "\n".join(ts)})
     if cover:
         out.append({"img": cover})
-    txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])], [plain(x) for x in n.get("intro", [])])
+    txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])] + [_NV_GAP], [plain(x) for x in n.get("intro", [])])
+    if table:
+        out.append({"img": table})
     secs = n.get("sections", [])
     for i, s in enumerate(secs):
         if i and ph and (i % 2 == 1 or len(secs) <= 2):      # 구역 두 개마다(짧은 글은 구역마다) 사진 한 장
             out.append({"img": ph.pop(0)})
-        txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [_nv(t(x)) for x in s.get("lines", [])],
+        txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [_nv(t(x)) for x in s.get("lines", [])] + [_NV_GAP],
             ["", "■ " + plain(s.get("heading", ""))] + [plain(x) for x in s.get("lines", [])])
     if n.get("checklist"):
         title = n.get("checklist_title") or "체크리스트"
@@ -174,8 +199,8 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags=""):
             out.append({"img": check})
         else:
             txt([_nv("☑ " + t(x)) for x in n["checklist"]], ["✓ " + plain(x) for x in n["checklist"]])
-    hs, ts = [], []
-    outro = n.get("outro") or ("자세한 신청 순서와 출처는 원문에서 확인하세요" if url else "")
+    hs, ts = _nv_faq(n)
+    outro = _nv_outro(n, url)
     if outro:
         hs += [_NV_GAP, _nv(t(outro))]
         ts += ["", plain(outro)]
@@ -185,7 +210,7 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags=""):
     hs += [_NV_GAP, _nv(escape(DISCLOSURE), 13, "#8a8f98")]
     ts += ["", DISCLOSURE]
     if tags:
-        hs += [_NV_GAP, f'<p><span style="font-size:15px">{escape(tags)}</span></p>']
+        hs += [_NV_GAP, f'<p><span style="font-size:15px;color:#222222;font-weight:400">{escape(tags)}</span></p>']
         ts += ["", tags]
     txt(hs, ts)
     return out

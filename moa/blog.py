@@ -4,7 +4,9 @@
 - AI API를 부르지 않는다(우석World AI 스위치와 상관없이 비용 0). 앱은 '요청문'을 만들고, 사용자가 대화창 답을 붙여 넣는다.
 - 하루 흐름: 수집(자동, 설정 시각) → 선별 요청 1번 → 고른 이슈마다 글 작성 요청 1번 → 검수 → 승인 → 발행(하루 상한·간격).
 - 안전장치: 사람 승인, 하루 발행 상한·간격, 답의 출처 주소를 실제로 열어 값 대조, 근거 없는 숫자·베끼기·과장·지어낸 경험담·주제 중복 검사.
-- 네이버 블로그는 공식 글쓰기 통로가 없고 허락 없는 자동 게시를 운영정책이 막으므로 자동으로 올리지 않는다(네이버판 원고 + 사람이 붙여넣기).
+- 네이버 블로그(v5.87~): 공식 글쓰기 통로가 없어 Ego Lite(내 로그인의 실제 브라우저)로 올린다. 사용자가 '휴대폰 승인만으로 발행'을 요청했다(2026-12-07).
+  글 하나하나를 사람이 승인해야만 발행하고(승인 없는 자동 발행 금지), 하루 상한(naver_cap)·간격(naver_gap_min)을 둔다.
+  네이버 운영정책은 허락 없는 자동화 수단으로 기계적인 글을 반복해 올리는 것을 이용제한 사유로 든다 → 상한을 늘리거나 승인 단계를 없애지 않는다.
 - Ego Lite(노트북의 에이전트 브라우저)가 있으면 기본으로 쓴다: 자동 접속을 막는 출처 페이지를 실제 브라우저로 다시 확인,
   네이버판을 내 로그인으로 블로그 글쓰기 화면에 채워 '임시저장'까지(발행 버튼은 사람이, 휴대폰 네이버 블로그 앱에서도 됨),
   구글 로그인(원본 블로그 연결) 화면을 노트북에 바로 띄우기. Ego Lite가 없거나 꺼져 있으면 예전처럼 동작한다.
@@ -60,10 +62,14 @@ DEFAULTS = {
     "threads_auto": False,      # 원본 발행 뒤 쓰레드에 요약 자동 게시
     "ego": True,                # Ego Lite가 있으면 기본으로 쓴다(출처 재확인·네이버 임시저장·구글 로그인 띄우기)
     "ego_naver": True,          # 네이버판을 받으면 Ego Lite로 네이버 블로그에 바로 임시저장
+    "naver_auto": True,         # 글을 승인하면 네이버판을 Ego Lite로 발행까지(끄면 임시저장까지만)
+    "naver_cap": 3,             # 네이버 하루 발행 상한
+    "naver_gap_min": 30,        # 네이버 발행 사이 최소 간격(분)
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
-CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72)}
+CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72),
+        "naver_cap": (1, 4), "naver_gap_min": (20, 240)}
 
 # 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
 CHECKS = [
@@ -224,6 +230,11 @@ NAVER_MENU = (
     ("생활 이슈", 14, ("transport", "weather", "travel", "other")),
 )
 
+# 글이 쌓이면 나누는 하위 카테고리: 글 갈래 → 이름. 그 갈래로 네이버에 올린 글이 SUB_MIN개가 되면 상위 아래에 만들고, 그 뒤 글은 거기로 간다
+NAVER_SUBS = {"tax": "세금·연말정산", "welfare": "지원금·복지", "policy": "정책·제도", "finance": "금융·카드", "telecom": "통신비",
+              "housing": "주거·부동산", "tech": "IT 기기", "consumer": "쇼핑·소비", "transport": "교통", "weather": "날씨", "travel": "여행"}
+SUB_MIN = 3
+
 class Blog:
     def __init__(self, rt, data_dir=None, http=None):
         self.rt = rt
@@ -268,7 +279,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -563,9 +574,19 @@ class Blog:
                          self._html(c, res, iss["keyword"]), json.dumps(res, ensure_ascii=False), json.dumps(chk, ensure_ascii=False),
                          chk["level"], iss["score"], "pending", _iso(), _iso()))
         self.db.x("UPDATE bl_issues SET status='drafted' WHERE id=?", (iss["id"],))
-        ego = ""
+        nvmsg = ""
+        if isinstance(data.get("naver"), dict):          # 네이버판을 같이 받았으면(v5.87~) 붙여 넣기 한 번이 준다
+            try:
+                nv = self._naver_from(data["naver"], c, res)
+                self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+                nvmsg = " · 네이버판도 받음" + (f"(확인할 숫자 {', '.join(nv['warn'])})" if nv["warn"] else "")
+            except ValueError as e:
+                nvmsg = f" · 네이버판은 못 씀({e})"
+        self.notify(f"글이 준비됐어요: {c['title']}. 확인하고 승인하면 {'네이버에 발행돼요' if nvmsg.startswith(' · 네이버판도') and self.cfg()['naver_auto'] else '발행돼요'}",
+                    "블로그 · 승인 대기", key=f"blog:ready:{pid}", link=f"#blog/post?id={pid}")
+        ego = nvmsg
         if self._ego_use() and self.ego_recheck(pid):
-            ego = " · 안 열린 출처는 Ego Lite로 다시 확인 중"
+            ego += " · 안 열린 출처는 Ego Lite로 다시 확인 중"
         return f"글 #{pid} 만들었어요(검수 {({'pass': '통과', 'warn': '확인 필요', 'fail': '실패'})[chk['level']]}){ego}", {"post": pid}
 
     def _html(self, c, res, keyword):
@@ -612,24 +633,31 @@ class Blog:
         prompt = PR.NAVER.format(post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]), original=p["content"])
         return {"ask": self._ask("naver", prompt, p["id"])}
 
+    def _naver_from(self, n, c, res):
+        """답의 naver 항목을 검사해 저장할 모양으로. 문제가 있으면 ValueError."""
+        if not isinstance(n, dict) or not n.get("title") or not n.get("sections"):
+            raise ValueError("naver 항목(title·sections)이 없어요")
+        secs = [{"heading": str(x.get("heading", "")), "lines": [str(y) for y in _list(x.get("lines"))]} for x in n["sections"] if isinstance(x, dict)]
+        faq = [{"q": str(x.get("q", "")), "a": str(x.get("a", ""))} for x in _list(n.get("faq"), 4) if isinstance(x, dict) and x.get("q") and x.get("a")]
+        full = " ".join([str(n.get("title", "")), *map(str, _list(n.get("intro"))), *[" ".join(x["lines"]) for x in secs], *[f"{x['q']} {x['a']}" for x in faq]])
+        if similar(n["title"], c["title"]) >= 0.85:
+            raise ValueError("네이버판 제목이 원본과 거의 같아요. '제목을 원본과 다르게'라고 다시 요청해 주세요")
+        return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
+                "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
+                "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 10)],
+                "warn": self._num_warn(full, res), "made": _iso(), "posted": None}
+
     def _answer_naver(self, a, data):
         p = self.post_row(a["ref"])
         n = data.get("naver") if isinstance(data, dict) and "naver" in data else data
-        if not isinstance(n, dict) or not n.get("title") or not n.get("sections"):
-            raise ValueError("naver 항목(title·sections)이 없어요")
-        c = json.loads(p["content"])
-        full = " ".join([n.get("title", ""), *map(str, n.get("intro", [])), *[" ".join(map(str, s.get("lines", []))) for s in n["sections"] if isinstance(s, dict)]])
-        if similar(n["title"], c["title"]) >= 0.85:
-            raise ValueError("네이버판 제목이 원본과 거의 같아요. '제목을 원본과 다르게'라고 다시 요청해 주세요")
-        res = json.loads(p["research"])
-        warn = self._num_warn(full, res)
-        nv = {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)],
-              "sections": [{"heading": str(s.get("heading", "")), "lines": [str(x) for x in _list(s.get("lines"))]} for s in n["sections"] if isinstance(s, dict)],
-              "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)],
-              "outro": str(n.get("outro") or ""), "tags": [str(x) for x in _list(n.get("tags"), 10)], "warn": warn, "made": _iso(), "posted": None}
+        nv = self._naver_from(n, json.loads(p["content"]), json.loads(p["research"]))
+        warn = nv["warn"]
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
         auto = ""
-        if self.cfg()["ego_naver"] and not warn and self._ego_use():
+        if p["status"] == "published" and self.cfg()["naver_auto"] and not warn:
+            auto = " · 글 화면에서 '네이버에 발행'을 누르면 올라가요"
+            self.notify(f"네이버판이 준비됐어요: {nv['title']}. 확인하고 '네이버에 발행'을 눌러 주세요", "블로그 · 네이버", key=f"blog:nvready:{p['id']}", link=f"#blog/post?id={p['id']}")
+        elif self.cfg()["ego_naver"] and not warn and self._ego_use() and p["status"] == "published":
             try:
                 self.naver_ego(p["id"])
                 auto = " · Ego Lite가 네이버에 임시저장하는 중"
@@ -709,16 +737,58 @@ class Blog:
         except Exception as e:
             raise ValueError(f"Ego Lite 작업 실패: {e}")
 
+    def _post_cat(self, p):
+        return (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
+
+    def naver_cat(self, pid):
+        """이 글이 들어갈 네이버 카테고리: (번호, 이름, 상위 이름). 하위 카테고리가 만들어져 있으면 그쪽. 번호를 모르면 (None, 이름, 상위)."""
+        nb = self.db.get_setting("blog_naver") or {}
+        key = self._post_cat(self.post_row(pid))
+        top = next((n for n, _, keys in NAVER_MENU if key in keys), NAVER_MENU[-1][0])
+        sub = NAVER_SUBS.get(key)
+        if sub and (nb.get("subs") or {}).get(sub):
+            return nb["subs"][sub], sub, top
+        return (nb.get("cats") or {}).get(top), top, top
+
     def naver_write_url(self, pid):
         """이 글의 갈래에 맞는 네이버 카테고리로 글쓰기 주소를 만든다(카테고리 번호를 모르면 None → 기본 글쓰기)."""
         nb = self.db.get_setting("blog_naver") or {}
-        if not nb.get("blog") or not nb.get("cats"):
-            return None, None
-        p = self.post_row(pid)
-        cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
-        name = next((n for n, _, keys in NAVER_MENU if cat in keys), NAVER_MENU[-1][0])
-        no = nb["cats"].get(name)
-        return (f"https://blog.naver.com/{nb['blog']}/postwrite?categoryNo={int(no)}", name) if no else (None, None)
+        no, name, _ = self.naver_cat(pid)
+        return (f"https://blog.naver.com/{nb['blog']}/postwrite?categoryNo={int(no)}", name) if no and nb.get("blog") else (None, None)
+
+    def naver_sub_due(self, pid):
+        """이 글까지 치면 그 갈래 글이 SUB_MIN개가 되는데 하위 카테고리가 아직 없으면 (상위, 하위 이름, 주제 번호). 아니면 None."""
+        nb = self.db.get_setting("blog_naver") or {}
+        key = self._post_cat(self.post_row(pid))
+        sub = NAVER_SUBS.get(key)
+        if not sub or not nb.get("blog") or (nb.get("subs") or {}).get(sub):
+            return None
+        n = sum(1 for r in self.db.q("SELECT p.id, p.naver, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.naver IS NOT NULL")
+                if (r["category"] or "other") == key and (r["id"] == int(pid) or (json.loads(r["naver"] or "{}") or {}).get("posted")))
+        if n < SUB_MIN:
+            return None
+        top, seq = next(((nm, q) for nm, q, keys in NAVER_MENU if key in keys), (NAVER_MENU[-1][0], NAVER_MENU[-1][1]))
+        return top, sub, seq
+
+    def _naver_sub_make(self, pid):
+        """필요하면 하위 카테고리를 만든다(Ego 작업 안에서 부른다). 실패해도 글은 상위 카테고리로 올라간다."""
+        due = self.naver_sub_due(pid)
+        if not due:
+            return None
+        top, sub, seq = due
+        nb = self.db.get_setting("blog_naver") or {}
+        try:
+            r = self.ego.naver_subcat(nb["blog"], top, sub, seq)
+            no = next((x["no"] for x in r.get("nos", []) if x["name"] == sub), None)
+            if r.get("state") == "done" and no:
+                nb.setdefault("subs", {})[sub] = no
+                self.db.set_setting("blog_naver", nb)
+                self.notify(f"'{top}' 아래에 '{sub}' 카테고리를 만들었어요. 이 갈래 글이 {SUB_MIN}개가 돼서 나눴어요", "블로그 · 네이버", key=f"blog:sub:{sub}")
+                return sub
+            self.db.log("system", "error", f"블로그 하위 카테고리 못 만듦: {sub} {r.get('state')} {r.get('log')}", _iso())
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 하위 카테고리 실패: {sub} {e}", _iso())
+        return None
 
     def ego_test(self):
         st = self.ego.status(fresh=True)
@@ -766,18 +836,27 @@ class Blog:
     def naver_shot(self, pid):
         return os.path.join(self.ego.dir, f"naver-{int(pid)}.png")
 
-    def naver_ego(self, pid):
-        """네이버판을 Ego Lite로 네이버 블로그 글쓰기에 채우고 '저장'(임시저장)까지. 발행은 사람이 한다(네이버 운영정책)."""
+    def _naver_ready(self, pid):
         p = self.post_row(pid)
         nv = json.loads(p["naver"] or "null")
         if not nv:
             raise ValueError("네이버판이 아직 없어요")
         if (nv.get("ego") or {}).get("state") == "running":
-            return {"msg": "이미 Ego Lite가 채우는 중이에요"}
+            raise ValueError("이미 Ego Lite가 작업하는 중이에요")
         if not self.cfg()["ego"]:
             raise ValueError("채널 › Ego Lite에서 켜 주세요")
         if not self.ego.ready():
             raise ValueError("노트북의 Ego Lite를 켜 주세요(채널 › Ego Lite에서 확인)")
+        return p, nv
+
+    def naver_ego(self, pid):
+        """네이버판을 Ego Lite로 네이버 블로그 글쓰기에 채우고 '저장'(임시저장)까지."""
+        try:
+            p, nv = self._naver_ready(pid)
+        except ValueError as e:
+            if "이미" in str(e):
+                return {"msg": str(e)}
+            raise
         html, text = R.naver_parts(nv, p["url"])
         tags = " ".join("#" + re.sub(r"\s+", "", x) for x in nv.get("tags", []) if x)
         if tags:                     # 본문의 #단어는 네이버가 태그로 바꿔 준다
@@ -802,22 +881,137 @@ class Blog:
         self.ego.job(work)
         return {"msg": "Ego Lite가 네이버 글쓰기에 채우는 중이에요(1분쯤). 끝나면 알림이 와요"}
 
+    # ---------- 네이버 발행(v5.87): 사용자가 승인한 글만, 하루 상한·간격 ----------
+    def naver_today(self):
+        day = _now().strftime("%Y-%m-%d")
+        return sum(1 for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'") if str((json.loads(r["naver"]) or {}).get("posted") or "").startswith(day))
+
+    def _naver_last(self):
+        ts = [str((json.loads(r["naver"]) or {}).get("posted") or "") for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'")]
+        return max([t for t in ts if t], default="")
+
+    def naver_want(self, pid, dry=False):
+        """사용자가 '네이버에 발행'을 눌렀다(승인). 줄을 세우고, 지금 올릴 수 있으면 바로 시작한다."""
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null")
+        if not nv:
+            raise ValueError("네이버판이 아직 없어요")
+        if nv.get("posted") and not dry:
+            raise ValueError("이미 네이버에 올린 글이에요")
+        if nv.get("warn") and not dry:
+            raise ValueError(f"근거를 확인할 숫자가 있어요({', '.join(nv['warn'])}). 다시 쓰기를 요청하거나 직접 고쳐 올려 주세요")
+        if not (self.db.get_setting("blog_naver") or {}).get("blog"):
+            raise ValueError("네이버 블로그 아이디를 아직 몰라요. 채널 탭에서 '네이버 메뉴 맞추기'를 한 번 해 주세요")
+        if dry:
+            self._naver_ready(pid)
+            self._naver_run(pid, dry=True)
+            return {"msg": "발행 직전까지만 해 보는 중이에요(1~2분). 끝나면 '채운 화면 보기'로 확인해요"}
+        nv["want"] = _iso()
+        self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        why = self.naver_due()
+        return {"msg": "네이버에 올리는 중이에요(1~2분). 끝나면 알림이 와요" if why is True else f"승인했어요. {why}"}
+
+    def naver_cancel(self, pid):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        nv.pop("want", None)
+        self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        return {"ok": True}
+
+    def naver_due(self):
+        """승인받고 기다리는 네이버 글 하나를 올린다(상한·간격·Ego 상태를 지켜서). True=시작함, 아니면 기다리는 이유(글자) 또는 None."""
+        rows = [(r, json.loads(r["naver"])) for r in self.db.q("SELECT * FROM bl_posts WHERE naver LIKE '%\"want\"%' ORDER BY id")]
+        rows = [(r, nv) for r, nv in rows if nv.get("want") and not nv.get("posted")]
+        if not rows:
+            return None
+        if any((json.loads(r["naver"] or "{}").get("ego") or {}).get("state") == "running" for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%running%'")):
+            return "앞 글을 올리는 중이라 이어서 올려요"
+        c = self.cfg()
+        if self.naver_today() >= int(c["naver_cap"]):
+            return f"오늘 네이버 상한({c['naver_cap']}개)이라 내일 올려요"
+        last = self._naver_last()
+        if last:
+            left = int(c["naver_gap_min"]) - int((_now() - datetime.fromisoformat(last)).total_seconds() // 60)
+            if left > 0:
+                return f"앞 글과 간격을 두려고 {left}분 뒤에 올려요"
+        if not (c["ego"] and self.ego.ready()):
+            return "노트북의 Ego Lite가 켜지면 올려요"
+        r, nv = sorted(rows, key=lambda x: x[1]["want"])[0]
+        self._naver_run(r["id"])
+        return True
+
+    def _naver_run(self, pid, dry=False):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"])
+        self._naver_state(pid, {"state": "running", "at": _iso(), "pub": True})
+        shot = self.naver_shot(pid)
+        os.makedirs(self.ego.dir, exist_ok=True)
+        blog = (self.db.get_setting("blog_naver") or {}).get("blog")
+
+        def work():
+            try:
+                if not dry:
+                    self._naver_sub_make(pid)                      # 글이 쌓였으면 하위 카테고리를 먼저 만든다
+                no, cname, _ = self.naver_cat(pid)
+                wurl, _n = self.naver_write_url(pid)
+                blocks = self.naver_blocks(pid, nv, p, "", cname)   # 태그는 발행 창의 태그 칸에 넣는다(본문에 #을 늘어놓지 않음)
+                html, text = R.naver_parts(nv, p["url"])
+                r = self.ego.naver_draft(nv["title"], text, html, shot, wurl, blocks,
+                                         {"cat": no, "tags": [x for x in nv.get("tags", []) if x][:10], "blog": blog, "dry": bool(dry)})
+                st = r.get("state") or "filled"
+                has_shot = bool(r.get("shot")) and os.path.exists(shot)
+                if st == "published":
+                    cur = json.loads(self.post_row(pid)["naver"])
+                    cur.update({"posted": _iso(), "url": r.get("post_url", ""), "cat": cname})
+                    cur.pop("want", None)
+                    cur["ego"] = {"state": "published", "at": _iso(), "msg": f"'{cname}' 카테고리로 네이버에 발행했어요(그림 {r.get('imgs', 0)}장)", "shot": has_shot}
+                    self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), _iso(), pid))
+                    self.notify(f"네이버에 올렸어요: {nv['title']}", "블로그 · 네이버 발행", key=f"blog:nvpub:{pid}", link=f"#blog/post?id={pid}")
+                    return
+                msg = {"dry": f"발행 직전까지 확인했어요: 카테고리 {cname}({'맞음' if str(r.get('cat')) == str(no) else '안 맞음'}) · 전체공개 {'예' if r.get('public') else '아니오'} · 태그 {r.get('tags', 0)}개 · 그림 {r.get('imgs', 0)}장. 올리지는 않았어요",
+                       "publish_unknown": "발행을 눌렀지만 올라갔는지 확인하지 못했어요. 네이버 블로그에서 확인하고, 올라갔으면 '올렸어요'를 눌러 주세요",
+                       "saved": "발행 창에서 막혀 임시저장만 했어요. 네이버 블로그의 임시저장 글에서 발행해 주세요",
+                       "login": "노트북 Ego Lite에서 네이버에 로그인해 주세요. 로그인하면 다시 올려요",
+                       "filled": "글쓰기 화면에 채웠지만 발행·저장을 못 했어요. 노트북 Ego Lite 화면에서 확인해 주세요"}.get(st, st)
+                if st != "login" and not dry:        # 같은 글을 두 번 올리지 않게: 확인이 안 되면 줄에서 빼고 사람이 본다
+                    cur = json.loads(self.post_row(pid)["naver"])
+                    cur.pop("want", None)
+                    self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), pid))
+                self._naver_state(pid, {"state": st, "at": _iso(), "msg": msg + (f" ({'; '.join(r.get('plog') or [])})" if r.get("plog") else ""), "shot": has_shot})
+                if not dry:
+                    self.notify(msg, "블로그 · 네이버", key=f"blog:nv:{pid}:{st}", link=f"#blog/post?id={pid}")
+            except Exception as e:
+                cur = json.loads(self.post_row(pid)["naver"])
+                cur.pop("want", None)
+                self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), pid))
+                self._naver_state(pid, {"state": "fail", "at": _iso(), "msg": f"Ego Lite 작업 실패: {e}"[:300]})
+                if not dry:
+                    self.notify(f"네이버 발행 실패: {e}"[:200], "블로그 · 네이버", key=f"blog:nv:{pid}:fail", link=f"#blog/post?id={pid}")
+        self.ego.job(work)
+
     def naver_blocks(self, pid, nv, p, tags, chip):
         """글쓰기에 넣을 조각(글·그림). 그림: 직접 그린 카드 2장 + (키가 있으면) 무료 사진. 그림을 못 만들면 글만."""
         from . import blog_cards as BC
         d = os.path.join(self.ego.dir, "img")
-        cover = check = None
+        cover = check = table = None
         photos = []
         try:
             os.makedirs(d, exist_ok=True)
             pre = os.path.join(d, f"p{int(pid)}")
             cover = BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", []))
             check = BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or [])
+            rows = ((json.loads(p["content"] or "{}").get("key_table") or {}).get("rows")) or []
+            table = BC.table(pre + "-table.png", "한눈에 보기", rows)       # 원본 글의 핵심 표(출처 대조를 거친 값)
             cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category")
             photos = BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid))
         except Exception as e:
             self.db.log("system", "error", f"블로그 그림 만들기 실패: {e}", _iso())
-        return R.naver_blocks(nv, p["url"], cover, check, photos, tags)
+        return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table)
+
+    def naver_img(self, pid, name):
+        if not re.fullmatch(rf"p{int(pid)}-[a-z0-9]+\.(png|jpg)", str(name)):
+            raise ValueError("없는 그림이에요")
+        return os.path.join(self.ego.dir, "img", name)
 
     def set_pixabay(self, key):
         key = str(key or "").strip()
@@ -939,6 +1133,12 @@ class Blog:
         self.publish_due()
         p = self.post_row(pid)
         if p["status"] == "published":
+            nv = json.loads(p["naver"] or "null")
+            if nv and not nv.get("posted") and self.cfg()["naver_auto"]:      # 이 승인이 네이버 발행 승인이다
+                try:
+                    return {"msg": self.naver_want(pid)["msg"], "url": p["url"]}
+                except ValueError as e:
+                    return {"msg": f"승인했어요. 네이버는 못 올렸어요: {e}", "url": p["url"]}
             return {"msg": "발행했어요", "url": p["url"]}
         if p["status"] == "failed":
             raise ValueError(p["error"] or "발행하지 못했어요")
@@ -1206,6 +1406,10 @@ class Blog:
                 self.notify(f"{r['msg']}. 선별 요청을 대화창에 붙여 넣어 주세요", "블로그 · 오늘 이슈", key="blog:day:" + n.strftime("%Y-%m-%d"))
         self.expire()
         self.publish_due()
+        try:
+            self.naver_due()
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 네이버 발행 줄 오류: {e}", _iso())
         self._threads_refresh()
 
     # ---------- 화면 ----------
@@ -1222,7 +1426,7 @@ class Blog:
         return {"id": p["id"], "title": p["title"], "keyword": p["keyword"], "angle": p["angle"], "score": p["score"], "status": p["status"],
                 "level": p["level"], "flags": chk.get("flags", [])[:3], "nflags": len(chk.get("flags", [])), "bottom": c.get("bottom_line", [])[:3],
                 "created": p["created"], "approved": p["approved"], "published": p["published"], "url": p["url"], "target": p["target"],
-                "error": p["error"], "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state")}), "chan": json.loads(p["chan"] or "{}")}
+                "error": p["error"], "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn"))}), "chan": json.loads(p["chan"] or "{}")}
 
     def view(self):
         c = self.cfg()
@@ -1246,7 +1450,8 @@ class Blog:
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "today": self.published_today(), "next_slot": self.next_slot(),
-                "naver_next": naver_next, "checks": self.checklist(),
+                "naver_next": naver_next, "checks": self.checklist(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
+                                                                              "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogs": self.keys().get("blogs", []),
                          "threads": self.threads_ready(), "threads_user": th.get("user_id", ""), "threads_set": th.get("set"),
                          "ego": self.ego_status()}}
@@ -1259,11 +1464,27 @@ class Blog:
         res.pop("pages", None)
         nv = json.loads(p["naver"] or "null")
         nhtml, ntext = R.naver_parts(nv, p["url"]) if nv else ("", "")
+        nprev, ncat = [], None
+        if nv:                       # 네이버에 올라갈 모습 그대로(글·그림 차례)
+            ncat = dict(zip(("no", "name", "top"), self.naver_cat(pid)))
+            due = self.naver_sub_due(pid)
+            ncat["sub_new"] = due[1] if due else None
+            for b in self.naver_blocks(pid, nv, p, "", ncat["sub_new"] or ncat["name"]):
+                nprev.append({"img": os.path.basename(b["img"])} if b.get("img") else {"html": b["html"]})
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
-                    "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "ego": self.ego_status(),
+                    "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,
+                    "naver_wait": (self._naver_wait_why() if nv and nv.get("want") and not nv.get("posted") else None), "ego": self.ego_status(),
                     "asks": [a["kind"] for a in self.db.q("SELECT kind FROM bl_asks WHERE ref=? AND status='open' AND kind IN ('rewrite','naver')", (p["id"],))]})
         return out
+
+    def _naver_wait_why(self):
+        c = self.cfg()
+        if self.naver_today() >= int(c["naver_cap"]):
+            return f"오늘 네이버 상한({c['naver_cap']}개)이라 내일 올려요"
+        if not (c["ego"] and self.ego.ready()):
+            return "노트북의 Ego Lite가 켜지면 올려요"
+        return "순서가 되면 올려요(간격 " + str(c["naver_gap_min"]) + "분)"
 
     def issues(self, f="all"):
         where = {"accepted": "status IN ('accepted','drafting','drafted')", "rejected": "status='rejected'", "skipped": "status='skipped'",

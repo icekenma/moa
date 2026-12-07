@@ -116,8 +116,8 @@ def article_answer(iid, title="고유가 피해지원금 신청 방법과 대상
                                                       "sufficient": True}, "article": art}, ensure_ascii=False)
 
 
-def flow(rt):
-    """수집 → 선별 → 글 요청 → 글 답까지. (글 번호들)"""
+def flow(rt, naver=None):
+    """수집 → 선별 → 글 요청 → 글 답까지. (글 번호들) naver를 주면 첫 글 답에 네이버판을 같이 넣는다."""
     b = rt.blog
     r = b.collect()
     assert r["added"] >= 4 and r["ask"]
@@ -129,7 +129,12 @@ def flow(rt):
     out = []
     for i, a in enumerate(x for x in b.asks() if x["kind"] == "article"):
         title = "고유가 피해지원금 신청 방법과 대상, 지급일 총정리" if i == 0 else "전기요금 인상 적용일과 가구별 부담 정리"
-        out.append(b.answer(a["id"], article_answer(a["ref"], title))["post"])
+        ans = article_answer(a["ref"], title)
+        if naver and i == 0:
+            body = json.loads(ans.split("```json", 1)[1].split("```", 1)[0]) if "```" in ans else json.loads(ans)
+            body["naver"] = naver
+            ans = json.dumps(body, ensure_ascii=False)
+        out.append(b.answer(a["id"], ans)["post"])
     return out
 
 
@@ -311,6 +316,7 @@ def test_ego_lite_recheck_naver_draft_and_oauth(env, monkeypatch):
     r = json.loads(b.post_row(p1)["research"])
     assert r["ego"]["state"] == "done" and r["ego"]["fixed"] >= 1
     assert all(f["url_ok"] for f in r["facts"]) and any(f.get("by") == "ego" for f in r["facts"])
+    b.save_cfg({"naver_auto": False})          # 발행까지 맡기지 않을 때: 네이버판을 받으면 임시저장까지만
     b.approve(p1)
     ask = b.request_naver(p1)["ask"]
     nv = {"post_id": p1, "naver": {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
@@ -348,3 +354,69 @@ def test_naver_blocks_put_images_between_text(tmp_path):
     assert BC.photos(None, "", "tech", str(tmp_path), "p1") == []                              # 키가 없으면 사진은 건너뛴다
     plain = R.naver_blocks(nv, "", None, None, [], "")
     assert all("img" not in x for x in plain) and "☑ 신분증" in "".join(x["html"] for x in plain)
+
+
+
+def test_naver_publish_only_after_approval_with_caps_and_subcategory(env):
+    """네이버 발행(v5.87): 사람이 승인한 글만 Ego Lite로 발행. 하루 상한·간격, 확인 안 되면 줄에서 빼기, 글이 쌓이면 하위 카테고리."""
+    import moa.blog as BM
+    from datetime import timedelta as _td
+    rt, net = env
+    b = rt.blog
+    calls = []
+
+    def runner(js, timeout):
+        D = json.loads(js.split("const D = ", 1)[1].split(";\n", 1)[0])
+        if "naver blog subcategory" in js:
+            calls.append(("sub", D["parent"], D["name"]))
+            return "@@EGO@@" + json.dumps({"state": "done", "nos": [{"no": 31, "name": D["name"], "parent": 8}]})
+        if "naver blog draft" in js:
+            P = D["publish"]
+            calls.append(("draft", P["cat"], P["dry"], tuple(P["tags"]), sum(1 for x in D["blocks"] if x.get("img"))))
+            assert "#지원금" not in "".join(x.get("html", "") for x in D["blocks"])     # 태그는 발행 창 칸에만
+            if P["dry"]:
+                return "@@EGO@@" + json.dumps({"state": "dry", "cat": str(P["cat"]), "public": True, "tags": 1, "imgs": 2})
+            return "@@EGO@@" + json.dumps({"state": "published", "post_url": f"https://blog.naver.com/me/{9000 + len(calls)}", "imgs": 3})
+        return "@@EGO@@" + json.dumps({"state": "done", "pages": []})
+    b.ego.runner, b.ego.sync = runner, True
+    rt.db.set_setting("blog_naver", {"blog": "me", "cats": {n: 8 + i for i, (n, _, _) in enumerate(BM.NAVER_MENU)}})
+    nvj = {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
+           "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청"]}], "faq": [{"q": "언제부터?", "a": "15일부터"}], "tags": ["지원 금", "#신청"]}
+    p1, _ = flow(rt, naver=nvj)                                      # 글 답에 네이버판이 같이 온다(붙여 넣기 한 번)
+    d = b.detail(p1)
+    assert d["naver_full"]["tags"] == ["지원금", "신청"] and d["naver_full"]["faq"] and d["naver_prev"] and d["naver_cat"]["name"]
+    assert not calls                                                 # 승인 전에는 네이버에 아무것도 하지 않는다
+    assert "직전" in b.naver_want(p1, dry=True)["msg"] and calls[-1][2] is True and not b.detail(p1)["naver_full"].get("posted")
+    r = b.approve(p1)
+    assert "네이버" in r["msg"] and calls[-1][0] == "draft" and calls[-1][2] is False
+    nv = b.detail(p1)["naver_full"]
+    assert nv["posted"], (r, nv.get("ego"), calls)
+    assert nv["url"].startswith("https://blog.naver.com/me/") and "want" not in nv and b.naver_today() == 1
+    with pytest.raises(ValueError):
+        b.naver_want(p1)                                             # 같은 글을 두 번 올리지 않는다
+    # 간격: 바로 다음 글은 기다린다 → 간격이 지나면 tick이 올린다
+    key = b._post_cat(b.post_row(p1))
+    ids = []
+    for i in range(2):
+        pid = rt.db.x("INSERT INTO bl_posts(issue_id,keyword,title,content,html,research,chk,level,status,created,updated,naver) SELECT issue_id,keyword,title||?,content,html,research,chk,level,'published',created,updated,? FROM bl_posts WHERE id=?",
+                      (str(i), json.dumps({**nvj, "title": nvj["title"] + str(i), "warn": [], "posted": None}, ensure_ascii=False), p1))
+        ids.append(pid)
+    n0 = len(calls)
+    assert "분 뒤" in b.naver_want(ids[0])["msg"] and len(calls) == n0
+    old = (BM._now() - _td(minutes=45)).isoformat(timespec="seconds")
+    cur = json.loads(b.post_row(p1)["naver"]); cur["posted"] = old
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), p1))
+    assert b.naver_due() is True and b.detail(ids[0])["naver_full"]["posted"]
+    # 세 번째 글: 그 갈래가 3개가 되면 하위 카테고리를 만들고 그쪽으로 올린다
+    cur = json.loads(b.post_row(ids[0])["naver"]); cur["posted"] = old
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), ids[0]))
+    sub = BM.NAVER_SUBS.get(key)
+    b.naver_want(ids[1])
+    if sub:
+        assert ("sub", next(n for n, _, ks in BM.NAVER_MENU if key in ks), sub) in calls and calls[-1][1] == 31
+        assert b.detail(ids[1])["naver_full"]["cat"] == sub and b.view()["naver"]["subs"] == [sub]
+    # 상한
+    b.save_cfg({"naver_cap": 1})
+    extra = rt.db.x("INSERT INTO bl_posts(issue_id,keyword,title,content,html,research,chk,level,status,created,updated,naver) SELECT issue_id,keyword,title||'z',content,html,research,chk,level,'published',created,updated,? FROM bl_posts WHERE id=?",
+                    (json.dumps({**nvj, "title": "다른 제목", "warn": [], "posted": None}, ensure_ascii=False), p1))
+    assert "상한" in b.naver_want(extra)["msg"]

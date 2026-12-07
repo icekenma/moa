@@ -96,11 +96,12 @@
 아래 ${list.length}개의 요청을 위에서부터 차례로, 서로 섞지 말고 따로따로 처리합니다. 각 요청의 규칙과 답변 형식은 그 요청문에 적힌 대로입니다.
 
 ■ 답하는 방법
-- 요청 하나에 JSON 코드블록 하나씩, 요청 순서대로 모두 ${list.length}개를 냅니다. 코드블록 사이에 설명은 넣지 않습니다.
-- 각 답의 맨 앞 번호 키(issue_id 또는 post_id)는 요청문에 적힌 값 그대로 둡니다(앱이 이 번호로 어느 요청의 답인지 맞춥니다).
+- 답 전체를 코드블록 하나에 담습니다. 그 안은 요청 순서대로 답 ${list.length}개가 든 JSON 배열 하나입니다: [ {첫 요청의 답}, {둘째 요청의 답}, … ]
+- 코드블록을 여러 개로 나누지 않고, 코드블록 밖에는 아무 설명도 쓰지 않습니다(한 번만 복사해서 붙여 넣기 위해서입니다).
+- 배열 안 각 답의 모양은 그 요청문이 정한 "답변 형식" 그대로입니다. 맨 앞 번호 키(issue_id 또는 post_id)는 요청문에 적힌 값 그대로 둡니다(앱이 이 번호로 어느 요청의 답인지 맞춥니다).
 - 글 작성 요청은 요청마다 따로 웹 검색을 합니다. 한 요청의 사실을 다른 요청의 글에 쓰지 않습니다.
 - 묶음이라고 줄여 쓰지 않습니다. 요청문마다 정한 분량(글 본문 1,500자 이상, 네이버판 2,500자 이상)을 각각 지킵니다. 분량이 모자라면 앱이 보강 요청을 다시 만듭니다.
-- 답이 길어 한 번에 다 못 내면, 끝낸 요청의 코드블록까지만 온전히 내고 멈춥니다. "계속"이라고 하면 다음 요청부터 이어서 냅니다.
+- 길이 때문에 한 번에 다 못 내면, 끝낸 답까지만 넣고 배열을 닫습니다. "계속"이라고 하면 남은 답만 같은 방식(코드블록 하나, 배열 하나)으로 냅니다.
 
 ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} (${a.kind_name}) ━━━━━━━━\n${a.prompt}`).join("\n\n")}`;
   }
@@ -121,7 +122,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <ol class="bl-steps">
         ${step(0, "묶음 요청문 복사", `<button type="button" class="bl-btn ${st === 0 ? "main" : ""}" data-bcopy>묶음 요청문 복사 <small>${(len / 1000).toFixed(1)}천 자</small></button>`, st === 0)}
         ${step(1, "Claude 대화창에 붙여 넣기", `<a class="bl-btn ${st === 1 ? "main" : ""}" href="${esc((B.v && B.v.cfg.chat_url) || "https://claude.ai/new")}" target="_blank" rel="noopener" data-bwent>${B.v && B.v.cfg.chat_url ? "고정 대화방 열기" : "새 대화 열기"}</a>`, st === 1)}
-        ${step(2, "받은 답 전체를 붙여 넣기", `<textarea class="bl-paste" id="blAnsBundle" rows="${st >= 2 ? 6 : 2}" placeholder="답 전체를 통째로 붙여 넣어요. 답이 나뉘어 왔으면 받은 만큼 먼저 넣어도 돼요" aria-label="받은 답"></textarea>
+        ${step(2, "받은 답 전체를 붙여 넣기", `<textarea class="bl-paste" id="blAnsBundle" rows="${st >= 2 ? 6 : 2}" placeholder="답 코드블록을 한 번 복사해 붙여 넣어요. 답이 나뉘어 왔으면 받은 만큼 먼저 넣어도 돼요" aria-label="받은 답"></textarea>
           <button type="button" class="bl-btn ${st >= 1 ? "main" : ""}" data-banswer>한꺼번에 반영</button>`, st >= 1)}
       </ol></article>`;
   }

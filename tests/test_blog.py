@@ -602,6 +602,12 @@ def test_bundle_answer_applies_each_block_to_its_request(env):
     assert r["ok"] == 1 and not [a for a in b.asks() if a["kind"] == "article"] and rt.db.one("SELECT COUNT(*) n FROM bl_posts")["n"] == 2
     with pytest.raises(ValueError):
         b.answer_bundle("관계없는 글 {\"a\": 1}")
+    # 답이 코드블록 하나에 배열로 와도(v6.16) 요청마다 나눠 반영한다
+    b.request_rewrite(rt.db.one("SELECT id FROM bl_posts ORDER BY id LIMIT 1")["id"], "짧게")
+    rw = next(a for a in b.asks() if a["kind"] == "rewrite")
+    art = json.loads(article_answer(1))["article"]
+    r = b.answer_bundle("```json\n[" + json.dumps({"post_id": rw["ref"], "article": art}, ensure_ascii=False) + "]\n```")
+    assert r["ok"] == 1 and r["results"][0]["kind"] == "rewrite"
 
 
 def test_naver_view_stats_daily_gain_and_post_match(env):

@@ -1676,6 +1676,15 @@ def create_app(rt, updater=None):
     def blog_stats_pull():
         return _blog(rt.blog.stats_pull_bg)
 
+    @app.post("/api/blog/memo")
+    def blog_memo_add():
+        d = body()
+        return _blog(rt.blog.own.memo_add, d.get("title"), d.get("body"))
+
+    @app.delete("/api/blog/memo/<int:mid>")
+    def blog_memo_del(mid):
+        return _blog(rt.blog.own.memo_del, mid)
+
     @app.post("/api/blog/own/sync")
     def blog_own_sync():
         return _blog(rt.blog.own.sync, True)

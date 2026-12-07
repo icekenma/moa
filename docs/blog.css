@@ -368,3 +368,9 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-card h2{font-size:15.5px}
 @media (prefers-reduced-motion:no-preference){.bl-pipe li.now b{animation:blPulse 2.4s ease-in-out infinite}}
 @keyframes blPulse{50%{box-shadow:0 0 0 9px rgba(212,242,92,.06)}}
+
+/* 내 메모 (v6.23) */
+.bl-memo{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:var(--bl-paper)}
+.bl-memo .bl-auto-h{margin:0}
+.bl-memo .bl-btn{align-self:flex-start}
+.bl-memo .bl-own-list li .bl-x{width:26px;height:26px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);background:var(--card);padding:0}

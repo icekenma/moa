@@ -16,8 +16,8 @@ import re
 import urllib.request
 
 SOURCE = "내 자료"
-KINDS = ("diary", "recipe", "gear")
-KIND_NAME = {"recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+KINDS = ("memo", "diary", "recipe", "gear")
+KIND_NAME = {"memo": "내 메모", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
 PERSON = re.compile(r"사람|인물|얼굴|셀카|친구|가족|아이|아기|여자|남자|커플|우리|일행|부모|엄마|아빠|동료|손님")   # 사진 메모·제목에 이런 말이 있으면 기본으로 뺀다
 GENERIC_SRC = "많이 해 먹는 집밥"                 # 처음부터 들어 있던 일반 레시피(직접 넣은 것보다 뒤에 쓴다)
 
@@ -26,6 +26,28 @@ class Own:
     def __init__(self, blog):
         self.b = blog
         self.fetch_img = self._fetch_img          # 시험에서 바꿔 끼운다
+        blog.db.x("CREATE TABLE IF NOT EXISTS bl_memo(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
+
+    # ---------- 내 메모(v6.23): 직접 겪은 일을 짧게 적어 두면 그것을 뼈대로 글을 쓴다 ----------
+    def memo_list(self):
+        used = self._used()
+        return [dict(r, used=f"own:memo:{r['id']}" in used) for r in self.b.db.q("SELECT * FROM bl_memo ORDER BY id DESC LIMIT 60")]
+
+    def memo_add(self, title, body):
+        from .blog import _iso
+        title, body = str(title or "").strip()[:80], str(body or "").strip()[:4000]
+        if len(title) < 2 or len(body) < 30:
+            raise ValueError("제목과 30자 이상의 메모를 적어 주세요(무엇을 했고, 어땠고, 그래서 어떻게 정했는지)")
+        mid = self.b.db.x("INSERT INTO bl_memo(title, body, created) VALUES(?,?,?)", (title, body, _iso()))
+        return {"id": mid, "msg": "메모를 저장했어요. 다음 글감 넣기 때 가장 먼저 글감으로 올라가요"}
+
+    def memo_del(self, mid):
+        self.b.db.x("DELETE FROM bl_memo WHERE id=?", (int(mid),))
+        return {"ok": True}
+
+    def memos(self):
+        return [{"key": f"memo:{r['id']}", "kind": "memo", "title": r["title"], "keyword": r["title"], "category": "other", "angle": "직접 해 본 기록",
+                 "material": f"[내 메모] {r['title']} ({r['created'][:10]} 적음)\n{r['body']}", "photos": []} for r in self.b.db.q("SELECT * FROM bl_memo ORDER BY id")]
 
     # ---------- 사진편집 프로그램에서 읽기 ----------
     def _aj(self, path):
@@ -119,7 +141,7 @@ class Own:
         return out
 
     def candidates(self, kind):
-        return {"recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
+        return {"memo": self.memos, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
 
     # ---------- 글감 넣기 ----------
     def _used(self):
@@ -146,7 +168,7 @@ class Own:
         added = []
         for i in range(want):
             rest = ["recipe", "gear"] if (total + i) % 2 == 0 else ["gear", "recipe"]      # 새 사진 일기가 있으면 그것부터, 나머지는 번갈아
-            order = [x for x in ["diary"] + rest if x in kinds]
+            order = [x for x in ["memo", "diary"] + rest if x in kinds]      # 직접 적은 메모가 가장 먼저
             k = next((x for x in order if pool.get(x)), None)
             if not k:
                 break
@@ -167,7 +189,7 @@ class Own:
         rows = self.b.db.q("SELECT id, title, reason, status, fetched FROM bl_issues WHERE source=? ORDER BY id DESC LIMIT 6", (SOURCE,))
         st = self.b.db.get_setting("blog_own_stat") or {}
         return {"on": bool(c["own_on"]), "day": c["own_day"], "kinds": {k: bool(c["own_" + k]) for k in KINDS}, "left": st.get("left") or {}, "at": st.get("at"),
-                "errors": st.get("errors") or [], "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
+                "errors": st.get("errors") or [], "memos": self.memo_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
 
     # ---------- 글에 붙는 것 ----------
     def meta(self, issue_id):

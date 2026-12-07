@@ -417,6 +417,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="naver_first" ${c.naver_first ? "checked" : ""}><span>네이버에 먼저 올리기 <small>블로그스팟은 그 뒤에</small></span></label>
           <label><span>네이버 뒤 블로그스팟까지(분)</span><input class="bl-in" name="blog_after_min" type="number" min="0" max="2880" value="${c.blog_after_min}"></label>
+          <label class="wide"><span>글 끝 안내 한 줄 <small>다른 채널로 이어지는 통로. 비우면 안 붙어요</small></span><input class="bl-in" name="follow_text" maxlength="80" placeholder="예: 새 글 소식은 쓰레드에서 받아 보세요" value="${esc(c.follow_text || "")}"></label>
+          <label class="wide"><span>그 주소</span><input class="bl-in" name="follow_url" type="url" inputmode="url" placeholder="https://…" value="${esc(c.follow_url || "")}" autocomplete="off"></label>
           <label><span>네이버 하루 발행 상한</span><input class="bl-in" name="naver_cap" type="number" min="1" max="6" value="${c.naver_cap}"></label>
           <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="20" max="240" value="${c.naver_gap_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
@@ -457,14 +459,22 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   // ---------- 내 자료 글감(레시피·사진) 연동 (v6.06) ----------
   function ownCard(v) {
-    const o = v.own, c = v.cfg, names = { recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const o = v.own, c = v.cfg, names = { memo: "내 메모", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const memos = o.memos || [];
     const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
     const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
     const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
     return `<section class="bl-card bl-own"><h2>내 자료로 글쓰기</h2>
         <p class="bl-sub">우석World에 있는 내 자료를 날마다 글감으로 올려요. 자동 글쓰기가 그 글감부터 쓰고, 발행은 다른 글처럼 승인해야 돼요.</p>
+        <div class="bl-memo"><h3 class="bl-auto-h">내 메모 <small>직접 해 본 일을 적으면 그것을 뼈대로 글을 써요</small></h3>
+          <input class="bl-in" id="blMemoT" maxlength="80" placeholder="제목 (예: 자동차세 연납 직접 신청해 봄)" aria-label="메모 제목">
+          <textarea class="bl-paste" id="blMemoB" rows="5" maxlength="4000" placeholder="무엇을 했고, 어디서 막혔고, 얼마 들었고, 그래서 어떻게 정했는지 적어 주세요. 문장이 거칠어도 괜찮아요. 적은 내용만 글에 써요(지어내지 않아요)." aria-label="메모 내용"></textarea>
+          <button type="button" class="bl-btn main" data-memoadd>메모 저장</button>
+          ${memos.length ? `<ul class="bl-own-list">${memos.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.title)}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-memodel="${m.id}" aria-label="메모 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
+        </div>
         <form class="bl-form" id="blOwn">
           <label class="bl-sw"><input type="checkbox" data-cfg="own_on" ${c.own_on ? "checked" : ""}><span>내 자료를 글감으로 올리기</span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_memo" ${c.own_memo ? "checked" : ""}><span>내 메모 <small>가장 먼저 글감이 돼요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_recipe" ${c.own_recipe ? "checked" : ""}><span>요리책 레시피 <small>건강 › 식단의 요리책</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_diary" ${c.own_diary ? "checked" : ""}><span>사진 일기 <small>제목·본문이 있는 날, 내 사진이 글에 들어가요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_gear" ${c.own_gear ? "checked" : ""}><span>카메라별 사진 <small>평가가 끝난 사진 가운데 점수 높은 것</small></span></label>
@@ -689,6 +699,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       }
       return void await reload();
     }
+    if ((b = t("[data-memoadd]"))) {
+      const r = await act(() => api("POST", "/api/blog/memo", { title: $("#blMemoT").value, body: $("#blMemoB").value }), null, true).catch(() => null);
+      if (r) toast(r.msg);
+      return;
+    }
+    if ((b = t("[data-memodel]"))) { if (confirm("이 메모를 지울까요?")) await act(() => api("DELETE", `/api/blog/memo/${b.dataset.memodel}`), "지웠어요", true).catch(() => {}); return; }
     if ((b = t("[data-own-sync]")) && !b.disabled) { b.disabled = true; return void await act(() => api("POST", "/api/blog/own/sync"), "내 자료에서 글감을 찾아 올렸어요", true).catch(() => {}); }
     if ((b = t("[data-approve]"))) {
       if (ownNeed(B.post)) { toast("먼저 '내 사진 확인'에서 글에 넣을 사진을 확정해 주세요"); const c = $(".bl-ownp"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
@@ -785,7 +801,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       return void await act(() => api("PUT", "/api/blog/config", { auto_posts: n("auto_posts"), auto_morning: n("auto_morning"), auto_art: n("auto_art"), auto_art_morning: n("auto_art_morning") }), "자동 글쓰기 설정을 저장했어요. 다음 실행부터 적용돼요", true).catch(() => {});
     }
     await act(() => api("PUT", "/api/blog/config", { daily_time: f.elements.daily_time.value, pick: n("pick"), min_score: n("min_score"), publish_cap: n("publish_cap"),
-      gap_min: n("gap_min"), blog_after_min: n("blog_after_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
+      gap_min: n("gap_min"), follow_text: f.elements.follow_text.value, follow_url: f.elements.follow_url.value, blog_after_min: n("blog_after_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
   }
 
   pages.blog = {

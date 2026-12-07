@@ -527,6 +527,7 @@ def test_own_material_becomes_issue_and_keeps_its_numbers(env, tmp_path):
     from moa import blog_render as R
     rt, _ = env
     b = rt.blog
+    b.save_cfg({"own_day": 1})
     r = b.own.sync()
     assert len(r["added"]) == 1 and r["left"]["recipe"] > 10 and r["left"]["diary"] == 0     # 사진편집이 꺼져 있으면 레시피만
     assert b.own.sync()["added"] == []                                                      # 하루 몫(1건)을 넘기지 않는다
@@ -805,3 +806,26 @@ def test_naver_first_holds_blogspot_until_after(env):
     b.save_cfg({"blog_after_min": 20})
     b.publish_due()
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p1,))["status"] == "published"
+
+
+def test_memo_becomes_first_own_issue_and_follow_line(env):
+    """내 메모(v6.23): 적어 둔 메모가 가장 먼저 글감이 되고 요청문에 그대로 붙는다. 글 끝 안내 한 줄은 설정했을 때만 붙는다."""
+    from moa import blog_render as R
+    rt, _ = env
+    b = rt.blog
+    with pytest.raises(ValueError):
+        b.own.memo_add("자동차세", "짧음")
+    b.own.memo_add("자동차세 연납 직접 신청해 봄", "위택스에서 신청했는데 공동인증서 때문에 20분 걸렸다. 1월 16일에 했고 5% 정도 줄었다. 다음엔 휴대폰 간편인증으로 할 생각.")
+    assert b.cfg()["own_day"] == 2
+    r = b.own.sync()
+    assert r["added"][0] == "자동차세 연납 직접 신청해 봄" and len(r["added"]) == 2          # 메모가 먼저, 하루 2건
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE link LIKE 'own:memo:%'")
+    b.request_articles([iss["id"]])
+    pr = next(a for a in b.asks() if a["kind"] == "article")["prompt"]
+    assert "공동인증서 때문에 20분" in pr and "메모에 적힌 실제 경험" in pr and b.view()["own"]["memos"][0]["used"] is True
+    nv = {"title": "t", "intro": ["a"], "sections": [{"heading": "h", "lines": ["x"]}], "outro": "오늘 확인해 보세요.", "faq": [], "tags": []}
+    assert "쓰레드" not in R.naver_parts(b._follow(nv), "")[1]
+    b.save_cfg({"follow_text": "새 글은 쓰레드에서", "follow_url": "https://www.threads.net/@x"})
+    assert "새 글은 쓰레드에서 https://www.threads.net/@x" in R.naver_parts(b._follow(nv), "")[1]
+    with pytest.raises(ValueError):
+        b.save_cfg({"follow_url": "javascript:alert(1)"})

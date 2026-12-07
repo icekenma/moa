@@ -92,9 +92,10 @@ DEFAULTS = {
     "auto_approve": False,      # 검수를 통과한 글을 사람 승인 없이 승인한다(v6.19, 사용자 요청으로 넣은 선택 기능. 기본 꺼짐)
     "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
-    "own_day": 1,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
+    "own_day": 2,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
     "own_score": 88,            # 내 자료 글감 점수(높을수록 그날 먼저 쓴다)
-    "own_recipe": True, "own_diary": True, "own_gear": True,
+    "own_recipe": True, "own_diary": True, "own_gear": True, "own_memo": True,
+    "follow_text": "", "follow_url": "",      # 글 끝에 붙는 한 줄(다른 채널로 이어지는 통로, v6.23). 비어 있으면 안 붙는다
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
@@ -344,10 +345,16 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
+            elif k == "follow_text":
+                v = str(v or "").strip()[:80]
+            elif k == "follow_url":
+                v = str(v or "").strip()[:200]
+                if v and not v.startswith("https://"):
+                    raise ValueError("주소는 https://로 시작해야 해요")
             elif k == "chat_url":
                 v = str(v or "").strip()
                 if v and not re.fullmatch(r"https://claude\.ai/(chat|project)/[0-9a-fA-F-]{8,}/?", v):
@@ -1097,7 +1104,7 @@ class Blog:
             if "이미" in str(e):
                 return {"msg": str(e)}
             raise
-        html, text = R.naver_parts(nv, p["url"])
+        html, text = R.naver_parts(self._follow(nv), p["url"])
         tags = " ".join("#" + re.sub(r"\s+", "", x) for x in nv.get("tags", []) if x)
         if tags:                     # 본문의 #단어는 네이버가 태그로 바꿔 준다
             html, text = html + f'<p><br></p><p><span style="font-size:15px">{tags}</span></p>', text + "\n\n" + tags
@@ -1200,7 +1207,7 @@ class Blog:
                 no, cname, _ = self.naver_cat(pid)
                 wurl, _n = self.naver_write_url(pid)
                 blocks = self.naver_blocks(pid, nv, p, "", cname)   # 태그는 발행 창의 태그 칸에 넣는다(본문에 #을 늘어놓지 않음)
-                html, text = R.naver_parts(nv, p["url"])
+                html, text = R.naver_parts(self._follow(nv), p["url"])
                 r = self.ego.naver_draft(nv["title"], text, html, shot, wurl, blocks,
                                          {"cat": no, "tags": [x for x in nv.get("tags", []) if x][:15], "blog": blog, "dry": bool(dry)})
                 st = r.get("state") or "filled"
@@ -1282,7 +1289,7 @@ class Blog:
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or ""))}
-        return R.naver_blocks(nv, p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
+        return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 
     def art_files(self, pid):
         d = os.path.join(self.ego.dir, "img")
@@ -1981,6 +1988,14 @@ class Blog:
         return {"asks": open_n, "pending": pend, "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
                 "target": self.cfg()["target"]}
 
+    def _follow(self, nv):
+        """글 끝에 다른 채널로 이어지는 한 줄을 붙인 네이버 글(설정이 비어 있으면 그대로)."""
+        c = self.cfg()
+        if not nv or not c["follow_text"]:
+            return nv
+        tail = (c["follow_text"] + (" " + c["follow_url"] if c["follow_url"] else "")).strip()
+        return dict(nv, outro=(str(nv.get("outro") or "").strip() + " " + tail).strip())
+
     def _thumb(self, pid):
         d = os.path.join(self.ego.dir, "img")
         return next((n for n in (f"p{int(pid)}-coverart.jpg", f"p{int(pid)}-cover.png") if os.path.isfile(os.path.join(d, n))), None)
@@ -2078,7 +2093,7 @@ class Blog:
         res = json.loads(p["research"] or "{}")
         res.pop("pages", None)
         nv = json.loads(p["naver"] or "null")
-        nhtml, ntext = R.naver_parts(nv, p["url"]) if nv else ("", "")
+        nhtml, ntext = R.naver_parts(self._follow(nv), p["url"]) if nv else ("", "")
         nprev, ncat = [], None
         if nv:                       # 네이버에 올라갈 모습 그대로(글·그림 차례)
             ncat = dict(zip(("no", "name", "top"), self.naver_cat(pid)))

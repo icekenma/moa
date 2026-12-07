@@ -1713,6 +1713,11 @@ def create_app(rt, updater=None):
         d = body()
         return _blog(lambda: rt.blog.naver_menu(d.get("blog"), d.get("renames")))
 
+    @app.post("/api/blog/ego/naver_topic")
+    def blog_ego_naver_topic():
+        d = body()
+        return _blog(lambda: rt.blog.naver_topic(d.get("blog"), d.get("seq") or 33))
+
     @app.post("/api/blog/ego/peek")
     def blog_ego_peek():
         return _blog(lambda: rt.blog.ego_peek(body().get("url")))

@@ -314,15 +314,56 @@ class EgoLite:
   await page.goto(base + D.blog + '/config/topmenu', { timeout: 40000 });
   await waitTree(); await page.waitForTimeout(1000);
   out.menu = await picked();
+  try { out.nos = await pe(() => gsCategory.result.list.map((c) => ({ no: c.categoryNo, name: c.categoryName }))); } catch (e) { out.nos = []; }
   out.checks = await pe((ids) => Object.fromEntries(ids.concat(['tagUseYN']).map((i) => [i, !!(document.getElementById(i) || {}).checked])), D.off);
   out.state = 'done';"""
         return self.run(self.script("naver blog menu", {"blog": blog_id, "cats": cats, "renames": renames or {}, "off": list(off)}, body), timeout=300)
 
-    def naver_draft(self, title, text, html, shot):
+    def naver_topic(self, blog_id, seq):
+        """기본 설정 › 블로그 정보의 '블로그 주제'를 고르고 저장한다(다른 칸은 건드리지 않음)."""
+        body = r"""
+  const pe = (fn, arg) => page.evaluate(([src, a]) => { const f = document.getElementById('papermain'); const w = f ? f.contentWindow : window;
+    return w.eval('(' + src + ')')(a); }, [fn.toString(), arg === undefined ? null : arg]);
+  const frameOff = () => page.evaluate(() => { const f = document.getElementById('papermain'); if (!f) return { x: 0, y: 0 }; const b = f.getBoundingClientRect(); return { x: b.left, y: b.top }; });
+  const clickAt = async (find, arg, label) => { if (!(await pe(find, arg))) return false; await page.waitForTimeout(250);
+    const o = await frameOff(); const r = await pe(find, arg); await page.mouse.click(o.x + r.x, o.y + r.y, { label }); await page.waitForTimeout(600); return true; };
+  const byCss = (q) => { const el = [...document.querySelectorAll(q)].find((x) => x.offsetParent); if (!el) return null; el.scrollIntoView({ block: 'center' });
+    const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; };
+  const cur = () => pe(() => ((document.getElementById('showBlogThemeList') || {}).innerText || '').trim());
+  const open = async () => { await page.goto('https://admin.blog.naver.com/' + D.blog + '/config/bloginfo', { timeout: 40000 });
+    for (let i = 0; i < 40; i++) { try { if (await pe(() => !!document.getElementById('showBlogThemeList'))) break; } catch (e) {} await page.waitForTimeout(500); }
+    await page.waitForTimeout(1500); };
+  await open();
+  if (/nid\.naver\.com/.test(await page.url())) { out.state = 'login'; out.handoff = true; await task.handOff(); return; }
+  await page.evaluate(() => { window.__al = []; });
+  await pe(() => { const T = window.parent; window.alert = (m) => { T.__al.push(String(m)); }; window.confirm = (m) => { T.__al.push('confirm: ' + m); return true; }; return 1; });
+  out.before = await cur();
+  out.want = await pe((q) => { const r = document.querySelector('input[name=theme][data-directoryseq="' + q + '"]'); const l = r && document.querySelector('label[for=' + r.id + ']'); return l ? l.innerText.trim() : ''; }, D.seq);
+  if (!out.want) throw new Error('topic not found');
+  if (out.before !== out.want) {
+    await clickAt(byCss, '#showBlogThemeList', 'open topic list');
+    const id = await pe((q) => document.querySelector('input[name=theme][data-directoryseq="' + q + '"]').id, D.seq);
+    if (!(await clickAt(byCss, 'label[for=' + id + ']', 'pick topic'))) { await pe((i) => { document.getElementById(i).click(); return 1; }, id); }
+    out.staged = await cur();
+    const save = () => { const el = [...document.querySelectorAll('button,a,input[type=submit],input[type=button],input[type=image]')].filter((x) => x.offsetParent && !x.disabled && /^(확인|저장)$/.test((x.innerText || x.value || x.alt || '').trim())).pop();
+      if (!el) return null; el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2, tag: el.outerHTML.slice(0, 160) }; };
+    out.save_btn = ((await pe(save)) || {}).tag || null;
+    await clickAt(save, null, 'save blog info');
+    await page.waitForTimeout(2500);
+    out.layer = await pe(() => { const b = document.getElementById('confirmSubmitBtn'); return !!(b && b.offsetParent); }).catch(() => false);
+    if (out.layer) { await clickAt(byCss, '#confirmSubmitBtn', 'confirm save'); await page.waitForTimeout(2500); }
+    out.alerts = await page.evaluate(() => window.__al || []).catch(() => []);
+    await open();
+  }
+  out.after = await cur();
+  out.state = out.after === out.want ? 'done' : 'not saved';"""
+        return self.run(self.script("naver blog topic", {"blog": blog_id, "seq": str(seq)}, body), timeout=180)
+
+    def naver_draft(self, title, text, html, shot, write_url=None):
         """네이버 블로그 글쓰기 화면을 열어 제목·본문(서식)을 채우고 '저장'(임시저장)까지만 누른다. 발행은 사람이.
         반환: {state: saved|filled|login, title_ok, body_len, shot, url}"""
         body = r"""
-  await page.goto('https://blog.naver.com/GoBlogWrite.naver', { timeout: 40000 });
+  await page.goto(D.write || 'https://blog.naver.com/GoBlogWrite.naver', { timeout: 40000 });
   try { await page.waitForLoadState('load', { timeout: 15000 }); } catch (e) {}
   if (/nid\.naver\.com/.test(await page.url())) {
     out.state = 'login'; out.handoff = true; await task.handOff(); return;
@@ -361,4 +402,4 @@ class EgoLite:
   try { out.shot = await page.screenshot({ path: D.shot }); } catch (e) {}
   out.url = await page.url();
   if (out.state !== 'saved') out.keep = ['p1'];"""
-        return self.run(self.script("naver blog draft", {"title": title, "text": text, "html": html, "shot": shot.replace("\\", "/")}, body), timeout=240)
+        return self.run(self.script("naver blog draft", {"title": title, "text": text, "html": html, "shot": shot.replace("\\", "/"), "write": write_url}, body), timeout=240)

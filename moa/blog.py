@@ -690,9 +690,34 @@ class Blog:
         if not self.ego.ready():
             raise ValueError("Ego Lite와 연결되지 않았어요")
         try:
-            return self.ego.naver_menu(blog_id, [{"name": n, "seq": q} for n, q, _ in NAVER_MENU], renames or {})
+            r = self.ego.naver_menu(blog_id, [{"name": n, "seq": q} for n, q, _ in NAVER_MENU], renames or {})
         except Exception as e:
             raise ValueError(f"Ego Lite 작업 실패: {e}")
+        if r.get("nos"):                 # 글쓰기 때 카테고리를 고르려고 번호를 적어 둔다
+            self.db.set_setting("blog_naver", {"blog": blog_id, "cats": {x["name"]: x["no"] for x in r["nos"]}})
+        return r
+
+    def naver_topic(self, blog_id, seq=33):
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9_-]{3,30}", str(blog_id or "")):
+            raise ValueError("네이버 블로그 아이디를 확인해 주세요")
+        if not self.ego.ready():
+            raise ValueError("Ego Lite와 연결되지 않았어요")
+        try:
+            return self.ego.naver_topic(blog_id, int(seq))
+        except Exception as e:
+            raise ValueError(f"Ego Lite 작업 실패: {e}")
+
+    def naver_write_url(self, pid):
+        """이 글의 갈래에 맞는 네이버 카테고리로 글쓰기 주소를 만든다(카테고리 번호를 모르면 None → 기본 글쓰기)."""
+        nb = self.db.get_setting("blog_naver") or {}
+        if not nb.get("blog") or not nb.get("cats"):
+            return None, None
+        p = self.post_row(pid)
+        cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
+        name = next((n for n, _, keys in NAVER_MENU if cat in keys), NAVER_MENU[-1][0])
+        no = nb["cats"].get(name)
+        return (f"https://blog.naver.com/{nb['blog']}/postwrite?categoryNo={int(no)}", name) if no else (None, None)
 
     def ego_test(self):
         st = self.ego.status(fresh=True)
@@ -756,15 +781,16 @@ class Blog:
         tags = " ".join("#" + re.sub(r"\s+", "", x) for x in nv.get("tags", []) if x)
         if tags:                     # 본문의 #단어는 네이버가 태그로 바꿔 준다
             html, text = html + f"<p>{tags}</p>", text + "\n\n" + tags
+        wurl, wcat = self.naver_write_url(pid)
         self._naver_state(pid, {"state": "running", "at": _iso()})
         shot = self.naver_shot(pid)
         os.makedirs(self.ego.dir, exist_ok=True)
 
         def work():
             try:
-                r = self.ego.naver_draft(nv["title"], text, html, shot)
+                r = self.ego.naver_draft(nv["title"], text, html, shot, wurl)
                 st = r.get("state") or "filled"
-                msg = {"saved": "네이버 블로그에 임시저장했어요. 네이버 블로그 앱 › 글쓰기 › 임시저장 글에서 확인하고 발행하세요",
+                msg = {"saved": (f"'{wcat}' 카테고리로 " if wcat else "") + "네이버 블로그에 임시저장했어요. 네이버 블로그 앱 › 글쓰기 › 임시저장 글에서 확인하고 발행하세요",
                        "login": "노트북 Ego Lite에서 네이버에 로그인해 주세요. 로그인한 뒤 다시 누르면 돼요",
                        "filled": "글쓰기 화면에 채웠지만 저장 버튼을 못 눌렀어요. 노트북 Ego Lite 화면에서 확인해 주세요"}.get(st, st)
                 self._naver_state(pid, {"state": st, "at": _iso(), "msg": msg, "shot": bool(r.get("shot")) and os.path.exists(shot)})

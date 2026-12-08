@@ -495,4 +495,4 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-gr-items em{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
 .bl-gr-items b{text-align:right;font-variant-numeric:tabular-nums}
 .bl-gr-items b small{font-weight:400;color:var(--ink2)}
-@media(max-width:420px){.bl-gr-items li{grid-template-columns:78px 1fr 40px}.bl-gr-items em{display:none}}
+@media(max-width:420px){.bl-gr-items li{grid-template-columns:78px 1fr 44px;row-gap:1px}.bl-gr-items em{grid-column:2 / 4;grid-row:2;font-size:11.5px}}

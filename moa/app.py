@@ -1685,6 +1685,15 @@ def create_app(rt, updater=None):
     def blog_memo_del(mid):
         return _blog(rt.blog.own.memo_del, mid)
 
+    @app.post("/api/blog/cmp")
+    def blog_cmp_add():
+        d = body()
+        return _blog(rt.blog.own.cmp_add, d.get("area"), d.get("what"), d.get("shops"), d.get("note"))
+
+    @app.delete("/api/blog/cmp/<int:cid>")
+    def blog_cmp_del(cid):
+        return _blog(rt.blog.own.cmp_del, cid)
+
     @app.post("/api/blog/own/sync")
     def blog_own_sync():
         return _blog(rt.blog.own.sync, True)

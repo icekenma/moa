@@ -829,3 +829,45 @@ def test_memo_becomes_first_own_issue_and_follow_line(env):
     assert "새 글은 쓰레드에서 https://www.threads.net/@x" in R.naver_parts(b._follow(nv), "")[1]
     with pytest.raises(ValueError):
         b.save_cfg({"follow_url": "javascript:alert(1)"})
+
+
+def test_compare_topic_becomes_issue_with_disclosure_and_no_fake_visit(env, tmp_path):
+    """v6.24 비교 정리 글감: 지역·업종을 적으면 글감이 되고, 글 첫머리 고지는 서버가 넣고, 가 본 척·맛 순위는 검수에서 막는다."""
+    rt, _ = env
+    b = rt.blog
+    from moa import blog_prompts as PR, blog_cards as BC
+    from moa.blog import _cmp_note
+    with pytest.raises(ValueError):
+        b.own.cmp_add("", "양꼬치")
+    with pytest.raises(ValueError):
+        b.own.cmp_add("대전 가나동", "양꼬치", "한 곳만")
+    b.own.cmp_add("대전 가나동", "양꼬치", "가 양꼬치, 나 양꼬치, 다 양꼬치", "주차, 단체석")
+    r = b.own.sync()
+    assert r["added"][0] == "대전 가나동 양꼬치 3곳 비교 정리" and b.view()["own"]["cmps"][0]["used"] is True
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE link LIKE 'own:compare:%'")
+    assert iss["status"] == "accepted" and iss["reason"] == "비교 정리"
+    b.request_articles([iss["id"]])
+    pr = rt.db.one("SELECT prompt FROM bl_asks WHERE kind='article' AND ref=?", (iss["id"],))["prompt"]
+    assert "비교 정리" in pr and PR.CMP_NOTE in pr and "가 양꼬치, 나 양꼬치" in pr and "맛 순위" in pr and "주인이 실제로 한 일" not in pr
+    n = {"sections": [{"heading": "한눈에", "lines": ["세 곳을 표로 견줍니다."]}]}
+    _cmp_note(n)
+    _cmp_note(n)
+    assert n["sections"][0]["lines"] == [PR.CMP_NOTE, "세 곳을 표로 견줍니다."]
+    res = {"summary": "", "unknowns": [], "facts": [{"id": "F1", "claim": "가 양꼬치 영업시간 17시~24시", "value": "17시~24시", "official": False}], "own": "x", "own_kind": "compare"}
+    sec = lambda lines: {"heading": "가게별 정리", "paragraphs": lines, "bullets": [], "fact_refs": ["F1"]}
+    base = {"title": "대전 가나동 양꼬치 3곳 비교 정리 한눈에", "alt_titles": [], "slug": "x", "labels": [], "meta_description": "", "bottom_line": [], "key_table": {"rows": []},
+            "faq": [], "caution": ""}
+    codes = lambda lines: {f["code"] for f in b.check(dict(base, sections=[sec(lines)]), res)["flags"]}
+    assert "note" in codes(["영업시간은 17시부터입니다."])
+    ok = codes([PR.CMP_NOTE, "영업시간은 17시부터입니다."])
+    assert not ({"note", "fake", "rank"} & ok)
+    assert "fake" in codes([PR.CMP_NOTE, "먹어 보니 양이 많았습니다."]) and "rank" in codes([PR.CMP_NOTE, "셋 가운데 가장 맛있는 곳입니다."])
+    nv = b._naver_from({"title": "대전 가나동 양꼬치 3곳 비교", "sections": [{"heading": "a", "lines": ["b"]}],
+                        "compare": {"head": ["구분", "가", "나", "다"], "rows": [["주차", "됨", "안 됨", "확인 필요"], ["예약", "됨", "됨", "안 됨"]]}}, {"title": "다른 제목"}, res)
+    assert len(nv["compare"]["head"]) == 4 and nv["compare"]["rows"][0][3] == "확인 필요"
+    f = BC.compare(str(tmp_path / "c4.png"), "한눈에 비교", nv["compare"]["head"], nv["compare"]["rows"])
+    assert f and os.path.isfile(f)
+    assert b._auto_ok({"status": "pending", "level": "pass", "id": 0, "issue_id": iss["id"]}) is False      # 비교 정리 글은 자동 승인하지 않는다
+    b.save_cfg({"own_compare": False})
+    b.own.cmp_add("대전 가나동", "칼국수")
+    assert b.own.sync(force=True)["added"] != ["대전 가나동 칼국수 3곳 비교 정리"]

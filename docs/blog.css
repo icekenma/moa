@@ -374,3 +374,8 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-memo .bl-auto-h{margin:0}
 .bl-memo .bl-btn{align-self:flex-start}
 .bl-memo .bl-own-list li .bl-x{width:26px;height:26px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);background:var(--card);padding:0}
+
+/* v6.24 비교 정리 글감 */
+.bl-cmp{margin-top:10px}
+.bl-cmp-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.bl-cmp .bl-sub{margin:0}

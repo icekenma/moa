@@ -459,8 +459,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   // ---------- 내 자료 글감(레시피·사진) 연동 (v6.06) ----------
   function ownCard(v) {
-    const o = v.own, c = v.cfg, names = { memo: "내 메모", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
-    const memos = o.memos || [];
+    const o = v.own, c = v.cfg, names = { memo: "내 메모", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const memos = o.memos || [], cmps = o.cmps || [];
     const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
     const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
     const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
@@ -472,9 +472,21 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <button type="button" class="bl-btn main" data-memoadd>메모 저장</button>
           ${memos.length ? `<ul class="bl-own-list">${memos.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.title)}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-memodel="${m.id}" aria-label="메모 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
         </div>
+        <div class="bl-memo bl-cmp"><h3 class="bl-auto-h">비교 정리 글감 <small>지역과 업종을 적으면 공개된 정보로 가게를 견주는 글을 써요</small></h3>
+          <div class="bl-cmp-row">
+            <input class="bl-in" id="blCmpA" maxlength="30" placeholder="지역 (예: 세종 ○○동)" aria-label="지역">
+            <input class="bl-in" id="blCmpW" maxlength="30" placeholder="업종 (예: 양꼬치)" aria-label="업종">
+          </div>
+          <input class="bl-in" id="blCmpS" maxlength="100" placeholder="가게 이름 2~3곳, 쉼표로 (비우면 알아서 3곳)" aria-label="견줄 가게 이름">
+          <input class="bl-in" id="blCmpN" maxlength="300" placeholder="견줄 때 볼 점 (선택. 예: 주차, 단체석, 늦게까지 여는지)" aria-label="견줄 때 볼 점">
+          <button type="button" class="bl-btn main" data-cmpadd>비교 글감 저장</button>
+          <p class="bl-sub">직접 가 본 후기가 아니라는 문장이 글 첫머리에 들어가요. 남의 후기 문장·사진은 쓰지 않고 맛 순위도 매기지 않아요. 확인 못 한 값은 '확인 필요'로 적고, 이 글은 자동 승인되지 않아요.</p>
+          ${cmps.length ? `<ul class="bl-own-list">${cmps.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.area)} ${esc(m.what)}${m.shops.length ? ` · ${esc(m.shops.join(", "))}` : ""}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-cmpdel="${m.id}" aria-label="비교 글감 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
+        </div>
         <form class="bl-form" id="blOwn">
           <label class="bl-sw"><input type="checkbox" data-cfg="own_on" ${c.own_on ? "checked" : ""}><span>내 자료를 글감으로 올리기</span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_memo" ${c.own_memo ? "checked" : ""}><span>내 메모 <small>가장 먼저 글감이 돼요</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_compare" ${c.own_compare ? "checked" : ""}><span>비교 정리 글감 <small>적어 둔 지역·업종</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_recipe" ${c.own_recipe ? "checked" : ""}><span>요리책 레시피 <small>건강 › 식단의 요리책</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_diary" ${c.own_diary ? "checked" : ""}><span>사진 일기 <small>제목·본문이 있는 날, 내 사진이 글에 들어가요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_gear" ${c.own_gear ? "checked" : ""}><span>카메라별 사진 <small>평가가 끝난 사진 가운데 점수 높은 것</small></span></label>
@@ -704,6 +716,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (r) toast(r.msg);
       return;
     }
+    if ((b = t("[data-cmpadd]"))) {
+      const r = await act(() => api("POST", "/api/blog/cmp", { area: $("#blCmpA").value, what: $("#blCmpW").value, shops: $("#blCmpS").value, note: $("#blCmpN").value }), null, true).catch(() => null);
+      if (r) toast(r.msg);
+      return;
+    }
+    if ((b = t("[data-cmpdel]"))) { if (confirm("이 비교 글감을 지울까요?")) await act(() => api("DELETE", `/api/blog/cmp/${b.dataset.cmpdel}`), "지웠어요", true).catch(() => {}); return; }
     if ((b = t("[data-memodel]"))) { if (confirm("이 메모를 지울까요?")) await act(() => api("DELETE", `/api/blog/memo/${b.dataset.memodel}`), "지웠어요", true).catch(() => {}); return; }
     if ((b = t("[data-own-sync]")) && !b.disabled) { b.disabled = true; return void await act(() => api("POST", "/api/blog/own/sync"), "내 자료에서 글감을 찾아 올렸어요", true).catch(() => {}); }
     if ((b = t("[data-approve]"))) {

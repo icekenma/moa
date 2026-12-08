@@ -60,6 +60,8 @@ SEASON = {1: ("연말정산 간소화 서비스 일정과 준비 서류", "자�
 AI_WORDS = ("알아보겠습니다", "살펴보겠습니다", "알아볼까요", "해볼까요", "궁금하시죠", "궁금하신가요", "꿀팁", "놓치지 마세요", "함께 알아", "도움이 되셨",
             "라고 할 수 있습니다", "결론적으로", "마지막으로,", "이처럼 ", "다양한 ")     # 기계가 쓴 티·블로그 상투어(글투 검사)
 FAKE_EXP = re.compile(r"제가 직접|직접 해보니|직접 써보니|써봤는데|다녀왔는데|해봤더니")
+CMP_FAKE = re.compile(r"먹어 ?보니|먹어 ?봤|가 ?보니|가 ?봤|다녀왔|방문해 ?보니|방문했습니다|맛있었|주문해 ?봤|시켜 ?봤")      # 비교 정리 글: 가 본 척하는 표현
+CMP_RANK = re.compile(r"(가장|제일) 맛있|맛집 ?1위|1등 맛집|최고의 맛|맛 순위|맛은 .{0,8}(1위|으뜸)")                       # 비교 정리 글: 맛 순위·단정
 GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급일", "지급", "총정리", "정리", "조회", "안내", "일정", "적용일",
            "변경점", "변경", "대처요령", "요령", "한눈에", "보기", "순서", "확인", "언제", "얼마", "누가", "어떻게", "올해", "내년", "이번"}
 ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "글 보강"}
@@ -94,7 +96,7 @@ DEFAULTS = {
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
     "own_day": 2,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
     "own_score": 88,            # 내 자료 글감 점수(높을수록 그날 먼저 쓴다)
-    "own_recipe": True, "own_diary": True, "own_gear": True, "own_memo": True,
+    "own_recipe": True, "own_diary": True, "own_gear": True, "own_memo": True, "own_compare": True,
     "follow_text": "", "follow_url": "",      # 글 끝에 붙는 한 줄(다른 채널로 이어지는 통로, v6.23). 비어 있으면 안 붙는다
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
@@ -289,6 +291,16 @@ NAVER_SUBS = {"tax": "세금·연말정산", "welfare": "지원금·복지", "po
               "recipe": "요리·레시피", "photo": "사진·나들이"}
 SUB_MIN = 3
 
+def _cmp_note(n):
+    """비교 정리 글의 첫 구역 첫 줄에 '방문 후기가 아니다'라는 문장을 둔다(답에 빠져 있으면 넣는다)."""
+    secs = n.get("sections") if isinstance(n, dict) else None
+    if not isinstance(secs, list) or not secs or not isinstance(secs[0], dict):
+        return
+    lines = [str(x) for x in (secs[0].get("lines") or [])] if isinstance(secs[0].get("lines"), list) else []
+    if not any(PR.CMP_NOTE[:22] in x for x in lines[:2]):
+        secs[0]["lines"] = [PR.CMP_NOTE] + lines
+
+
 class Blog:
     def __init__(self, rt, data_dir=None, http=None):
         self.rt = rt
@@ -345,7 +357,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -740,6 +752,8 @@ class Blog:
         om = self.own.meta(iss["id"])
         if om:                                    # 내 자료 글: 자료에 적힌 숫자(분량·날짜)는 근거로 친다
             res["own"], res["own_kind"] = om["material"], om["kind"]
+            if om["kind"] == "compare":
+                _cmp_note(data.get("naver"))
         one = not isinstance(data.get("article"), dict) and isinstance(data.get("naver"), dict)      # v6.21: 네이버 글 한 편만 받는다
         if one:
             data["article"] = article_from_naver(data["naver"])
@@ -861,7 +875,8 @@ class Blog:
             raise ValueError("네이버판 제목이 원본과 거의 같아요. '제목을 원본과 다르게'라고 다시 요청해 주세요")
         key3 = [{"title": str(x.get("title", ""))[:30], "points": [str(y)[:60] for y in _list(x.get("points"), 3)]} for x in _list(n.get("key3"), 3) if isinstance(x, dict) and x.get("title")]
         cmp_ = n.get("compare") if isinstance(n.get("compare"), dict) else None
-        cmp_ = {"head": [str(x)[:24] for x in _list(cmp_.get("head"), 3)], "rows": [[str(c)[:60] for c in r[:3]] for r in _list(cmp_.get("rows"), 7) if isinstance(r, list) and len(r) >= 3]} if cmp_ else None
+        kc = min(4, max(3, len(_list(cmp_.get("head"))))) if cmp_ else 3          # 비교 표는 3~4칸(가게 3곳까지)
+        cmp_ = {"head": [str(x)[:24] for x in _list(cmp_.get("head"), kc)], "rows": [[str(c)[:60] for c in r[:kc]] for r in _list(cmp_.get("rows"), 7) if isinstance(r, list) and len(r) >= kc]} if cmp_ else None
         fl = n.get("flow") if isinstance(n.get("flow"), dict) else None
         fl = {"title": str(fl.get("title") or "")[:30], "sub": str(fl.get("sub") or "")[:44],
               "steps": [{"title": str(x.get("title"))[:20], "desc": str(x.get("desc") or "")[:60], "icon": str(x.get("icon") or "")[:12]}
@@ -873,7 +888,7 @@ class Blog:
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 15)],
                 "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
-                "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) == 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
+                "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) >= 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
 
@@ -881,6 +896,8 @@ class Blog:
         p = self.post_row(a["ref"])
         n = data.get("naver") if isinstance(data, dict) and "naver" in data else data
         res = json.loads(p["research"])
+        if res.get("own_kind") == "compare":
+            _cmp_note(n)
         nv = self._naver_from(n, json.loads(p["content"]), res, same=True)
         old = json.loads(p["naver"] or "null") or {}
         for k in ("own_ok", "own_drop"):                    # 내 사진 확정은 이어 간다
@@ -1430,8 +1447,18 @@ class Blog:
         tone = self._tone(full)
         if tone:
             flag("warn", "tone", f"기계가 쓴 티 나는 표현: {', '.join(tone)}")
-        if FAKE_EXP.search(full) and not res.get("own"):
+        is_cmp = res.get("own_kind") == "compare"
+        if FAKE_EXP.search(full) and (is_cmp or not res.get("own")):
             flag("fail", "fake", "지어낸 경험담 같은 표현")
+        if is_cmp:                                # 비교 정리 글(v6.24): 가 본 척·맛 순위는 받지 않고, 첫머리 고지가 있어야 한다
+            m = CMP_FAKE.search(full)
+            if m:
+                flag("fail", "fake", f"가 본 것처럼 읽히는 표현: {m.group(0)}")
+            m = CMP_RANK.search(full)
+            if m:
+                flag("fail", "rank", f"맛 순위·단정 표현: {m.group(0)}")
+            if PR.CMP_NOTE[:22] not in full:
+                flag("fail", "note", "'직접 방문한 후기가 아니라는' 첫머리 문장이 없어요")
         if not any(f.get("official") for f in res["facts"]) and not res.get("own"):
             flag("warn", "official", "공식 출처(정부·기관) 없이 보도만으로 썼어요" + ("" if "보도 기준" in full else " - 글에 '보도 기준'이라고 밝혀 주세요"))
         checked = [f for f in res["facts"] if f.get("url_ok") is not None]
@@ -1533,7 +1560,7 @@ class Blog:
         if self.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],)):
             return False
         om = self.own.meta(p["issue_id"])
-        return not (om and om["photos"])
+        return not (om and (om["photos"] or om["kind"] == "compare"))      # 실제 가게 이름이 나오는 비교 정리 글은 사람이 보고 승인한다
 
     def approve_bulk(self):
         """승인 대기 가운데 검수를 통과한 글을 한 번에 승인한다(사람이 누른 것). 걸린 점이 있는 글은 남긴다."""

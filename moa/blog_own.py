@@ -8,6 +8,8 @@
 - 건강 자료 가운데 레시피만 쓴다. 몸 기록·검사 수치·식단 기록·기구 사진은 블로그로 가지 않는다.
 - 사진은 얼굴이 잡힌 것·사람으로 묶인 것·휴지통에 있는 것을 빼고, 다시 저장하면서 촬영 위치 같은 꼬리 정보를 지운다.
 - 사진편집 프로그램의 코드는 쓰지 않는다. 같은 노트북에서 그 프로그램이 열어 둔 주소로 목록과 줄인 그림만 읽는다.
+- 비교 정리(v6.24): 지역·업종(과 가게 이름)을 적어 두면 '○○ ○○ 비교 정리' 글감이 된다. 직접 가 본 후기가 아니라 공개된 정보를 모아 견주는 글이고,
+  글 첫머리에 그 사실을 밝힌다(서버가 빠지면 넣는다). 남의 후기 문장·사진은 쓰지 않고, 맛 순위를 매기지 않는다.
 - 글감은 '내 자료'로 표시돼 후보에 바로 올라가고, 글은 다른 글과 똑같이 사람이 승인해야 발행된다.
 """
 import json
@@ -16,8 +18,8 @@ import re
 import urllib.request
 
 SOURCE = "내 자료"
-KINDS = ("memo", "diary", "recipe", "gear")
-KIND_NAME = {"memo": "내 메모", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+KINDS = ("memo", "compare", "diary", "recipe", "gear")
+KIND_NAME = {"memo": "내 메모", "compare": "비교 정리", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
 PERSON = re.compile(r"사람|인물|얼굴|셀카|친구|가족|아이|아기|여자|남자|커플|우리|일행|부모|엄마|아빠|동료|손님")   # 사진 메모·제목에 이런 말이 있으면 기본으로 뺀다
 GENERIC_SRC = "많이 해 먹는 집밥"                 # 처음부터 들어 있던 일반 레시피(직접 넣은 것보다 뒤에 쓴다)
 
@@ -26,6 +28,7 @@ class Own:
     def __init__(self, blog):
         self.b = blog
         self.fetch_img = self._fetch_img          # 시험에서 바꿔 끼운다
+        blog.db.x("CREATE TABLE IF NOT EXISTS bl_cmp(id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, what TEXT NOT NULL, shops TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL)")
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_memo(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
 
     # ---------- 내 메모(v6.23): 직접 겪은 일을 짧게 적어 두면 그것을 뼈대로 글을 쓴다 ----------
@@ -48,6 +51,40 @@ class Own:
     def memos(self):
         return [{"key": f"memo:{r['id']}", "kind": "memo", "title": r["title"], "keyword": r["title"], "category": "other", "angle": "직접 해 본 기록",
                  "material": f"[내 메모] {r['title']} ({r['created'][:10]} 적음)\n{r['body']}", "photos": []} for r in self.b.db.q("SELECT * FROM bl_memo ORDER BY id")]
+
+    # ---------- 비교 정리 글감(v6.24): 지역 + 업종(+ 가게 이름). 방문 후기가 아니라 공개 정보를 모아 견주는 글 ----------
+    def cmp_list(self):
+        used = self._used()
+        return [dict(r, shops=json.loads(r["shops"] or "[]"), used=f"own:compare:{r['id']}" in used) for r in self.b.db.q("SELECT * FROM bl_cmp ORDER BY id DESC LIMIT 60")]
+
+    def cmp_add(self, area, what, shops="", note=""):
+        from .blog import _iso
+        clean = lambda v, n: re.sub(r"\s+", " ", str(v or "")).strip()[:n]
+        area, what, note = clean(area, 30), clean(what, 30), clean(note, 300)
+        names = list(dict.fromkeys(x for x in (clean(x, 30) for x in re.split(r"[,\n/]+", str(shops or ""))) if len(x) >= 2))
+        if len(area) < 2 or len(what) < 2:
+            raise ValueError("지역과 업종을 적어 주세요(예: 지역 '세종 ○○동', 업종 '양꼬치')")
+        if len(names) == 1 or len(names) > 3:
+            raise ValueError("가게 이름은 비워 두거나 2~3곳을 쉼표로 나눠 적어 주세요(표 한 장에 3곳까지 들어가요)")
+        cid = self.b.db.x("INSERT INTO bl_cmp(area, what, shops, note, created) VALUES(?,?,?,?,?)", (area, what, json.dumps(names, ensure_ascii=False), note, _iso()))
+        return {"id": cid, "msg": "비교 글감을 저장했어요. 다음 글감 넣기 때 글감으로 올라가요"}
+
+    def cmp_del(self, cid):
+        self.b.db.x("DELETE FROM bl_cmp WHERE id=?", (int(cid),))
+        return {"ok": True}
+
+    def compares(self):
+        out = []
+        for r in self.b.db.q("SELECT * FROM bl_cmp ORDER BY id"):
+            names = json.loads(r["shops"] or "[]")
+            n = len(names) or 3
+            m = [f"[비교 정리] 지역: {r['area']} · 업종: {r['what']}",
+                 "견줄 가게: " + (", ".join(names) if names else f"정해 두지 않음(공개 정보가 가장 잘 확인되는 {n}곳을 고릅니다)")]
+            if r["note"]:
+                m.append("견줄 때 볼 점: " + r["note"])
+            out.append({"key": f"compare:{r['id']}", "kind": "compare", "title": f"{r['area']} {r['what']} {n}곳 비교 정리", "keyword": f"{r['area']} {r['what']}",
+                        "category": "consumer", "angle": "비교 정리", "material": "\n".join(m), "photos": []})
+        return out
 
     # ---------- 사진편집 프로그램에서 읽기 ----------
     def _aj(self, path):
@@ -141,7 +178,7 @@ class Own:
         return out
 
     def candidates(self, kind):
-        return {"memo": self.memos, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
+        return {"memo": self.memos, "compare": self.compares, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
 
     # ---------- 글감 넣기 ----------
     def _used(self):
@@ -168,7 +205,7 @@ class Own:
         added = []
         for i in range(want):
             rest = ["recipe", "gear"] if (total + i) % 2 == 0 else ["gear", "recipe"]      # 새 사진 일기가 있으면 그것부터, 나머지는 번갈아
-            order = [x for x in ["memo", "diary"] + rest if x in kinds]      # 직접 적은 메모가 가장 먼저
+            order = [x for x in ["memo", "compare", "diary"] + rest if x in kinds]      # 직접 적은 메모·비교 글감이 가장 먼저
             k = next((x for x in order if pool.get(x)), None)
             if not k:
                 break
@@ -189,7 +226,7 @@ class Own:
         rows = self.b.db.q("SELECT id, title, reason, status, fetched FROM bl_issues WHERE source=? ORDER BY id DESC LIMIT 6", (SOURCE,))
         st = self.b.db.get_setting("blog_own_stat") or {}
         return {"on": bool(c["own_on"]), "day": c["own_day"], "kinds": {k: bool(c["own_" + k]) for k in KINDS}, "left": st.get("left") or {}, "at": st.get("at"),
-                "errors": st.get("errors") or [], "memos": self.memo_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
+                "errors": st.get("errors") or [], "memos": self.memo_list(), "cmps": self.cmp_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
 
     # ---------- 글에 붙는 것 ----------
     def meta(self, issue_id):

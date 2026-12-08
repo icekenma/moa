@@ -232,17 +232,19 @@ def oneline(path, text):
 
 
 def compare(path, title, head, rows):
-    """비교 표 카드(3칸): head = ["구분","A","B"], rows = [[..,..,..]]"""
+    """비교 표 카드(3~4칸): head = ["구분","A","B"(,"C")], rows = [[..,..,..]]"""
     F = _fonts()
-    head = [str(x) for x in (head or [])][:3]
-    rows = [[str(c) for c in r[:3]] for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= 3][:7]
-    if not F or len(head) < 3 or len(rows) < 2:
+    head = [str(x) for x in (head or [])][:4]
+    k = len(head)
+    rows = [[str(c) for c in r[:k]] for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= k][:7]
+    if not F or k < 3 or len(rows) < 2:
         return None
     from PIL import Image, ImageDraw
-    fk, fv = F(28, True), F(28)
+    fk, fv = (F(28, True), F(28)) if k == 3 else (F(25, True), F(25))
     tmp = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    rest = (W - PAD * 2 - 330) // 2
-    cw = [330, rest, rest]
+    first = 330 if k == 3 else 210
+    rest = (W - PAD * 2 - first) // (k - 1)
+    cw = [first] + [rest] * (k - 1)
     cells = [[_wrap(tmp, _plain(c), fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
     hs = [max(len(c) for c in r) * 40 + 32 for r in cells]
     h = max(H, 150 + sum(hs) + 50)

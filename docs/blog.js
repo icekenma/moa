@@ -421,7 +421,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>네이버 뒤 블로그스팟까지(분)</span><input class="bl-in" name="blog_after_min" type="number" min="0" max="2880" value="${c.blog_after_min}"></label>
           <label class="wide"><span>글 끝 안내 한 줄 <small>다른 채널로 이어지는 통로. 비우면 안 붙어요</small></span><input class="bl-in" name="follow_text" maxlength="80" placeholder="예: 새 글 소식은 쓰레드에서 받아 보세요" value="${esc(c.follow_text || "")}"></label>
           <label class="wide"><span>그 주소</span><input class="bl-in" name="follow_url" type="url" inputmode="url" placeholder="https://…" value="${esc(c.follow_url || "")}" autocomplete="off"></label>
-          <label><span>네이버 하루 발행 상한</span><input class="bl-in" name="naver_cap" type="number" min="1" max="6" value="${c.naver_cap}"></label>
+          <label><span>네이버 하루 발행 상한(1~10)</span><input class="bl-in" name="naver_cap" type="number" min="1" max="10" value="${c.naver_cap}"></label>
           <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="20" max="240" value="${c.naver_gap_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
           <label class="bl-sw"><input type="checkbox" name="verify_urls" ${c.verify_urls ? "checked" : ""}><span>출처 주소를 열어 값 확인</span></label>

@@ -415,7 +415,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>모으는 시각</span><input class="bl-in" name="daily_time" type="time" value="${esc(c.daily_time)}"></label>
           <label><span>미리 고를 이슈 수</span><input class="bl-in" name="pick" type="number" min="1" max="6" value="${c.pick}"></label>
           <label><span>최소 점수(30~90)</span><input class="bl-in" name="min_score" type="number" min="30" max="90" value="${c.min_score}"></label>
-          <label><span>하루 발행 상한</span><input class="bl-in" name="publish_cap" type="number" min="1" max="6" value="${c.publish_cap}"></label>
+          <label><span>블로그스팟 하루 발행 상한(1~20)</span><input class="bl-in" name="publish_cap" type="number" min="1" max="20" value="${c.publish_cap}"></label>
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="naver_first" ${c.naver_first ? "checked" : ""}><span>네이버에 먼저 올리기 <small>블로그스팟은 그 뒤에</small></span></label>
           <label><span>네이버 뒤 블로그스팟까지(분)</span><input class="bl-in" name="blog_after_min" type="number" min="0" max="2880" value="${c.blog_after_min}"></label>

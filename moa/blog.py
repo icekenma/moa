@@ -101,7 +101,7 @@ DEFAULTS = {
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
-CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 6), "gap_min": (20, 240), "expire_h": (6, 72),
+CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 20), "gap_min": (20, 240), "expire_h": (6, 72),
         "naver_cap": (1, 20), "naver_gap_min": (20, 240),
         "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3),
         "own_day": (0, 3), "own_score": (50, 99), "blog_after_min": (0, 2880)}

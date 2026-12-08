@@ -1284,6 +1284,29 @@ class Blog:
         self._naver_run(r["id"])
         return True
 
+    def _naver_already(self, title, fresh=False):
+        """내 네이버 블로그에 같은 제목의 글이 이미 있으면 그 글 번호. fresh면 글 목록을 지금 한 번 읽어 확인한다(읽기만)."""
+        key = re.sub(r"\s+", "", str(title or ""))
+        if not key:
+            return None
+        used = set()
+        for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'"):
+            m = re.search(r"(\d{9,})", str((json.loads(r["naver"] or "null") or {}).get("url") or ""))
+            if m:
+                used.add(m.group(1))                 # 이미 다른 글에 이어 둔 번호는 뺀다
+        rows = list(self.db.q("SELECT log_no, title FROM bl_nstat ORDER BY day DESC LIMIT 400"))
+        if fresh:
+            bid = (self.db.get_setting("blog_naver") or {}).get("blog")
+            try:
+                if bid and self.ego.ready():
+                    rows = self.stats._rows(self.ego.naver_stats(bid, 1).get("items")) + rows
+            except Exception:
+                pass
+        for r in rows:
+            if re.sub(r"\s+", "", str(r.get("title") or "")) == key and str(r.get("log_no")) not in used:
+                return str(r["log_no"])
+        return None
+
     def _naver_run(self, pid, dry=False):
         p = self.post_row(pid)
         nv = json.loads(p["naver"])
@@ -1292,9 +1315,21 @@ class Blog:
         os.makedirs(self.ego.dir, exist_ok=True)
         blog = (self.db.get_setting("blog_naver") or {}).get("blog")
 
+        prev = nv.get("ego") or {}
+        tried = bool(prev.get("pub")) or prev.get("state") in ("fail", "running")      # 앞서 올리려다 끝을 못 본 적이 있는 글
+
         def work():
             try:
                 if not dry:
+                    dup = self._naver_already(nv["title"], fresh=tried)          # 같은 제목의 글이 이미 올라가 있으면 다시 올리지 않는다(v6.42: 실패로 적힌 뒤 재시도해 두 번 올라간 일)
+                    if dup:
+                        cur = json.loads(self.post_row(pid)["naver"])
+                        cur.update({"posted": _iso(), "url": f"https://blog.naver.com/{blog}/{dup}" if blog else ""})
+                        cur.pop("want", None)
+                        cur["ego"] = {"state": "published", "at": _iso(), "msg": "네이버에 같은 제목의 글이 이미 있어 다시 올리지 않고 그 글로 이었어요"}
+                        self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), _iso(), pid))
+                        self.notify("blog", "네이버에 이미 올라간 글이에요", f"'{nv['title'][:30]}' 글이 이미 있어 다시 올리지 않았어요.")
+                        return
                     self._naver_sub_make(pid)                      # 글이 쌓였으면 하위 카테고리를 먼저 만든다
                 no, cname, _ = self.naver_cat(pid)
                 if not no and self.naver_cats_sync():          # 번호를 모르는 카테고리면(네이버에서 직접 만든 것 등) 목록을 읽어 온다

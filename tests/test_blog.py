@@ -1019,3 +1019,14 @@ def test_onepage_card_numbered_sections_ask_and_own_links(env, tmp_path):
     mk(i2, "양꼬치 비교", "양꼬치", {"posted": "2026-12-07T09:00:00", "url": "https://blog.naver.com/me/12"})
     mk(i1, "아직 안 올린 글", "세금", {"want": "x"})
     assert b.related(me) == [("종부세 납부 기한", "https://blog.naver.com/me/11")]
+
+
+def test_naver_same_title_is_not_published_twice(env):
+    """v6.42 같은 제목의 글이 이미 네이버에 있으면(앞선 시도가 실패로 적혔어도) 다시 올리지 않고 그 글로 잇는다."""
+    rt, _ = env
+    b = rt.blog
+    rt.db.x("INSERT INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES('2026-12-08','224508067183','자동차세 연납 신청 기간','', '', 8, 0, 0)")
+    assert b._naver_already("자동차세  연납 신청 기간") == "224508067183" and b._naver_already("다른 제목") is None and b._naver_already("") is None
+    rt.db.x("INSERT INTO bl_posts(issue_id, title, keyword, angle, score, status, level, content, html, created, updated, naver) VALUES(0,'x','k','',80,'published','pass','{}','','t','t',?)",
+            (json.dumps({"posted": "2026-12-08T09:00:00", "url": "https://blog.naver.com/me/224508067183"}),))
+    assert b._naver_already("자동차세 연납 신청 기간") is None        # 이미 다른 글에 이어 둔 번호는 다시 쓰지 않는다

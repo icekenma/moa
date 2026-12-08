@@ -488,3 +488,27 @@ def test_reads_stop_at_naver_wall_and_log_says_how_far_it_got(auto_env):
     assert g._job(jid)["cols"]["hold"] and a.due(g._job(jid), datetime.now() + GA.timedelta(hours=7)) is False
     c = create_app(rt).test_client()
     assert c.get("/api/gather/auto/log").get_json()["summary"]["n"] == 1
+
+
+def test_log_lists_runs_and_job_changes_split_by_auto(env):
+    """v6.51 수집 로그: 모으기 한 번 한 번과 수집을 만들고·끄고·지운 일이 새것부터 보이고, 자동/직접으로 나뉜다."""
+    rt, box = env
+    g = rt.gather
+    jid = g.add({"kind": "news", "cfg": {"query": "전기요금 인상"}, "sched": {"mode": "weekly", "time": "07:30", "dow": 1}})["id"]
+    box["pages"]["search.naver.com"] = {"items": [{"title": "전기요금 인상 발표", "link": "https://news.example.com/1"}]}
+    g._do(g._job(jid), True)
+    g._do(g._job(jid), False)
+    g.save(jid, {"on": False})
+    L = g.log()
+    acts = [(r["type"], r["act"], r["auto"]) for r in L["rows"]]
+    assert ("event", "수집 만들기", False) in acts and ("event", "자동으로 모으기 끔", False) in acts
+    runs = [r for r in L["rows"] if r["type"] == "run"]
+    assert len(runs) == 2 and {r["auto"] for r in runs} == {True, False} and all(r["job"] == "전기요금 인상" and r["job_id"] == jid for r in runs)
+    assert sum(r["new"] for r in runs) == 1 and L["today"]["auto"] == 1 and L["today"]["me"] == 3 and L["today"]["new"] == 1
+    assert [r["auto"] for r in g.log(who="auto")["rows"]] == [True] and all(not r["auto"] for r in g.log(who="me")["rows"])
+    assert g.log(before="2000-01-01T00:00:00")["rows"] == []
+    g.remove(jid)
+    L = g.log()
+    assert L["rows"][0]["act"] == "수집 지우기" and L["rows"][0]["job"] == "전기요금 인상"
+    c = create_app(rt).test_client()
+    assert c.get("/api/gather/log?who=me").get_json()["rows"]

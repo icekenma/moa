@@ -1708,6 +1708,11 @@ def create_app(rt, updater=None):
         a = request.args
         return _ga(rt.gather.rows, jid, a.get("q", ""), a.get("new") == "1", a.get("sort", ""), store=a.get("store", type=int), tkey=a.get("tkey") or None)
 
+    @app.get("/api/gather/log")
+    def gather_log():
+        a = request.args
+        return _ga(rt.gather.log, a.get("who", ""), a.get("before", ""))
+
     @app.get("/api/gather/auto/cats")
     def gather_cats():
         from .gather_cats import tree

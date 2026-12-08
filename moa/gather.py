@@ -362,6 +362,9 @@ class Gather:
                 first_run INTEGER NOT NULL, last_run INTEGER NOT NULL, first_ts TEXT NOT NULL, last_ts TEXT NOT NULL, UNIQUE(job_id, key))""")
         db.x("CREATE INDEX IF NOT EXISTS ix_ga_rows_job ON ga_rows(job_id, last_run)")
         from .gather_auto import Auto
+        db.x("CREATE TABLE IF NOT EXISTS ga_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, act TEXT NOT NULL, job_id INTEGER, job TEXT NOT NULL DEFAULT '', msg TEXT NOT NULL DEFAULT '')")
+        for _name, _act in (("add", "수집 만들기"), ("save", "수집 고치기"), ("remove", "수집 지우기")):      # 수집을 만들고 고치고 지운 일도 로그에 적는다(v6.51)
+            setattr(self, _name, self._logged(getattr(self, _name), _name, _act))
         self.auto = Auto(self)           # 자동수집: 분류를 골라 두면 돌아가며 모은다(gather_auto.py)
 
     @property
@@ -421,6 +424,57 @@ class Gather:
         sched = {"mode": mode, "time": tm, "dow": min(6, max(0, int(s.get("dow") or 0)))}
         name = str(d.get("name") or "").strip()[:40] or cfg["query"] or _host((cfg["urls"] or [""])[0]) or KINDS[kind][0]
         return name, kind, cfg, sched
+
+    # ---------- 로그(v6.51): 모으기 한 번(ga_runs)과 수집을 만들고·고치고·지운 일(ga_events)을 한 줄로 이어 본다. 자동/직접을 나눈다 ----------
+    def _logged(self, fn, name, act):
+        def run(*a, **k):
+            jid = a[0] if name != "add" and a and isinstance(a[0], int) else None
+            d = (a[0] if name == "add" else a[1] if len(a) > 1 else None) or {}
+            job = ""
+            if jid:
+                try:
+                    job = self._job(jid)["name"]
+                except Exception:
+                    job = ""
+            r = fn(*a, **k)
+            what = act
+            if name == "save" and isinstance(d, dict) and set(d) <= {"on"}:
+                what = "자동으로 모으기 켬" if d.get("on") else "자동으로 모으기 끔"
+            try:
+                self.db.x("INSERT INTO ga_events(ts, auto, act, job_id, job, msg) VALUES(?,?,?,?,?,?)", (_now(), 0, what, jid, str(job or (d.get("name") if isinstance(d, dict) else "") or "")[:60], ""))
+            except Exception:
+                pass
+            return r
+        return run
+
+    def log(self, who="", before="", n=120):
+        """수집 로그: 새것부터. who = '' 전체 | 'me' 직접 | 'auto' 자동. before = 이 시각보다 앞의 것(더 보기)."""
+        n = max(20, min(300, int(n or 120)))
+        cond, args = [], []
+        if who == "me":
+            cond.append("auto=0")
+        elif who == "auto":
+            cond.append("auto=1")
+        if before:
+            cond.append("ts < ?")
+            args.append(str(before)[:19])
+        w = (" AND " + " AND ".join(cond)) if cond else ""
+        out = []
+        for r in self.db.q(f"SELECT r.id, r.ts, r.auto, r.state, r.n, r.new_n, r.stat, r.msg, r.job_id, j.name, j.kind FROM ga_runs r LEFT JOIN ga_jobs j ON j.id=r.job_id WHERE 1=1{w.replace('auto', 'r.auto').replace('ts <', 'r.ts <')} ORDER BY r.ts DESC, r.id DESC LIMIT ?", (*args, n + 1)):
+            try:
+                stat = json.loads(r["stat"]) if r["stat"] else {}
+            except ValueError:
+                stat = {}
+            out.append({"key": f"r{r['id']}", "ts": r["ts"], "auto": bool(r["auto"]), "type": "run", "act": "모으기", "state": r["state"], "n": r["n"], "new": r["new_n"],
+                        "job": r["name"] or "(지운 수집)", "job_id": r["job_id"] if r["name"] else None, "kind": r["kind"] or "", "msg": r["msg"] or "", "stat": stat if isinstance(stat, dict) else {}})
+        for r in self.db.q(f"SELECT * FROM ga_events WHERE 1=1{w} ORDER BY ts DESC, id DESC LIMIT ?", (*args, n + 1)):
+            out.append({"key": f"e{r['id']}", "ts": r["ts"], "auto": bool(r["auto"]), "type": "event", "act": r["act"], "state": "ok", "n": 0, "new": 0, "job": r["job"], "job_id": r["job_id"], "kind": "", "msg": r["msg"], "stat": {}})
+        out.sort(key=lambda x: (x["ts"], x["key"]), reverse=True)
+        more = len(out) > n
+        today = _now()[:10]
+        c = self.db.one("SELECT SUM(auto=1) AS a, SUM(auto=0) AS m, SUM(state IN ('fail','wall')) AS bad, SUM(new_n) AS new FROM ga_runs WHERE ts >= ?", (today,)) or {}
+        ev = (self.db.one("SELECT COUNT(*) AS n FROM ga_events WHERE ts >= ?", (today,)) or {"n": 0})["n"]
+        return {"rows": out[:n], "more": more, "today": {"auto": int(c.get("a") or 0), "me": int(c.get("m") or 0) + int(ev or 0), "bad": int(c.get("bad") or 0), "new": int(c.get("new") or 0)}}
 
     def add(self, d):
         name, kind, cfg, sched = self._clean(d)

@@ -35,7 +35,7 @@
 
   addApp({
     id: "gather", name: "수집", desc: "Ego Lite로 정보 모으기", home: "#gather", secs: ["gather"], icon: IC.box,
-    tabs: [["gather/home", "수집함", IC.box], ["gather/auto", "자동수집", IC.auto], ["gather/rows", "결과", IC.rows], ["gather/new", "새 수집", IC.add]],
+    tabs: [["gather/home", "수집함", IC.box], ["gather/auto", "자동수집", IC.auto], ["gather/rows", "결과", IC.rows], ["gather/log", "로그", '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1.2"/><circle cx="4" cy="12" r="1.2"/><circle cx="4" cy="18" r="1.2"/>'], ["gather/new", "새 수집", IC.add]],
     skin: { meta: "#EDF0F7", vars: { "--deep": "#0F1A3D", "--deep2": "#1B2A5C", "--bg": "#EDF0F7", "--hl": "#FF4F74", "--solid": "#0F1A3D",
       "--on-deep": "#E8ECF8", "--on-deep2": "#A9B3D6", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(160deg,#2747E0 0%,#0F1A3D 78%)", ink: "#FFFFFF", sub: "#C9D2F5", accent: "#FF8FA6" },
@@ -470,11 +470,37 @@
     return true;
   }
 
+  // ---------- 로그(v6.51): 모으기 한 번 한 번과 수집을 만들고·고치고·지운 일. 자동/직접을 나눠 본다 ----------
+  const logGet = (before) => GET(`/api/gather/log?who=${(G.lf || {}).who || ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  const STAT_KO = { opened: "연 글", lists: "연 목록 화면", stores: "찾은 곳", posts: "새 글", read: "본문 보관", pics: "사진 보관", walls: "사람 확인 화면", min: "가장 싼 값", med: "가운데 값", max: "가장 비싼 값", n: "값 개수" };
+  function logView() {
+    const L = G.lg || { rows: [], today: {} }, T = L.today || {}, f = G.lf || {};
+    const ST = { ok: ["모음", ""], empty: ["맞는 항목 없음", "warn"], wall: ["사람 확인 화면에 막힘", "bad"], fail: ["실패", "bad"] };
+    const days = [];
+    for (const r of L.rows) { const d = r.ts.slice(0, 10); if (!days.length || days[days.length - 1][0] !== d) days.push([d, []]); days[days.length - 1][1].push(r); }
+    const title = (r) => (r.type === "event" ? r.act : r.state === "ok" ? (r.new ? `새 항목 ${r.new}건` : `${r.n}건 확인, 새 항목 없음`) : ST[r.state] ? ST[r.state][0] : r.state);
+    const row = (r) => `<li class="ga-lg ${r.state === "fail" || r.state === "wall" ? "bad" : r.state === "empty" ? "warn" : ""}"><details><summary><time>${r.ts.slice(11, 16)}</time><span class="ga-lg-who ${r.auto ? "auto" : "me"}">${r.auto ? "자동" : "직접"}</span>
+        <span class="ga-lg-t"><b>${esc(title(r))}</b><small>${esc(r.job || "")}</small></span></summary>
+        <dl class="ga-lg-d"><dt>한 일</dt><dd>${esc(r.act)}</dd><dt>누가</dt><dd>${r.auto ? "앱이 정해 둔 시각에 알아서" : "화면에서 직접 누름"}</dd><dt>시각</dt><dd>${esc(r.ts.replace("T", " "))}</dd>
+          ${r.job ? `<dt>수집</dt><dd>${r.job_id && r.type === "run" ? `<a href="#gather/rows?id=${r.job_id}">${esc(r.job)}</a>` : esc(r.job)}</dd>` : ""}
+          ${r.type === "run" ? `<dt>결과</dt><dd>${esc(ST[r.state] ? ST[r.state][0] : r.state)} · 확인 ${r.n}건 · 새 항목 ${r.new}건</dd>` : ""}
+          ${r.msg ? `<dt>내용</dt><dd>${esc(r.msg)}</dd>` : ""}
+          ${Object.entries(r.stat || {}).filter(([k, v]) => STAT_KO[k] && typeof v === "number" && v).map(([k, v]) => `<dt>${STAT_KO[k]}</dt><dd>${Number(v).toLocaleString("ko-KR")}</dd>`).join("")}</dl></details></li>`;
+    const chip = (v, label) => `<button type="button" data-lgwho="${v}" aria-pressed="${(f.who || "") === v}">${label}</button>`;
+    return `${head("로그", "모은 기록을 자동과 직접으로 나눠 봐요")}
+      <section class="ga-lg-sum" aria-label="오늘 모은 기록"><div><small>오늘 자동</small><b>${T.auto || 0}</b></div><div><small>오늘 직접</small><b>${T.me || 0}</b></div><div><small>새 항목</small><b>${T.new || 0}</b></div><div class="${T.bad ? "bad" : ""}"><small>안 된 일</small><b>${T.bad || 0}</b></div></section>
+      <div class="ga-seg two ga-lg-seg" role="group" aria-label="누가 했는지">${chip("", "전체")}${chip("auto", "자동")}${chip("me", "직접")}</div>
+      ${days.length ? days.map(([d, rs]) => `<section class="ga-lg-day"><h2>${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 <small>${rs.length}건</small></h2><ul>${rs.map(row).join("")}</ul></section>`).join("")
+        : `<section class="ga-empty"><h2>아직 기록이 없어요</h2><p>모으기를 한 번 돌리면 여기에 쌓여요.</p></section>`}
+      ${L.more ? `<button type="button" class="ga-btn" data-lgmore="${esc(L.rows[L.rows.length - 1].ts)}">더 보기</button>` : ""}
+      <p class="ga-note ga-lg-foot">줄을 누르면 세부가 열려요. 수집을 만들고·고치고·지운 일은 이 버전부터 적혀요.</p>`;
+  }
+
   function draw() {
     const host = $("#gaApp");
     if (!host || !G.v) return;
     const keep = document.activeElement && document.activeElement.id === "gaQ" ? document.activeElement.selectionStart : null;
-    host.innerHTML = ({ home, rows: rowsView, new: formView, read: readView, auto: autoView }[G.sub] || home)(G.v);
+    host.innerHTML = ({ home, rows: rowsView, new: formView, read: readView, auto: autoView, log: logView }[G.sub] || home)(G.v);
     pics(host);
     if (keep != null && $("#gaQ")) { $("#gaQ").focus(); $("#gaQ").setSelectionRange(keep, keep); }
     const cur = $(".ga-pick [aria-current]", host), nav = $(".ga-pick", host);          // 고른 수집이 가려져 있으면 보이는 곳으로
@@ -523,6 +549,8 @@
   async function onClick(e) {
     const t = (sel) => e.target.closest(sel);
     let x;
+    if ((x = t("[data-lgwho]"))) { G.lf = { who: x.dataset.lgwho }; G.lg = await logGet(); return draw(); }
+    if ((x = t("[data-lgmore]"))) { const m = await logGet(x.dataset.lgmore); G.lg = { ...m, rows: [...G.lg.rows, ...m.rows] }; return draw(); }
     if (G.sub === "auto" && !t("[data-del]") && await autoClick(e)) return;
     if ((x = t("[data-run]"))) {
       x.disabled = true;
@@ -575,7 +603,7 @@
 
   pages.gather = {
     async mount(h) {
-      G.sub = ["home", "rows", "new", "read", "auto"].includes(h.sub) ? h.sub : "home";
+      G.sub = ["home", "rows", "new", "read", "auto", "log"].includes(h.sub) ? h.sub : "home";
       setTop("수집", {});
       const id = Number(h.params.get("id")) || null;
       if (G.sub === "rows") { if (id && id !== G.job) { G.q = ""; G.onlyNew = false; G.sort = ""; G.rows = null; } G.job = id || G.job;
@@ -591,6 +619,7 @@
       if (G.sub === "read") { G.art = null; G.v = G.v || { jobs: [] }; draw(); G.art = await GET(`/api/gather/job/${id}/row/${Number(h.params.get("row"))}`); window.scrollTo(0, 0); return draw(); }
       G.v = await GET("/api/gather");
       if (G.sub === "auto") { await autoMount(h); draw(); return watch(); }
+      if (G.sub === "log") G.lg = await logGet();
       G.edit = G.sub === "new" && id ? G.v.jobs.find((j) => j.id === id) || null : null;
       if (G.sub === "rows") { if (!G.v.jobs.some((j) => j.id === G.job)) G.job = G.v.jobs.length ? G.v.jobs[0].id : null; await loadRows(); }
       draw(); watch();

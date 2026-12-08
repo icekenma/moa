@@ -50,6 +50,7 @@ html[data-sec="remote"] main{padding:0;gap:0;max-width:none}
 .rm-dot.alt{border-radius:6px;border-style:dashed}
 .rm-dot.go{animation:rm-ping .7s ease-out}
 @keyframes rm-ping{0%{opacity:1;transform:scale(.3)}100%{opacity:0;transform:scale(1.5)}}
+.rm-strip{margin:0;padding:9px 12px;border-radius:10px;border:1px solid var(--rm-line);background:var(--rm-card);font-size:12.5px;color:var(--rm-ink)}
 .rm-foot{padding:0 4px;font-size:12px;color:var(--rm-ink2)}
 .rm-foot.bad{color:var(--rm-bad)}
 @media (prefers-reduced-motion:reduce){.rm-chip.on i,.rm-dot.go{animation:none}.rm-dot.go{opacity:1}}

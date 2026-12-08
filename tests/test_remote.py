@@ -53,7 +53,9 @@ def env(tmp_path, monkeypatch):
 def test_off_by_default_and_needs_password(env):
     rt, scr, c, sent = env
     s = c.get("/api/remote").get_json()
-    assert s["ok"] and not s["on"] and s["min"] == RM.ARM_MIN
+    assert s["ok"] and not s["on"] and s["min"] == RM.ARM_MIN and s["monitors"] == 1
+    scr.monitors = lambda: 2
+    assert c.get("/api/remote").get_json()["monitors"] == 2          # 모니터가 여러 대면 화면에 알린다(주 화면만 보임)
     assert c.get("/api/remote/frame").status_code == 400            # 꺼져 있으면 화면도 안 준다
     assert c.post("/api/remote/tap", json={"x": 0.5, "y": 0.5}).status_code == 400
     assert c.post("/api/remote/scroll", json={"x": 0.5, "y": 0.5, "dy": 3}).status_code == 400

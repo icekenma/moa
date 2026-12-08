@@ -13,6 +13,7 @@ import io
 import os
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 from .auth import AuthError
@@ -35,27 +36,69 @@ class _WinScreen:
 
     def __init__(self):
         import ctypes
+        self.ct = ctypes
         self.u = ctypes.windll.user32
+        try:
+            self.u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+            self.u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+            self._dpi = True
+        except Exception:
+            self._dpi = False
+
+    @contextmanager
+    def _real(self):
+        """화면 배율(125%·150%)과 상관없이 실제 화면 점 단위로 재고 누른다(찍은 사진과 같은 단위). 안 되는 윈도우면 그대로 둔다."""
+        old = None
+        if self._dpi:
+            try:
+                old = self.u.SetThreadDpiAwarenessContext(self.ct.c_void_p(-4))
+            except Exception:
+                old = None
+        try:
+            yield
+        finally:
+            if old:
+                try:
+                    self.u.SetThreadDpiAwarenessContext(self.ct.c_void_p(old))
+                except Exception:
+                    pass
 
     def size(self):
-        return int(self.u.GetSystemMetrics(0)), int(self.u.GetSystemMetrics(1))
+        with self._real():
+            return int(self.u.GetSystemMetrics(0)), int(self.u.GetSystemMetrics(1))
+
+    def monitors(self):
+        try:
+            return max(1, int(self.u.GetSystemMetrics(80)))
+        except Exception:
+            return 1
+
+    def _go(self, x, y):
+        """실제 마우스처럼 그 자리로 '옮겨 간' 뒤 잠깐 머문다. 곧바로 누르면 작업표시줄 같은 곳은 마우스가 온 줄 몰라 안 눌린다(v6.49)."""
+        self.u.SetCursorPos(int(x) - 1 if int(x) > 0 else 1, int(y))
+        time.sleep(0.03)
+        self.u.SetCursorPos(int(x), int(y))
+        time.sleep(0.08)
 
     def grab(self):
         from PIL import ImageGrab
         return ImageGrab.grab()
 
     def click(self, x, y, double=False, right=False):
-        self.u.SetCursorPos(int(x), int(y))
         down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)      # 오른쪽 / 왼쪽 누름·뗌
-        for _ in range(2 if double else 1):
-            self.u.mouse_event(down, 0, 0, 0, 0)
-            self.u.mouse_event(up, 0, 0, 0, 0)
-            if double:
-                time.sleep(0.06)
+        with self._real():
+            self._go(x, y)
+            for _ in range(2 if double else 1):
+                self.u.mouse_event(down, 0, 0, 0, 0)
+                time.sleep(0.05)                                        # 사람 손처럼 눌렀다 뗀다
+                self.u.mouse_event(up, 0, 0, 0, 0)
+                if double:
+                    time.sleep(0.07)
 
     def wheel(self, x, y, notches):
-        self.u.SetCursorPos(int(x), int(y))
-        self.u.mouse_event(0x0800, 0, 0, int(notches) * 120, 0)
+        with self._real():
+            self._go(x, y)
+            self.u.mouse_event(0x0800, 0, 0, int(notches) * 120, 0)
 
 
 def _screen():
@@ -85,7 +128,13 @@ class Remote:
     def state(self):
         on = self.armed()
         return {"ok": self.screen is not None, "on": on, "left": max(0, int(self._until - time.time())) if on else 0,
-                "min": ARM_MIN, "taps": self._taps if on else 0, "tap_max": TAP_MAX}
+                "min": ARM_MIN, "taps": self._taps if on else 0, "tap_max": TAP_MAX, "monitors": self._monitors()}
+
+    def _monitors(self):
+        try:
+            return int(getattr(self.screen, "monitors", lambda: 1)()) if self.screen is not None else 0
+        except Exception:
+            return 1
 
     def brief(self):
         s = self.state()

@@ -49,6 +49,7 @@
         <div class="rm-seg" role="group" aria-label="스크롤"><button type="button" data-scroll="-3" aria-label="위로 굴리기">▲</button><button type="button" data-scroll="3" aria-label="아래로 굴리기">▼</button></div>
         <button type="button" class="rm-btn off" data-a="stop">끄기</button>
       </div>
+      ${s.monitors > 1 ? `<p class="rm-strip">모니터가 ${s.monitors}대예요. 여기에는 주 화면만 보여서, 다른 화면에 뜬 창은 보이지 않아요.</p>` : ""}
       <div class="rm-screen" id="rmScreen"><img id="rmImg" alt="노트북 화면" draggable="false"><i class="rm-dot" id="rmDot" hidden></i><p class="rm-wait" id="rmWait">화면을 받는 중…</p></div>
       <p class="rm-foot" id="rmFoot">화면을 누르면 노트북에서 그 자리가 눌려요. 꾹 누르면 오른쪽 누르기(메뉴), 스크롤은 마지막으로 누른 자리에서 굴려요.</p>`;
     applyZoom();

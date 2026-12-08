@@ -13,6 +13,7 @@
 
   addApp({
     id: "blog", name: "블로그", desc: "이슈 글 쓰기·발행", home: "#blog", secs: ["blog"],
+    icon: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
     tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/stats", "통계", IC.stats]],
     skin: { meta: "#0B2B30", vars: { "--deep": "#0B2B30", "--deep2": "#12404A", "--bg": "#E9EFEB", "--hl": "#D4F25C", "--solid": "#0B2B30",
       "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },

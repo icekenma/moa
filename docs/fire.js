@@ -12,7 +12,7 @@
   const GLOBE = svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>', 20, 1.8);
 
   addApp({
-    id: "fire", name: "파이어", desc: "일찍 은퇴 계획", home: "#fire", secs: ["fire"],
+    id: "fire", name: "파이어", desc: "일찍 은퇴 계획", home: "#fire", secs: ["fire"], icon: IC.home,
     tabs: [["fire/home", "요약", IC.home], ["fire/ages", "나이별", IC.plan], ["fire/form", "내 자료", IC.form], ["fire/facts", "제도", IC.book]],
     skin: { meta: "#F6F1EA", vars: { "--deep": "#1E1A2B", "--deep2": "#2D2740", "--bg": "#F6F1EA", "--hl": "#FF8A3D", "--solid": "#1E1A2B",
       "--on-deep": "#F6F1EA", "--on-deep2": "#BDB5CC", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },

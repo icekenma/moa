@@ -302,10 +302,14 @@ class Auto:
         stat = {"lists": 0, "stores": 0, "posts": 0, "opened": 0, "read": 0, "pics": 0}
         notes, wall = [], False
         try:
-            # 1) 가게 찾기: 아직 가게를 모르는 대상부터. 글을 찾을 가게가 하나도 없으면 두 대상까지
+            # 1) 가게 찾기: 아직 가게를 모르는 대상부터. 이번 바퀴의 화면 몫이 글 찾기로 다 차지 않으면 그만큼 대상을 더 찾는다
+            #    (v6.34: 한 바퀴에 한 대상씩만 찾아, 대상이 많으면 화면 몫이 남는데도 대상 수만큼 바퀴가 걸렸다)
             disc = self._to_discover(job, tg, now)
-            if disc and lists_left > 0:
-                take = disc[: min(lists_left, 1 if self._to_search(job, tg, now) else 2)]
+            n, avail, pend = 0, lists_left, len(self._to_search(job, tg, now))
+            while n < len(disc) and avail > 0 and pend < avail:
+                n, avail, pend = n + 1, avail - 1, pend + c["stores"]
+            if n:
+                take = disc[:n]
                 pages = [{"url": PLACE_URL[sec.get("place") or "place"].format(q=quote(t["place_q"])), "opt": {"max": c["stores"]}} for t in take]
                 got = g.ego.harvest(pages, STORES_JS, name=f"gather auto stores {jid}")
                 stat["lists"] += len(pages)

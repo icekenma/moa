@@ -415,3 +415,35 @@ def test_stores_script_is_valid_module(tmp_path):
     ego = EgoLite(str(tmp_path), runner=lambda js, t: (open(tmp_path / "s.mjs", "w", encoding="utf-8").write(js), '@@EGO@@{"pages": []}')[1])
     ego.harvest([{"url": "https://pcmap.place.naver.com/restaurant/list?query=x", "opt": {"max": 8}}], GA.STORES_JS)
     assert subprocess.run(["node", "--check", str(tmp_path / "s.mjs")], capture_output=True).returncode == 0
+
+
+def test_whole_province_is_one_target_and_cycle_uses_all_its_screens(auto_env):
+    """시·도 전체는 대상 하나다. 대상이 여럿이면 한 바퀴의 화면 몫(6)이 남지 않게 가게 찾기와 글 찾기를 나눠 쓴다."""
+    rt, box = auto_env
+    g, a = rt.gather, rt.gather.auto
+    r = CATS.region({"sido": "세종", "sub": "전체"})
+    assert (r["label"], r["term"], r["short"], r["hits"]) == ("세종", "세종", "세종", ["세종"])
+    one = g.add({"kind": "auto", "cfg": {"sector": "food", "picks": ["korean/삼겹살"], "regions": [{"sido": "세종", "sub": "전체"}], "stores": 3}})["id"]
+    job = g._job(one)
+    assert job["name"] == "세종 삼겹살" and [t["place_q"] for t in a.targets(job)] == ["세종 삼겹살"]
+    g.remove(one)
+    many = g.add({"kind": "auto", "cfg": {"sector": "food", "picks": ["korean/삼겹살"], "stores": 3, "per": 1,
+                                         "regions": [{"sido": "세종", "sub": s} for s in ("고운동", "다정동", "대평동", "도담동", "보람동")]}})["id"]
+    for t in a.targets(g._job(many)):
+        box["stores"][t["place_q"]] = [{"id": "5%05d" % i, "name": f"{t['region'][-3:]}집{i}"} for i in range(3)]
+    g.run(many)
+    st = g.view()["jobs"][0]["last"]["stat"]
+    assert st["lists"] == GA.LISTS and rt.db.one("SELECT COUNT(*) AS n FROM ga_targets WHERE job_id=? AND disc_ts IS NOT NULL", (many,))["n"] == 2      # 가게 찾기 2 + 글 찾기 4
+
+
+def test_permission_prompts_are_denied_up_front_and_handoff_is_explained(tmp_path):
+    """수집이 여는 사이트의 위치·알림 권한은 열기 전에 '거절'로 정한다. 그래도 Ego Lite가 사람에게 넘기면 무슨 일인지 알려 준다."""
+    seen = []
+    ego = EgoLite(str(tmp_path), runner=lambda js, t: (seen.append(js), '@@EGO@@{"pages": []}')[1])
+    ego.harvest([{"url": "https://pcmap.place.naver.com/restaurant/list?query=x", "opt": {}}], GA.STORES_JS)
+    ego.read_articles(["https://m.blog.naver.com/a/1"], G.ARTICLE_JS, {})
+    for js in seen:
+        assert "Browser.setPermission" in js and "'denied'" in js and "geolocation" in js and "granted" not in js and js.index("await deny(") < js.index("page.goto(")
+    ego.runner = lambda js, t: "A browser permission prompt for location access has appeared.\nThe user now controls this task space. Wait for the user to handle the prompt."
+    with pytest.raises(Exception, match="위치 권한"):
+        ego.harvest([{"url": "https://pcmap.place.naver.com/restaurant/list?query=x", "opt": {}}], GA.STORES_JS)

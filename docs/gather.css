@@ -250,6 +250,8 @@ html[data-sec="gather"] .tab:not(.on),html[data-sec="gather"] .tab svg{color:rgb
 .ga-stepper>span.ga-every button[aria-pressed="true"]{background:var(--ga-blue);color:#fff!important}
 .ga-est{padding:11px 13px;border-radius:12px;background:var(--ga-blue-s);color:#1B2F9E;font-size:13px;font-weight:600;line-height:1.5;font-variant-numeric:tabular-nums}
 .ga-est.bad{background:#FFF4F1;color:var(--ga-bad)}
+.ga-est span{font-weight:600;opacity:.75}
+.ga-est span.on{font-weight:800;opacity:1;text-decoration:underline;text-underline-offset:3px}
 
 .ga-target{background:var(--ga-card);border:1px solid var(--ga-line);border-radius:14px;overflow:hidden}
 .ga-target+.ga-target{margin-top:-2px}

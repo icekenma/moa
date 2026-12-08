@@ -42,6 +42,16 @@ class EgoError(RuntimeError):
     pass
 
 
+# 수집이 여는 사이트가 위치·알림 권한을 물으면 Ego Lite가 작업을 멈추고 사람에게 넘긴다(2026-12-08 실제: 네이버 플레이스 목록이 위치를 물어
+# "permission prompt for location access has appeared"로 끝남). 수집에는 필요 없는 권한이라, Ego Lite 안내대로 주소를 열기 전에 그 사이트에만
+# '거절'로 정해 둔다(이번 작업 동안만 유효). 허용(granted)으로 바꾸지 않는다.
+_DENY_JS = r"""
+  const deny = async (u) => { try { const { targetInfo } = await page.cdp('Target.getTargetInfo'); const origin = new URL(u).origin;
+      for (const name of ['geolocation', 'notifications']) { try { await page.cdp('Browser.setPermission', { permission: { name }, setting: 'denied', origin, browserContextId: targetInfo.browserContextId }); } catch (e) {} }
+    } catch (e) {} };"""
+HANDOFF = "now controls this task space"       # Ego Lite가 작업을 사람에게 넘겼을 때 찍는 글
+
+
 # 네이버 블로그 관리 화면(안쪽 틀 papermain)에서 쓰는 도우미. 저장 버튼은 한 번만 누른다(다시 누르면 새 항목이 두 번 생긴다)
 _ADMIN_JS = r"""
   const base = 'https://admin.blog.naver.com/';
@@ -145,7 +155,7 @@ class EgoLite:
             with open(fn, "rb") as fin:
                 r = subprocess.run([exe, "nodejs"], stdin=fin, capture_output=True, timeout=timeout, creationflags=flags)
             out = (r.stdout or b"").decode("utf-8", "replace") + "\n" + (r.stderr or b"").decode("utf-8", "replace")
-            if MARK not in out:
+            if MARK not in out and HANDOFF not in out:          # 사람에게 넘어간 작업은 다시 돌리지 않는다(같은 창이 두 번 뜬다)
                 # 코드를 명령줄에 통째로 넣으면 cmd가 따옴표·특수문자를 깨뜨리니, 작업 파일을 불러오는 한 줄만 넘긴다(도우미 함수는 전역이라 보인다)
                 url = "file:///" + os.path.abspath(fn).replace("\\", "/").lstrip("/")
                 r2 = subprocess.run([exe, "nodejs", "-e", f"await import('{url}')"], stdin=subprocess.DEVNULL, capture_output=True,
@@ -180,6 +190,9 @@ class EgoLite:
         finally:
             self.lock.release()
         line = next((ln for ln in reversed(out.splitlines()) if ln.startswith(MARK)), None)
+        if not line and HANDOFF in out:
+            what = "위치 권한" if "location access" in out else "알림 권한" if "notifications" in out else "권한"
+            raise EgoError(f"사이트가 {what}을 묻는 창을 띄워 Ego Lite가 멈췄어요. Ego Lite 오른쪽 위 'Needs attention'에서 그 창을 '차단'으로 닫은 뒤 다시 모아 주세요")
         if not line:
             raise EgoError("Ego Lite 결과를 읽지 못했어요: " + out.strip()[-200:])
         res = json.loads(line[len(MARK):])
@@ -272,11 +285,12 @@ class EgoLite:
     def harvest(self, pages, fn_js, name="gather"):
         """수집(v6.31, moa/gather.py): 주소를 차례로 열어 페이지 안에서 읽기 함수(fn_js)를 돌린 결과를 돌려준다. 읽기만 한다
         (누르기·입력 없음). 늦게 뜨는 목록을 위해 아래로 두 번 내려 본 뒤 읽는다. 사람 확인 화면은 넘기지 않고 wall로 알린다."""
-        body = "  const HARVEST = " + fn_js + ";" + r"""
+        body = "  const HARVEST = " + fn_js + ";" + _DENY_JS + r"""
   out.pages = [];
   for (const pg of D.pages) {
     const r = { url: pg.url, ok: false };
     try {
+      await deny(pg.url);
       await page.goto(pg.url, { timeout: 30000 });
       try { await page.waitForLoadState('load', { timeout: 12000 }); } catch (e) {}
       await page.waitForTimeout(1500);
@@ -293,11 +307,12 @@ class EgoLite:
     def read_articles(self, urls, fn_js, opt=None, name="gather read"):
         """수집의 주제 글·사진(v6.32): 글 주소를 하나씩 열어 본문 글자와 본문 안 사진 주소를 읽는다. 읽기만 한다(누르기·입력 없음).
         늦게 뜨는 사진을 위해 끝까지 세 번에 나눠 내려 본 뒤 읽는다. 한 번에 12편까지."""
-        body = "  const ARTICLE = " + fn_js + ";" + r"""
+        body = "  const ARTICLE = " + fn_js + ";" + _DENY_JS + r"""
   out.pages = [];
   for (const u of D.urls) {
     const r = { url: u, ok: false };
     try {
+      await deny(u);
       await page.goto(u, { timeout: 30000 });
       try { await page.waitForLoadState('load', { timeout: 12000 }); } catch (e) {}
       await page.waitForTimeout(1200);

@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261208.1633";
+const UI_VERSION = "261208.1644";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -800,9 +800,31 @@ function groupTabs(name, sub) {
 // 이 웹앱 하나에 내가 만든 앱들을 모은다. 앱마다 구역(주소 첫 마디)·아래 탭·겉모습(skin)을 가진다.
 // 새 앱은 자기 파일에서 addApp({...})과 pages.<구역>만 더하면 첫 화면에 타일이 생긴다(docs/health.js 참고).
 const APPS = [{ id: "ledger", name: "가계부", desc: "가계부, 자산, 투자", home: "#home", secs: ["home", "invest", "assets", "ledger", "settings", "connect"],
+  icon: '<path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7V6a2 2 0 0 1 2-2h10v3"/><circle cx="16" cy="13.5" r="1.2"/>',
   tile: { bg: "linear-gradient(150deg,#1B1230 0%,#0B0710 62%)", ink: "#FFFFFF", sub: "#C9BEDD", accent: "#FF3DAE" } }];
 function addApp(a) { if (!APPS.some((x) => x.id === a.id)) APPS.push(a); }
 const appOf = (sec) => APPS.find((a) => a.secs.includes(sec)) || null;
+// 앱 차례(첫 화면 타일·위쪽 바로가기 줄이 같이 쓴다): 블로그가 메인. 여기 없는 앱은 뒤에 등록된 차례대로 붙는다.
+const APP_ORDER = ["blog", "gather", "ledger", "fire", "health", "photo"];
+const appsInOrder = () => { const rank = (a) => { const i = APP_ORDER.indexOf(a.id); return i < 0 ? APP_ORDER.length : i; };
+  return APPS.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]); };
+// 위쪽 바로가기 줄(v6.34): 어느 화면에서든 다른 앱으로 바로 간다. 첫 화면(#world)에는 타일이 있으니 띄우지 않는다.
+// 앱 그림은 addApp의 icon(없으면 첫 탭 그림), 색은 첫 화면 타일과 같은 것(tile.bg·tile.accent)을 써서 한눈에 같은 앱으로 보이게 한다.
+let dockKey = "";
+function drawDock(sec, app) {
+  const el = $("#dock"), on = sec !== "world";
+  document.documentElement.classList.toggle("has-dock", on);
+  if (!el || !on) return;
+  const cur = app ? app.id : "ledger", list = appsInOrder(), key = cur + "|" + list.map((a) => a.id).join(",");
+  if (key === dockKey) return;
+  dockKey = key;
+  const ico = (p) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  el.innerHTML = `<a class="dock-home" href="#world" aria-label="우석World 첫 화면"><i>${ico('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>')}</i></a>`
+    + list.map((a) => `<a class="dock-app${a.id === cur ? " on" : ""}" href="${a.home}" ${a.id === cur ? 'aria-current="true"' : ""} aria-label="${esc(a.name)}" title="${esc(a.name)}"
+      style="--dk:${a.tile.accent};--dkbg:${a.tile.bg}"><i>${ico(a.icon || (a.tabs && a.tabs[0][2]) || '<circle cx="12" cy="12" r="7"/>')}</i><b>${esc(a.name)}</b></a>`).join("");
+  const c = $(".dock-app.on", el);
+  if (c && el.scrollWidth > el.clientWidth) el.scrollLeft = c.offsetLeft - (el.clientWidth - c.offsetWidth) / 2;
+}
 const LEDGER_TABS = $(".tabbar .in").innerHTML;
 let tabsOf = "ledger";
 function setTabbar(app) {
@@ -884,6 +906,7 @@ async function route() {
   document.documentElement.dataset.sec = h.name;
   document.documentElement.dataset.app = h.name === "world" ? "world" : app ? app.id : "ledger";
   setTabbar(app);
+  drawDock(h.name, app);
   if (app && app.tabs && !h.sub) h.sub = app.tabs[0][0].split("/")[1];
   sectionSkin(h.name);
   gameTheme(h.name);

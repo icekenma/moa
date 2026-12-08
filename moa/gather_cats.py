@@ -120,6 +120,7 @@ REGIONS = [
     ("제주", ["서귀포시", "제주시"]),
 ]
 _SIDO = {s for s, _ in REGIONS}
+ALL = "전체"
 
 
 def sector(sid):
@@ -144,6 +145,8 @@ def region(r):
     sido, sub = str((r or {}).get("sido") or "").strip(), str((r or {}).get("sub") or "").strip()[:20]
     if sido not in _SIDO or not sub or any(ch in sub for ch in "|/<>\"'"):
         return None
+    if sub == ALL:              # 시·도 전체(예: '세종 삼겹살'): 동·구를 하나씩 고르지 않고 한 대상으로 모은다
+        return {"key": f"{sido}:{ALL}", "label": sido, "term": sido, "short": sido, "hits": [sido], "sido": sido, "sub": ALL, "custom": False}
     custom = sub not in dict(REGIONS)[sido]
     base = sub[:-1] if (not custom and len(sub) >= 3 and sub[-1] in "시군구") else sub
     alone = custom or (sido != "세종" and len(sub) >= 3 and sub not in ("고성군", "광주시"))      # 이름만으로 한 곳이 정해지는 지역

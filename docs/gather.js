@@ -34,7 +34,7 @@
   };
 
   addApp({
-    id: "gather", name: "수집", desc: "Ego Lite로 정보 모으기", home: "#gather", secs: ["gather"],
+    id: "gather", name: "수집", desc: "Ego Lite로 정보 모으기", home: "#gather", secs: ["gather"], icon: IC.box,
     tabs: [["gather/home", "수집함", IC.box], ["gather/auto", "자동수집", IC.auto], ["gather/rows", "결과", IC.rows], ["gather/new", "새 수집", IC.add]],
     skin: { meta: "#EDF0F7", vars: { "--deep": "#0F1A3D", "--deep2": "#1B2A5C", "--bg": "#EDF0F7", "--hl": "#FF4F74", "--solid": "#0F1A3D",
       "--on-deep": "#E8ECF8", "--on-deep2": "#A9B3D6", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
@@ -306,13 +306,15 @@
     if (!T) return null;
     if (s.mode === "store") {
       const units = T * w.stores, posts = units * w.per;
-      const cyc = Math.max(T, Math.ceil(units / (L.cycle.lists - 1)), Math.ceil(posts / L.cycle.reads));
-      const days = Math.max(cyc / perDay, posts / L.day.reads, (T + units) / L.day.lists);
-      return { T, text: `분류 ${T}개 × ${s.unit} ${w.stores}곳 × 글 ${w.per}편 = 글 최대 ${posts.toLocaleString("ko-KR")}편`, days: Math.max(1, Math.ceil(days)) };
+      // 한 바퀴의 몫(목록·검색 화면, 글)을 다 쓴다고 보고 센다. 걸리는 날은 주기마다 따로 보여 준다
+      const lists = T + units, cyc = Math.max(Math.ceil(lists / L.cycle.lists), Math.ceil(posts / L.cycle.reads));
+      const days = (pd) => Math.max(1, Math.ceil(Math.max(cyc / pd, posts / L.day.reads, lists / L.day.lists)));
+      return { T, text: `분류 ${T}개 × ${s.unit} ${w.stores}곳 × 글 ${w.per}편 = 글 최대 ${posts.toLocaleString("ko-KR")}편`, days,
+        why: Math.ceil(posts / L.cycle.reads) >= Math.ceil(lists / L.cycle.lists) ? `한 번 돌 때 글을 ${L.cycle.reads}편까지 읽어요` : `한 번 돌 때 목록·검색 화면을 ${L.cycle.lists}개까지 열어요` };
     }
     const each = Math.max(1, Math.floor(L.cycle.lists / s.srcs)), cyc = Math.ceil(T / each);
-    const days = Math.max(cyc / perDay, T * s.srcs / L.day.lists, T * w.per / L.day.reads);
-    return { T, text: `주제 ${T}개, 돌 때마다 주제당 새 글 ${w.per}편까지`, days: Math.max(1, Math.ceil(days)) };
+    const days = (pd) => Math.max(1, Math.ceil(Math.max(cyc / pd, T * s.srcs / L.day.lists, T * w.per / L.day.reads)));
+    return { T, text: `주제 ${T}개, 돌 때마다 주제당 새 글 ${w.per}편까지`, days, why: `한 번 돌 때 주제 ${each}개씩 찾아요` };
   }
   const stepper = (key, label, lim, val, help) => `<div class="ga-stepper"><div><b>${label}</b>${help ? `<small>${help}</small>` : ""}</div>
     <span><button type="button" data-step="${key}:-1" ${val <= lim[0] ? "disabled" : ""} aria-label="${label} 줄이기">−</button><output>${val}</output><button type="button" data-step="${key}:1" ${val >= lim[1] ? "disabled" : ""} aria-label="${label} 늘리기">+</button></span></div>`;
@@ -332,9 +334,9 @@
       out.push(step(++n, "지역", w.regions.length > 0, `
         <div class="ga-sidos" role="group" aria-label="시·도">${C.regions.map((r) => { const k = w.regions.filter((x) => x.sido === r.sido).length;
           return `<button type="button" data-wsido="${r.sido}" aria-pressed="${w.sido === r.sido}">${r.sido}${k ? `<i>${k}</i>` : ""}</button>`; }).join("")}</div>
-        <div class="ga-chips">${subs.map((x) => `<button type="button" data-wsub="${esc(x)}" aria-pressed="${has(x)}">${esc(x)}</button>`).join("")}</div>
+        <div class="ga-chips"><button type="button" class="all" data-wsub="전체" aria-pressed="${has("전체")}">${w.sido} 전체</button>${subs.map((x) => `<button type="button" data-wsub="${esc(x)}" aria-pressed="${has(x)}">${esc(x)}</button>`).join("")}</div>
         <div class="ga-addrow"><label class="ga-sr" for="gaWCustom">${w.sido} 안 동네·상권 직접 넣기</label><input id="gaWCustom" type="text" maxlength="20" placeholder="${w.sido} 안 동네·상권을 직접 (예: 역 이름, 동 이름)" autocomplete="off" enterkeyhint="done"><button type="button" class="ga-btn" id="gaWAdd">넣기</button></div>
-        ${w.regions.length ? `<div class="ga-picked">${w.regions.map((r, i) => `<button type="button" data-wrm="${i}" aria-label="${esc(r.sido)} ${esc(r.sub)} 빼기">${esc(r.sido)} ${esc(r.sub)}<i>×</i></button>`).join("")}</div>` : ""}`,
+        ${w.regions.length ? `<div class="ga-picked">${w.regions.map((r, i) => `<button type="button" data-wrm="${i}" aria-label="${esc(r.sido)} ${esc(r.sub)} 빼기">${esc(r.sido)} ${esc(r.sub)}<i>×</i></button>`).join("")}</div>${w.regions.length > 3 ? `<p class="ga-note">고른 지역마다 따로 찾아요. 시·도를 통째로 보려면 '전체' 하나만 고르는 편이 훨씬 빨라요.</p>` : ""}` : ""}`,
         w.regions.length ? `${w.regions.length}곳` : "한 곳 이상"));
       if (!w.regions.length) return out;
     }
@@ -355,7 +357,7 @@
       ${stepper("imgs", "글마다 사진", L.imgs, w.imgs, "0이면 글만 보관")}
       <div class="ga-stepper"><div><b>주기</b><small>노트북과 Ego Lite가 켜져 있을 때 돌아요</small></div>
         <span class="ga-every">${L.every.map(([h, t]) => `<button type="button" data-wevery="${h}" aria-pressed="${w.every === h}">${t.replace("하루 ", "")}</button>`).join("")}</span></div>
-      <p class="ga-est ${over ? "bad" : ""}">${over ? `지역 × 세부가 ${e.T}개예요. 자동수집 하나에 ${L.max_targets}개까지라 줄이거나 나눠 주세요.` : `${e.text}. 처음 한 번 다 도는 데 약 ${e.days}일 걸려요.`}</p>`));
+      <p class="ga-est ${over ? "bad" : ""}">${over ? `지역 × 세부가 ${e.T}개예요. 자동수집 하나에 ${L.max_targets}개까지라 줄이거나 나눠 주세요.` : `${e.text}.<br>처음 한 번 다 도는 데 ${L.every.map(([h, t]) => `<span class="${w.every === h ? "on" : ""}">${t} ${e.days(24 / h)}일</span>`).join(", ")}. ${e.why}.`}</p>`));
     out.ok = !over;
     return out;
   }
@@ -398,7 +400,9 @@
     if ((x = t("[data-wsec]"))) { const id = x.dataset.wsec;
       if (!id) { w.pickSector = true; } else { if (id !== w.sector) { w.picks = []; w.group = secOf(id).groups[0].id; } w.sector = id; w.pickSector = false; } }
     else if ((x = t("[data-wsido]"))) w.sido = x.dataset.wsido;
-    else if ((x = t("[data-wsub]"))) { const i = w.regions.findIndex((r) => r.sido === w.sido && r.sub === x.dataset.wsub); if (i >= 0) w.regions.splice(i, 1); else w.regions.push({ sido: w.sido, sub: x.dataset.wsub }); }
+    else if ((x = t("[data-wsub]"))) { const sub = x.dataset.wsub, i = w.regions.findIndex((r) => r.sido === w.sido && r.sub === sub);
+      if (i >= 0) w.regions.splice(i, 1);
+      else { w.regions = w.regions.filter((r) => r.sido !== w.sido || (sub !== "전체" && r.sub !== "전체")); w.regions.push({ sido: w.sido, sub }); } }   // '전체'와 그 시·도의 동·구는 함께 두지 않는다
     else if (t("#gaWAdd")) { const v = ($("#gaWCustom").value || "").trim(); if (!v) return true; if (!w.regions.some((r) => r.sido === w.sido && r.sub === v)) w.regions.push({ sido: w.sido, sub: v }); }
     else if ((x = t("[data-wrm]"))) w.regions.splice(Number(x.dataset.wrm), 1);
     else if ((x = t("[data-wg]"))) w.group = x.dataset.wg;

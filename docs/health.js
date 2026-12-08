@@ -18,6 +18,7 @@
 
   addApp({
     id: "health", name: "건강관리", desc: "체중, 운동, 검진", home: "#health", secs: ["health"],
+    icon: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
     tabs: [["health/today", "홈", IC.home], ["health/cal", "달력", IC.cal], ["health/body", "기록", IC.body], ["health/workout", "운동", IC.gym], ["health/meal", "식단", IC.meal], ["health/checkup", "검진", IC.chk]],
     skin: { meta: "#F4F5F1", vars: { "--deep": "#17201B", "--deep2": "#24332B", "--bg": "#F4F5F1", "--hl": "#6FD39A", "--solid": "#17201B",
       "--on-deep": "#F4F5F1", "--on-deep2": "#B9C4BC", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },

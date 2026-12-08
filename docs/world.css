@@ -76,3 +76,34 @@ a.wd-tb,a.wd-go{display:inline-flex;align-items:center;text-decoration:none}
 .wd-tl li{grid-template-columns:64px minmax(0,1fr) auto}
 .wd-tl time{white-space:nowrap}
 .wd-tl b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
+
+/* ===== 위쪽 앱 바로가기 줄(v6.34): 첫 화면을 뺀 모든 화면 맨 위에 붙어 있다 =====
+   줄이 위쪽 안전 영역(노치)을 차지하므로, 그 아래(.top·main)에서는 --safe-t를 0으로 본다 → 앱들의 위쪽 여백 계산을 고치지 않아도 겹치지 않는다. */
+:root{--dock:0px;--dock-full:0px}
+.dock{display:none}
+html.has-dock{--dock:46px;--dock-full:calc(var(--dock) + env(safe-area-inset-top,0px))}
+html.has-dock .dock{display:flex;align-items:stretch;gap:4px;position:sticky;top:0;z-index:31;height:var(--dock-full);
+  padding:env(safe-area-inset-top,0px) max(8px,calc(50% - var(--w)/2 + 8px)) 0;background:var(--deep);overflow-x:auto;scrollbar-width:none;
+  border-bottom:1px solid rgba(255,255,255,.07)}
+.dock::-webkit-scrollbar{display:none}
+.dock a{flex:none;display:inline-flex;align-items:center;gap:7px;padding:0 3px;text-decoration:none;color:var(--on-deep-strong);font-size:12.5px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.dock a i{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;font-style:normal;transition:transform .12s}
+.dock a:active i{transform:scale(.92)}
+.dock a:focus-visible{outline:0}
+.dock a:focus-visible i{outline:2px solid var(--on-deep-strong);outline-offset:2px}
+.dock-home{margin-right:5px;padding-right:9px!important;border-right:1px solid rgba(255,255,255,.12)}
+.dock-home i{background:var(--sub-bg);color:var(--on-deep2)}
+.dock-app i{background:var(--dkbg);color:var(--dk);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+.dock-app b{display:none}
+.dock-app.on{margin:7px 2px;padding:0 11px 0 0;border-radius:10px;background:rgba(255,255,255,.11)}
+.dock-app.on b{display:inline}
+.dock-app.on i{box-shadow:inset 0 0 0 1.5px var(--dk)}
+html.has-dock .top{--safe-t:0px;top:var(--dock-full);background:var(--deep);-webkit-backdrop-filter:none;backdrop-filter:none}      /* 줄과 한 덩어리로 보이게 같은 색 */
+html.has-dock main{--safe-t:0px}
+html.has-dock .sticky-seg{top:calc(39px + var(--dock-full))}
+html.has-dock body::before{top:var(--dock-full)}          /* 제목 줄 뒤에 깔리는 짙은 띠도 줄 아래로 내려 제목 줄 색이 흐려지지 않게 */
+html.gm-on .dock{background:#081429}
+/* 바로가기 줄이 있으니 앱마다 따로 두던 '첫 화면으로' 단추는 감춘다 */
+html.has-dock .wd-home,html.has-dock .hl-ico,html.has-dock .fi-ico,html.has-dock .ga-ico,html.has-dock .px-fab,html.has-dock .px-home{display:none}
+html.has-dock .px-app{height:calc(100dvh - var(--dock-full))}
+@media (prefers-reduced-motion:reduce){.dock a i{transition:none}}

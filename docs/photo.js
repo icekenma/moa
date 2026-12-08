@@ -4,6 +4,7 @@
 (function () {
   addApp({
     id: "photo", name: "사진편집", desc: "PhotoGrader 앨범·보정·영상", home: "#photo", secs: ["photo"],
+    icon: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.2"/>',
     skin: { meta: "#0B0C0E", vars: { "--deep": "#1C2128", "--deep2": "#2A3038", "--bg": "#0B0C0E", "--hl": "#0F8A6E", "--solid": "#1C2128",
       "--on-deep": "#EDEFF2", "--on-deep2": "#A9B1BC", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(150deg,#0F8A6E 0%,#1C2128 78%)", ink: "#FFFFFF", sub: "#CFE5DE", accent: "#7FE3C8" },

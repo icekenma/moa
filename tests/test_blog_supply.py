@@ -98,7 +98,7 @@ def test_enough_candidates_means_no_recollect(env):
     for i in range(5):
         add_issue(rt, f"충분한 글감 {i}", "accepted", 80, clock=clock)
     st = rt.blog.supply.tick()
-    assert st["tries"] == 0 and not st["since"] and rt.blog.supply.view()["msg"] == "글감 충분"
+    assert st["tries"] == 0 and not st["since"] and rt.blog.supply.view()["msg"] == "오늘 몫은 채웠어요"
 
 
 def test_relax_in_two_steps_marks_and_skips_rejected_or_narrow(env):

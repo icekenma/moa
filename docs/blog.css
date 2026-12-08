@@ -535,3 +535,4 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-lg-kinds.wrap{flex-wrap:wrap;overflow:visible}
 .bl-focus{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .bl-focus .bl-sub{margin:0}
+.bl-goal-h span em{font-style:normal;font-weight:400;margin-left:6px;opacity:.85}

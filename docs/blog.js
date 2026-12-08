@@ -142,8 +142,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         t: collectedToday ? `${hm(last.at)} 모음 · 새 이슈 ${last.added ?? 0}건` : `매일 ${c.daily_time}에 모아요`,
         s: S.tries ? `다시 모으기 ${S.tries}회` : (v.on ? "" : "자동 모으기 꺼짐") },
       { k: "고르기", st: triage ? "now" : v.cands.length ? "done" : S.short ? "warn" : "wait",
-        t: triage ? `선별 기다림 ${triage}건` : v.cands.length ? `글감 ${v.cands.length}개${relaxed ? ` · 기준 낮춤 ${relaxed}` : ""}` : "글감 없음",
-        s: triage ? (auto ? `${nextAuto} 자동 처리` : "직접 처리") : S.short ? `${S.short}개 더 필요 · 글감 지키기 작동` : "", jump: v.cands.length ? "bl-s-cands" : triage ? "bl-s-asks" : "" },
+        t: triage ? `선별 기다림 ${triage}건` : v.cands.length ? `글감 ${v.cands.length}개${relaxed ? ` · 기준 낮춤 ${relaxed}` : ""}` : S.short ? "글감 없음" : "남은 글감 없음",
+        s: triage ? (auto ? `${nextAuto} 자동 처리` : "직접 처리") : S.short ? `${S.short}개 더 필요 · 글감 지키기 작동` : v.cands.length ? "" : "오늘 쓸 만큼은 이미 골랐어요", jump: v.cands.length ? "bl-s-cands" : triage ? "bl-s-asks" : "" },
       { k: "쓰기", st: writeAsks ? "now" : A.wrote >= A.posts ? "done" : "wait",
         t: `오늘 ${A.wrote}/${A.posts}편`, s: !auto ? "자동 글쓰기 꺼짐" : writeAsks ? `요청 ${writeAsks}건 · ${nextAuto} 처리` : A.now.posts ? (v.cands.length ? `${nextAuto}에 ${A.now.posts}편` : "글감이 생기면 써요") : A.wrote >= A.posts ? "오늘 몫 끝" : `${nextAuto} 확인` },
       { k: "승인", st: P.pending.length ? "you" : P.queue.length || F.naver ? "done" : "wait",
@@ -171,7 +171,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <span class="bl-live${A.on ? "" : " off"}"><i></i>${A.on ? "자동 운영" : "수동 운영"}</span>
         <div><h1>${esc(head[0])}</h1><p class="bl-hero-s">${esc(head[1])}</p></div>
         <div class="bl-goal" role="img" aria-label="오늘 네이버 발행 ${nvToday}편, 목표 ${goal}편">
-          <div class="bl-goal-h"><span>오늘 네이버</span><b>${nvToday}<i>/${goal}편</i></b></div>
+          <div class="bl-goal-h"><span>오늘 네이버 <em>${nvToday > goal ? `목표 ${goal}편을 넘겼어요` : `목표 ${goal}편`}</em></span><b>${nvToday}<i>${nvToday > goal ? "편" : `/${goal}편`}</i></b></div>
           <div class="bl-goal-bar"><span style="width:${pct}%"></span></div>
         </div>
       </section>

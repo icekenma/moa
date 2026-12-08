@@ -151,7 +151,7 @@ class Supply:
             if step:
                 nxt = (since + timedelta(hours=STEPS[step - 1][0])).isoformat(timespec="seconds")
         if not need["short"]:
-            msg = "글감 충분"
+            msg = "오늘 몫은 채웠어요"
         elif st.get("done"):
             msg = "오늘은 글감이 모자란 채로 마쳤어요"
         elif st.get("since"):

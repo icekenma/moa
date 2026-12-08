@@ -33,14 +33,15 @@
     async mount() {
       setTop("우석World", {});
       const now = new Date(), live = memo.get("world") || {};
-      view.innerHTML = `<div class="wd">
+      const many = APPS.length > 4;           // 앱이 많으면 첫 화면 높이에 타일을 모두 맞춘다(v6.50: 아래 타일이 잘려 보였다)
+      view.innerHTML = `<div class="wd${many ? " wd-fit" : ""}"><div class="wd-first">
         <header class="wd-head">
           <div class="wd-globe">${GLOBE}</div>
           <a class="wd-set" href="#settings" aria-label="설정">${GEAR}</a>
           <p class="wd-date">${now.getMonth() + 1}월 ${now.getDate()}일 ${DOW[now.getDay()]}요일</p>
           <h1 class="wd-mark">우석World</h1>
         </header>
-        <nav class="wd-apps" id="wdApps" aria-label="앱" ${APPS.length > 4 ? "data-many" : ""}>${tiles(live)}</nav>
+        <nav class="wd-apps" id="wdApps" aria-label="앱" ${many ? "data-many" : ""}>${tiles(live)}</nav></div>
         <section class="wd-todo" id="wdTodo" hidden></section>
         <p class="wd-foot" id="wdFoot">앱 ${APPS.length}개${live.version ? ` · v${esc(live.version)}` : ""}</p>
       </div>`;

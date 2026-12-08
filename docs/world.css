@@ -107,3 +107,17 @@ html.gm-on .dock{background:#081429}
 html.has-dock .wd-home,html.has-dock .hl-ico,html.has-dock .fi-ico,html.has-dock .ga-ico,html.has-dock .px-fab,html.has-dock .px-home{display:none}
 html.has-dock .px-app{height:calc(100dvh - var(--dock-full))}
 @media (prefers-reduced-motion:reduce){.dock a i{transition:none}}
+
+/* v6.50 앱이 많을 때: 머리말을 줄이고, 타일 전부가 첫 화면 높이에 들어가게 줄 높이를 나눠 갖는다. 챙길 일·버전은 그 아래로 내려 읽는다 */
+.wd-first{display:contents}
+.wd-fit .wd-first{display:flex;flex-direction:column;box-sizing:border-box;height:calc(100dvh - 18px - var(--safe-t));min-height:520px;padding-bottom:calc(14px + var(--safe-b))}
+.wd-fit .wd-head{flex:none;padding:22px 0 16px}
+.wd-fit .wd-mark{font-size:44px}
+.wd-fit .wd-apps[data-many]{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr);gap:11px}
+.wd-fit .wd-apps[data-many] .wd-app,.wd-fit .wd-apps[data-many] .wd-app.wd-main{min-height:0}
+.wd-fit .wd-apps[data-many] .wd-app.wd-main{padding:18px 20px 16px}
+.wd-fit .wd-apps[data-many] .wd-live{margin-top:10px}
+.wd-fit .wd-apps[data-many] .wd-main .wd-art{width:78px;height:78px}
+.wd-fit .wd-todo{margin-top:6px}
+.wd-fit .wd-foot{padding:22px 0 calc(18px + var(--safe-b))}
+@media (max-height:780px){.wd-fit .wd-apps[data-many] .wd-app:not(.wd-main) .wd-desc{display:none}.wd-fit .wd-apps[data-many] .wd-name{font-size:21px}.wd-fit .wd-apps[data-many] .wd-main .wd-name{font-size:28px}.wd-fit .wd-head{padding:12px 0 12px}.wd-fit .wd-mark{font-size:38px}}

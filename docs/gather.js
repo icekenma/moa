@@ -6,11 +6,26 @@
     box: '<path d="M4 8l8-4 8 4-8 4-8-4z"/><path d="M4 8v8l8 4 8-4V8"/><path d="M12 12v8"/>',
     rows: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M9 6v12"/>',
     add: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+    auto: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>',
+  };
+  // 자동수집 분야 그림
+  const SI = {
+    food: '<path d="M4 11h16a8 8 0 0 1-16 0z"/><path d="M9 4c-1 1.5 1 2.5 0 4M14 4c-1 1.5 1 2.5 0 4"/>',
+    trip: '<path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/>',
+    town: '<path d="M4 10l1.5-5h13L20 10"/><path d="M5 10v9h14v-9M4 10h16"/><path d="M10 19v-5h4v5"/>',
+    camera: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.2"/>',
+    money: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 9l1.8 6 1.7-5 1.7 5 1.8-6M8 12h8"/>',
+    tech: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+    car: '<path d="M4 16v-3l2-5h12l2 5v3z"/><path d="M4 13h16"/><circle cx="8" cy="16.5" r="1.5"/><circle cx="16" cy="16.5" r="1.5"/>',
+    cook: '<path d="M5 10h14v6a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z"/><path d="M3 10h18M9 6c0-1 1-1 1-2M14 6c0-1 1-1 1-2"/>',
+    estate: '<path d="M5 20V6l7-3v17M12 9l7 2v9M4 20h16"/>',
+    hobby: '<path d="M3 19L12 5l9 14z"/><path d="M12 5v14M9 19l3-5 3 5"/>',
   };
   const svg = (p, s = 20, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   const GLOBE = svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>', 20, 1.8);
   // 갈래 그림: 직접 지정(과녁) · 뉴스(접힌 신문) · 후기(말풍선) · 가격(가격표)
   const KI = {
+    auto: IC.auto,
     topic: '<path d="M4 5h9v14H4z"/><path d="M7 9h3M7 12h3"/><rect x="13" y="9" width="7" height="10" rx="1"/><path d="M13 16l2.5-2.5L20 18"/>',
     page: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
     news: '<path d="M5 5h11v14H7a2 2 0 0 1-2-2z"/><path d="M16 9h3v8a2 2 0 0 1-2 2"/><path d="M8 9h5M8 13h5"/>',
@@ -20,7 +35,7 @@
 
   addApp({
     id: "gather", name: "수집", desc: "Ego Lite로 정보 모으기", home: "#gather", secs: ["gather"],
-    tabs: [["gather/home", "수집함", IC.box], ["gather/rows", "결과", IC.rows], ["gather/new", "새 수집", IC.add]],
+    tabs: [["gather/home", "수집함", IC.box], ["gather/auto", "자동수집", IC.auto], ["gather/rows", "결과", IC.rows], ["gather/new", "새 수집", IC.add]],
     skin: { meta: "#EDF0F7", vars: { "--deep": "#0F1A3D", "--deep2": "#1B2A5C", "--bg": "#EDF0F7", "--hl": "#FF4F74", "--solid": "#0F1A3D",
       "--on-deep": "#E8ECF8", "--on-deep2": "#A9B3D6", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(160deg,#2747E0 0%,#0F1A3D 78%)", ink: "#FFFFFF", sub: "#C9D2F5", accent: "#FF8FA6" },
@@ -30,7 +45,8 @@
       <path d="M40 34c0-11 9-20 20-20s20 9 20 20" stroke="#fff" stroke-width="5"/><path d="M44 54h32M46 68h28M48 82h24" stroke="currentColor" stroke-width="6" stroke-linecap="round"/></svg>`,
   });
 
-  const G = { v: null, sub: "home", job: null, rows: null, q: "", onlyNew: false, sort: "", kind: "topic", edit: null, timer: null, ask: 0, mode: "posts", art: null };
+  const G = { v: null, sub: "home", job: null, rows: null, q: "", onlyNew: false, sort: "", kind: "topic", edit: null, timer: null, ask: 0, mode: "posts", art: null,
+    cats: null, av: "list", w: null, plan: null, store: null, tkey: null };
 
   // 보관한 사진: 접속 토큰이 있어야 받을 수 있어 img 주소로 바로 못 건다 → 보일 때 받아서 끼운다
   const picCache = new Map();
@@ -66,7 +82,7 @@
     const L = j.last, [sl, sc] = L ? STATE[L.state] || ["", ""] : ["", ""];
     const lastTxt = j.running ? "지금 모으는 중…" : !L ? "아직 안 모았어요" : L.state === "ok" ? `${when(L.ts)} · ${L.n}건${L.new_n ? "" : " · 새 항목 없음"}` : `${when(L.ts)} · ${sl}`;
     return `<li class="ga-job ${j.on ? "" : "off"}" data-job="${j.id}">
-      <a class="ga-jmain" href="#gather/rows?id=${j.id}">
+      <a class="ga-jmain" href="${j.kind === "auto" ? `#gather/auto?id=${j.id}` : `#gather/rows?id=${j.id}`}">
         <span class="ga-glyph ga-k-${j.kind}">${svg(KI[j.kind], 20, 1.9)}</span>
         <span class="ga-jtxt"><b>${esc(j.name)}${L && L.state === "ok" && L.new_n && !j.running ? `<mark>새 ${L.new_n}</mark>` : ""}</b>
           <small>${esc(j.kind_name)} · ${esc(j.sched_text)}${j.on ? "" : " · 쉬는 중"}</small>
@@ -86,12 +102,12 @@
         <div class="ga-kinds">${v.kinds.map((k) => `<a class="ga-kind" href="#gather/new?kind=${k.id}"><span class="ga-glyph ga-k-${k.id}">${svg(KI[k.id], 22, 1.9)}</span><b>${esc(k.name)}</b><small>${esc(k.desc)}</small></a>`).join("")}</div>
       </section>`;
     return `${head("수집", n ? "마지막으로 모았을 때 처음 보인 것들" : "마지막 수집에서 새로 보인 것은 없어요")}${egoStrip(v.ego)}
-      ${n ? `<ol class="ga-fresh">${v.fresh.map((f) => `<li><a class="${f.pic ? "haspic" : ""}" ${f.kind === "topic" && f.read ? `href="#gather/read?id=${f.job}&row=${f.row}"` : f.link ? `href="${esc(f.link)}" target="_blank" rel="noopener"` : `href="#gather/rows?id=${f.job}"`}>
+      ${n ? `<ol class="ga-fresh">${v.fresh.map((f) => `<li><a class="${f.pic ? "haspic" : ""}" ${(f.kind === "topic" || f.kind === "auto") && f.read ? `href="#gather/read?id=${f.job}&row=${f.row}"` : f.link ? `href="${esc(f.link)}" target="_blank" rel="noopener"` : `href="#gather/rows?id=${f.job}"`}>
         <b>${esc(f.title)}</b>${f.price ? `<strong>${won(f.price)}</strong>` : f.pic ? `<span class="ga-fpic" data-pic>${pic(f.job, f.pic)}</span>` : ""}
         <small>${esc(f.job_name)}${f.src ? `, ${esc(f.src)}` : ""} <time>${esc(when(f.ts))}</time></small></a></li>`).join("")}</ol>` : ""}
       <section class="ga-sec"><div class="ga-sh"><h2>내 수집 ${v.jobs.length}개</h2><a class="ga-link" href="#gather/new">새로 만들기</a></div>
         <ul class="ga-jobs">${v.jobs.map(jobLine).join("")}</ul></section>
-      <p class="ga-foot">주소를 열어 보이는 글자와 링크만 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 멈춰요. 자동 실행은 수집마다 하루 한 번까지예요.</p>`;
+      <p class="ga-foot">주소를 열어 보이는 글자와 링크만 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 멈춰요. 정해 둔 시각의 자동 실행은 수집마다 하루 한 번, 자동수집은 하루 몫 안에서 돌아요.</p>`;
   }
 
   // 가격 흐름: 모을 때마다의 최저~최고 띠와 중간값 선
@@ -125,7 +141,7 @@
     const pick = `<nav class="ga-pick" aria-label="수집 고르기">${jobs.map((j) => `<a href="#gather/rows?id=${j.id}" ${R && R.job.id === j.id ? 'aria-current="true"' : ""}>${esc(j.name)}</a>`).join("")}</nav>`;
     if (!R) return `${head("결과", "")}${pick}<p class="ga-note">불러오는 중…</p>`;
     const j = R.job, L = j.last, cols = R.cols, dir = G.sort.startsWith("-"), sk = G.sort.replace(/^-/, "");
-    if (j.kind === "topic") return `${head("결과", "")}${pick}${jobHead(j, R)}${topicView(j, R)}${runLog(R)}`;
+    if (j.kind === "topic" || j.kind === "auto") return `${head("결과", "")}${pick}${jobHead(j, R)}${topicView(j, R)}${runLog(R)}`;
     const th = (c) => `<th scope="col" ${sk === c[0] ? `aria-sort="${dir ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${esc(c[0])}">${esc(c[1])}</button></th>`;
     const body = R.rows.map((d) => `<tr class="${d._gone ? "gone" : ""}">${cols.map((c, i) => cellOf(d, c[0], i)).join("")}<td class="day">${esc(d._first.slice(5).replace("-", "."))}</td></tr>`).join("");
     return `${head("결과", "")}${pick}${jobHead(j, R)}
@@ -144,7 +160,7 @@
       <section class="ga-jhead"><div class="ga-jt"><span class="ga-glyph ga-k-${j.kind}">${svg(KI[j.kind], 20, 1.9)}</span>
           <div><h2>${esc(j.name)}</h2><p>${esc(j.kind_name)} · ${esc(j.sched_text)}${L ? ` · 마지막 ${esc(when(L.ts))}` : ""}</p><p class="ga-opens">${j.opens.map(esc).join(", ")}</p></div></div>
         <div class="ga-acts"><button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>${j.running ? '<i class="ga-dot"></i>모으는 중' : "지금 모으기"}</button>
-          <button type="button" class="ga-btn" data-xlsx="${j.id}" ${R.match ? "" : "disabled"}>엑셀로 받기</button><a class="ga-btn" href="#gather/new?id=${j.id}">설정</a></div>
+          <button type="button" class="ga-btn" data-xlsx="${j.id}" ${R.match ? "" : "disabled"}>엑셀로 받기</button>${j.kind === "auto" ? `<a class="ga-btn" href="#gather/auto?id=${j.id}">${esc(j.auto.unit)}별 보기</a>` : `<a class="ga-btn" href="#gather/new?id=${j.id}">설정</a>`}</div>
         ${L && L.state !== "ok" ? `<p class="ga-jmsg ${STATE[L.state][1]}">${esc(STATE[L.state][0])}${L.msg ? `: ${esc(L.msg)}` : ""}</p>` : L && L.msg ? `<p class="ga-jmsg">${esc(L.msg)}</p>` : ""}
       </section>`;
   }
@@ -154,7 +170,8 @@
   // 주제 글·사진: 글 묶음(제목·앞부분·사진 띠) 또는 사진만 모아 보기
   function topicView(j, R) {
     const T = R.tot || { read: 0, pics: 0 }, wall = G.mode === "pics";
-    const tools = `<p class="ga-sum">글 <b>${R.match}</b>편 가운데 본문 보관 <b>${T.read}</b>편, 사진 <b>${T.pics}</b>장</p>
+    const only = G.store || G.tkey ? (R.rows[0] && (G.store ? R.rows[0].store || R.rows[0].target : R.rows[0].target)) || "고른 대상" : "";
+    const tools = `${only ? `<p class="ga-only"><span>${esc(only)} 글만 보는 중</span><a href="#gather/rows?id=${j.id}">전체 보기</a></p>` : ""}<p class="ga-sum">글 <b>${R.match}</b>편 가운데 본문 보관 <b>${T.read}</b>편, 사진 <b>${T.pics}</b>장</p>
       <div class="ga-tools"><label class="ga-find"><span class="ga-sr">제목과 본문에서 찾기</span><input type="search" id="gaQ" value="${esc(G.q)}" placeholder="제목과 본문에서 찾기" autocomplete="off" enterkeyhint="search"></label>
         <button type="button" class="ga-tog" data-new aria-pressed="${G.onlyNew}">새 글만</button></div>
       <div class="ga-seg two" role="group" aria-label="보기 방식"><button type="button" data-mode="posts" aria-pressed="${!wall}">글</button><button type="button" data-mode="pics" aria-pressed="${wall}">사진</button></div>`;
@@ -165,7 +182,7 @@
         : `<section class="ga-empty"><h2>보관한 사진이 아직 없어요</h2><p>본문을 읽은 글부터 사진이 쌓여요.</p></section>`}`;
     }
     return `${tools}<ol class="ga-posts">${R.rows.map((d) => { const more = d._pics.length - 4;
-      const meta = [d.type, d.site && d.type !== "블로그" ? d.site : d.src, d.date].filter(Boolean).map(esc).join(", ");
+      const meta = [d.store || d.target, d.type, d.site && d.type !== "블로그" ? d.site : d.src, d.date].filter(Boolean).map(esc).join(", ");
       return `<li class="${d._new ? "new" : ""}"><a href="${d.read ? `#gather/read?id=${j.id}&row=${d._id}` : esc(d.link)}" ${d.read ? "" : 'target="_blank" rel="noopener"'}>
         <b>${esc(d.title)}</b><small>${meta}</small>
         ${d._lead ? `<p>${esc(d._lead)}</p>` : ""}
@@ -178,7 +195,7 @@
   function readView() {
     const d = G.art;
     if (!d) return `<p class="ga-note">불러오는 중…</p>`;
-    const meta = [d.type, d.site || d.src, d.date].filter(Boolean).map(esc).join(", ");
+    const meta = [d.store || d.target, d.type, d.site || d.src, d.date].filter(Boolean).map(esc).join(", ");
     const kept = (d.imgs || []).filter((im) => im.f), lost = (d.imgs || []).length - kept.length;
     return `<a class="ga-back" href="#gather/rows?id=${d.job.id}">${esc(d.job.name)} 목록으로</a>
       <article class="ga-read"><h1>${esc(d.title)}</h1><p class="ga-rmeta">${meta}</p>
@@ -212,7 +229,7 @@
       news: () => f("검색어", inp("query", c.query, "근로장려금 신청"), "네이버 뉴스를 최신순으로 열어 읽어요.")
         + f("공지 게시판 주소", area("urls", urls, "https://www.moef.go.kr/nw/nes/nesdta.do"), `한 줄에 하나, ${v.max_urls}개까지. 글 목록을 알아서 찾아 읽어요. 검색어와 주소 중 하나만 넣어도 돼요.`)
         + f("꼭 들어갈 말", inp("must", (c.must || []).join(", "), "비워도 돼요"), "쉼표로 나눠요. 모두 들어간 글만 남겨요."),
-      reviews: () => f("가게 이름과 지역", inp("query", c.query, "나성동 양꼬치", "required"), "네이버 블로그 글 목록(제목·블로그·날짜·앞부분)을 모아요. 글 본문을 통째로 가져오지는 않아요.")
+      reviews: () => f("가게 이름과 지역", inp("query", c.query, "강남역 양꼬치", "required"), "네이버 블로그 글 목록(제목·블로그·날짜·앞부분)을 모아요. 글 본문을 통째로 가져오지는 않아요.")
         + f("빼고 싶은 말", inp("skip", (c.skip || []).join(", "), "체험단, 협찬"), "쉼표로 나눠요."),
       page: () => f("주소", area("urls", urls, "https://example.go.kr/board/list", 3), `한 줄에 하나, ${v.max_urls}개까지. 표나 글 목록을 알아서 찾아 읽어요.`)
         + `<details class="ga-adv" ${c.item ? "open" : ""}><summary>뽑을 항목을 직접 정하기</summary>
@@ -235,11 +252,180 @@
       </form>`;
   }
 
+
+  // ================= 자동수집: 분야 → (지역) → 갈래 → 세부를 골라 두면 돌아가며 모은다 =================
+  const plans = (v) => v.jobs.filter((j) => j.kind === "auto");
+  const secOf = (id) => G.cats.sectors.find((s) => s.id === id);
+  const newW = () => ({ sector: null, sido: "서울", regions: [], group: null, picks: [], per: G.cats.limits.per[2], stores: G.cats.limits.stores[2], imgs: G.cats.limits.imgs[2], every: 12, edit: null });
+  async function autoMount(h) {
+    if (!G.cats) G.cats = await GET("/api/gather/auto/cats");
+    const id = Number(h.params.get("id")) || null, edit = Number(h.params.get("edit")) || null;
+    G.plan = null;
+    if (edit) { const j = G.v.jobs.find((x) => x.id === edit && x.kind === "auto"); if (j) { const c = j.cfg, s = secOf(c.sector);
+      G.w = Object.assign(newW(), { sector: c.sector, regions: (c.regions || []).slice(), sido: (c.regions && c.regions[0] && c.regions[0].sido) || "서울", picks: c.picks.slice(),
+        group: c.picks[0].split("/")[0] || s.groups[0].id, per: c.per, stores: c.stores, imgs: c.imgs, every: c.every, edit, on: j.on }); G.av = "wiz"; return; } }
+    if (id) { G.plan = await GET(`/api/gather/job/${id}/auto`); G.av = "plan"; return; }
+    if (h.params.get("new") || !plans(G.v).length) { if (!G.w || G.w.edit) G.w = newW(); G.av = "wiz"; return; }
+    G.av = "list";
+  }
+  const pct = (a, b) => (b ? Math.min(100, Math.round(a / b * 100)) : 0);
+  const meter = (label, a, b, tail) => `<div class="ga-meter"><span>${label}</span><i><b style="width:${pct(a, b)}%"></b></i><em>${tail}</em></div>`;
+  function planState(j) {
+    const A = j.auto;
+    if (j.running) return ['<i class="ga-dot"></i>지금 한 바퀴 도는 중', "go"];
+    if (!j.on) return ["쉬는 중이에요. 켜면 이어서 모아요", ""];
+    if (A.hold) return [`${A.why || "쉬는 중"} · ${when(A.hold)}부터 다시`, "bad"];
+    if (A.today.reads >= A.today.cap) return ["오늘 몫을 다 썼어요. 내일 이어서 모아요", "warn"];
+    return [j.next ? `다음 바퀴 ${when(j.next)}쯤` : "", ""];
+  }
+  function planCard(j) {
+    const A = j.auto, [st, sc] = planState(j), store = A.mode === "store";
+    return `<li class="ga-plan ${j.on ? "" : "off"}">
+      <a class="ga-phead" href="#gather/auto?id=${j.id}"><span class="ga-glyph ga-s">${svg(SI[A.sector] || IC.auto, 20, 1.9)}</span>
+        <span class="ga-jtxt"><b>${esc(j.name)}</b><small>${esc(A.sector_name)}, ${esc(A.every)}${A.regions.length ? `, 지역 ${A.regions.length}곳` : ""}, 세부 ${A.picks.length}개</small></span></a>
+      ${store ? meter(`${esc(A.unit)} 찾기`, A.found, A.targets, `${A.found}/${A.targets} 분류`) : ""}
+      ${meter("글 찾기", A.searched, A.units || A.targets, store ? `${A.searched}/${A.units}곳` : `${A.searched}/${A.units} 주제`)}
+      ${meter("본문·사진", A.read, A.posts, `${A.read}/${A.posts}편`)}
+      <p class="ga-pnum">쌓인 글 <b>${A.posts.toLocaleString("ko-KR")}</b>편, 사진 <b>${A.pics.toLocaleString("ko-KR")}</b>장${A.mb ? `, ${A.mb}MB` : ""}</p>
+      ${st ? `<p class="ga-last ${sc}">${st}</p>` : ""}
+      <div class="ga-acts"><button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>지금 한 바퀴</button><a class="ga-btn" href="#gather/rows?id=${j.id}">글·사진 보기</a></div>
+    </li>`;
+  }
+  function autoList(v) {
+    const P = plans(v), L = G.cats.limits, used = P.length ? P[0].auto.today.reads : 0;
+    return `${head("자동수집", "골라 둔 분류를 돌아가며 모아 서버에 쌓아요")}${egoStrip(v.ego)}
+      <p class="ga-day"><span>오늘 읽은 글</span><i><b style="width:${pct(used, L.day.reads)}%"></b></i><em>${used}/${L.day.reads}편</em></p>
+      <ul class="ga-plans">${P.map(planCard).join("")}</ul>
+      ${P.length < L.max_plans ? `<a class="ga-btn" href="#gather/auto?new=1">자동수집 더 만들기</a>` : ""}
+      <p class="ga-foot">한 바퀴에 목록·검색 화면 ${L.cycle.lists}개와 글 ${L.cycle.reads}편까지, 하루에는 자동수집 전체로 글 ${L.day.reads}편까지 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 12시간 쉬어요.</p>`;
+  }
+
+  // 만들기: 차례대로 고르는 한 장
+  function estimate(w, s) {
+    const L = G.cats.limits, T = w.picks.length * (s.region ? w.regions.length : 1), perDay = 24 / w.every;
+    if (!T) return null;
+    if (s.mode === "store") {
+      const units = T * w.stores, posts = units * w.per;
+      const cyc = Math.max(T, Math.ceil(units / (L.cycle.lists - 1)), Math.ceil(posts / L.cycle.reads));
+      const days = Math.max(cyc / perDay, posts / L.day.reads, (T + units) / L.day.lists);
+      return { T, text: `분류 ${T}개 × ${s.unit} ${w.stores}곳 × 글 ${w.per}편 = 글 최대 ${posts.toLocaleString("ko-KR")}편`, days: Math.max(1, Math.ceil(days)) };
+    }
+    const each = Math.max(1, Math.floor(L.cycle.lists / s.srcs)), cyc = Math.ceil(T / each);
+    const days = Math.max(cyc / perDay, T * s.srcs / L.day.lists, T * w.per / L.day.reads);
+    return { T, text: `주제 ${T}개, 돌 때마다 주제당 새 글 ${w.per}편까지`, days: Math.max(1, Math.ceil(days)) };
+  }
+  const stepper = (key, label, lim, val, help) => `<div class="ga-stepper"><div><b>${label}</b>${help ? `<small>${help}</small>` : ""}</div>
+    <span><button type="button" data-step="${key}:-1" ${val <= lim[0] ? "disabled" : ""} aria-label="${label} 줄이기">−</button><output>${val}</output><button type="button" data-step="${key}:1" ${val >= lim[1] ? "disabled" : ""} aria-label="${label} 늘리기">+</button></span></div>`;
+  function wizard() {
+    const w = G.w, C = G.cats, L = C.limits, s = w.sector ? secOf(w.sector) : null;
+    const step = (n, title, done, body, sum) => `<li class="ga-step ${done ? "done" : ""}"><h2><i>${n}</i>${title}${sum ? `<small>${sum}</small>` : ""}</h2>${body}</li>`;
+    let n = 0;
+    const out = [];
+    // ① 분야
+    out.push(step(++n, "분야", !!s, s && !w.pickSector
+      ? `<div class="ga-chosen"><span class="ga-glyph ga-s">${svg(SI[s.id], 20, 1.9)}</span><div><b>${esc(s.name)}</b><small>${esc(s.desc)}</small></div>${w.edit ? "" : `<button type="button" class="ga-link" data-wsec="">바꾸기</button>`}</div>`
+      : `<div class="ga-secs">${C.sectors.map((x) => `<button type="button" data-wsec="${x.id}" aria-pressed="${w.sector === x.id}"><span class="ga-glyph ga-s">${svg(SI[x.id], 20, 1.9)}</span><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></button>`).join("")}</div>`));
+    if (!s) return out;
+    // ② 지역(가게·동네 분야만)
+    if (s.region) {
+      const subs = (C.regions.find((r) => r.sido === w.sido) || { subs: [] }).subs, has = (sub) => w.regions.some((r) => r.sido === w.sido && r.sub === sub);
+      out.push(step(++n, "지역", w.regions.length > 0, `
+        <div class="ga-sidos" role="group" aria-label="시·도">${C.regions.map((r) => { const k = w.regions.filter((x) => x.sido === r.sido).length;
+          return `<button type="button" data-wsido="${r.sido}" aria-pressed="${w.sido === r.sido}">${r.sido}${k ? `<i>${k}</i>` : ""}</button>`; }).join("")}</div>
+        <div class="ga-chips">${subs.map((x) => `<button type="button" data-wsub="${esc(x)}" aria-pressed="${has(x)}">${esc(x)}</button>`).join("")}</div>
+        <div class="ga-addrow"><label class="ga-sr" for="gaWCustom">${w.sido} 안 동네·상권 직접 넣기</label><input id="gaWCustom" type="text" maxlength="20" placeholder="${w.sido} 안 동네·상권을 직접 (예: 역 이름, 동 이름)" autocomplete="off" enterkeyhint="done"><button type="button" class="ga-btn" id="gaWAdd">넣기</button></div>
+        ${w.regions.length ? `<div class="ga-picked">${w.regions.map((r, i) => `<button type="button" data-wrm="${i}" aria-label="${esc(r.sido)} ${esc(r.sub)} 빼기">${esc(r.sido)} ${esc(r.sub)}<i>×</i></button>`).join("")}</div>` : ""}`,
+        w.regions.length ? `${w.regions.length}곳` : "한 곳 이상"));
+      if (!w.regions.length) return out;
+    }
+    // ③ 갈래 → 세부
+    const g = s.groups.find((x) => x.id === w.group) || s.groups[0], inG = (gid) => w.picks.filter((p) => p.startsWith(gid + "/")).length, allOn = g.items.every((x) => w.picks.includes(`${g.id}/${x}`));
+    out.push(step(++n, "분류", w.picks.length > 0, `
+      <div class="ga-groups" role="tablist" aria-label="갈래">${s.groups.map((x) => `<button type="button" role="tab" data-wg="${x.id}" aria-selected="${x.id === g.id}">${esc(x.name)}${inG(x.id) ? `<i>${inG(x.id)}</i>` : ""}</button>`).join("")}</div>
+      <div class="ga-chips">${g.items.map((x) => `<button type="button" data-wl="${g.id}/${esc(x)}" aria-pressed="${w.picks.includes(`${g.id}/${x}`)}">${esc(x)}</button>`).join("")}
+        <button type="button" class="all" data-wall="${g.id}" aria-pressed="${allOn}">${esc(g.name)} 전부</button></div>
+      ${w.picks.length ? `<div class="ga-picked">${w.picks.map((p) => `<button type="button" data-wl="${esc(p)}" aria-label="${esc(p.split("/")[1])} 빼기">${esc(p.split("/")[1])}<i>×</i></button>`).join("")}</div>` : ""}`,
+      w.picks.length ? `세부 ${w.picks.length}개` : "세부를 한 개 이상"));
+    if (!w.picks.length) return out;
+    // ④ 수집량
+    const e = estimate(w, s), over = e.T > L.max_targets;
+    out.push(step(++n, "수집량", true, `
+      ${stepper("per", s.mode === "store" ? `${s.unit}당 글` : "주제당 새 글", L.per, w.per, s.mode === "store" ? `${s.unit} 하나에서 한 번에 찾아 올리는 글 수` : "주제를 돌 때마다 새로 올리는 글 수")}
+      ${s.mode === "store" ? stepper("stores", `분류마다 ${s.unit}`, L.stores, w.stores, `지역 × 세부 하나에서 찾는 ${s.unit} 수`) : ""}
+      ${stepper("imgs", "글마다 사진", L.imgs, w.imgs, "0이면 글만 보관")}
+      <div class="ga-stepper"><div><b>주기</b><small>노트북과 Ego Lite가 켜져 있을 때 돌아요</small></div>
+        <span class="ga-every">${L.every.map(([h, t]) => `<button type="button" data-wevery="${h}" aria-pressed="${w.every === h}">${t.replace("하루 ", "")}</button>`).join("")}</span></div>
+      <p class="ga-est ${over ? "bad" : ""}">${over ? `지역 × 세부가 ${e.T}개예요. 자동수집 하나에 ${L.max_targets}개까지라 줄이거나 나눠 주세요.` : `${e.text}. 처음 한 번 다 도는 데 약 ${e.days}일 걸려요.`}</p>`));
+    out.ok = !over;
+    return out;
+  }
+  function wizView() {
+    const w = G.w, steps = wizard();
+    return `${head(w.edit ? "자동수집 고치기" : "자동수집 만들기", w.edit ? "" : "차례대로 고르면 그 분류를 돌아가며 모아요")}
+      ${!w.edit && plans(G.v).length ? `<a class="ga-back" href="#gather/auto">자동수집 목록으로</a>` : ""}
+      <ol class="ga-steps">${steps.join("")}</ol>
+      ${steps.ok ? `<div class="ga-acts"><button type="button" class="ga-btn main" id="gaWGo">${w.edit ? "저장" : "자동수집 시작"}</button>
+        ${w.edit ? `<button type="button" class="ga-btn" data-wonoff="${w.edit}">${w.on ? "쉬기" : "다시 켜기"}</button><button type="button" class="ga-btn danger" data-del="${w.edit}">지우기</button>` : ""}</div>` : ""}`;
+  }
+  function planView() {
+    const D = G.plan, j = D.job, A = j.auto, [st, sc] = planState(j), store = A.mode === "store";
+    const regions = [...new Set(D.targets.map((t) => t.region))];
+    const one = (t) => { const ss = t.stores.filter((x) => x.kind === "store"), tp = t.stores.find((x) => x.kind === "topic");
+      const sum = !t.found ? (t.note ? esc(t.note) : "아직 찾기 전") : store && ss.length ? `${esc(A.unit)} ${ss.length}곳, 글 ${t.posts}편, 사진 ${t.pics}장` : `글 ${t.posts}편, 사진 ${t.pics}장`;
+      return `<details class="ga-target" ${ss.some((x) => x.posts) ? "open" : ""}><summary><b>${esc(store ? t.leaf : t.label)}</b><small>${esc(t.group)}</small><em>${sum}</em></summary>
+        ${tp ? `<a class="ga-store" href="#gather/rows?id=${j.id}&tkey=${encodeURIComponent(t.key)}"><span><b>${store ? "가게 구분 없이 모은 글" : "이 주제 글"}</b><small>${tp.searched ? `글 ${tp.posts}편, 본문 ${tp.read}편, 사진 ${tp.pics}장` : "아직 찾기 전"}</small></span>
+          ${tp.thumbs.length ? `<span class="ga-thumbs">${tp.thumbs.slice(0, 3).map((f) => `<span data-pic>${pic(j.id, f)}</span>`).join("")}</span>` : ""}</a>` : ""}
+        ${ss.map((x) => `<a class="ga-store" href="#gather/rows?id=${j.id}&store=${x.id}"><span><b>${esc(x.name)}</b><small>${[x.cat, x.addr].filter(Boolean).map(esc).join(", ")}</small>
+          <small class="ga-state">${x.searched ? (x.posts ? `글 ${x.posts}편, 본문 ${x.read}편, 사진 ${x.pics}장` : "맞는 글을 못 찾았어요") : "글 찾기 전"}</small></span>
+          ${x.thumbs.length ? `<span class="ga-thumbs">${x.thumbs.slice(0, 3).map((f) => `<span data-pic>${pic(j.id, f)}</span>`).join("")}</span>` : ""}</a>`).join("")}
+        ${!tp && !ss.length && t.found ? `<p class="ga-note">찾은 ${esc(A.unit)}이 없어요.</p>` : ""}</details>`; };
+    return `<a class="ga-back" href="#gather/auto">자동수집 목록으로</a>
+      <section class="ga-jhead"><div class="ga-jt"><span class="ga-glyph ga-s">${svg(SI[A.sector] || IC.auto, 20, 1.9)}</span>
+        <div><h2>${esc(j.name)}</h2><p>${esc(A.sector_name)}, ${esc(A.every)}${j.last ? `, 마지막 ${esc(when(j.last.ts))}` : ""}</p></div></div>
+        <div class="ga-nums"><div><b>${A.targets}</b><small>분류</small></div>${store ? `<div><b>${A.stores}</b><small>${esc(A.unit)}</small></div>` : ""}<div><b>${A.posts.toLocaleString("ko-KR")}</b><small>글</small></div><div><b>${A.pics.toLocaleString("ko-KR")}</b><small>사진</small></div></div>
+        ${st ? `<p class="ga-last ${sc}">${st}</p>` : ""}
+        <div class="ga-acts"><button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>지금 한 바퀴</button><a class="ga-btn" href="#gather/rows?id=${j.id}">글·사진 보기</a><a class="ga-btn" href="#gather/auto?edit=${j.id}">설정</a></div>
+        ${j.last && j.last.msg ? `<p class="ga-jmsg ${j.last.state === "ok" ? "" : (STATE[j.last.state] || ["", ""])[1]}">${esc(j.last.msg)}</p>` : ""}
+      </section>
+      ${regions.map((r) => `<section class="ga-sec">${r ? `<div class="ga-sh"><h2>${esc(r)}</h2></div>` : ""}${D.targets.filter((t) => t.region === r).map(one).join("")}</section>`).join("")}`;
+  }
+  const autoView = (v) => (G.av === "wiz" ? wizView() : G.av === "plan" && G.plan ? planView() : autoList(v));
+
+  async function autoClick(e) {
+    const t = (sel) => e.target.closest(sel), w = G.w;
+    let x;
+    if (G.av !== "wiz" || !w) return false;
+    if ((x = t("[data-wsec]"))) { const id = x.dataset.wsec;
+      if (!id) { w.pickSector = true; } else { if (id !== w.sector) { w.picks = []; w.group = secOf(id).groups[0].id; } w.sector = id; w.pickSector = false; } }
+    else if ((x = t("[data-wsido]"))) w.sido = x.dataset.wsido;
+    else if ((x = t("[data-wsub]"))) { const i = w.regions.findIndex((r) => r.sido === w.sido && r.sub === x.dataset.wsub); if (i >= 0) w.regions.splice(i, 1); else w.regions.push({ sido: w.sido, sub: x.dataset.wsub }); }
+    else if (t("#gaWAdd")) { const v = ($("#gaWCustom").value || "").trim(); if (!v) return true; if (!w.regions.some((r) => r.sido === w.sido && r.sub === v)) w.regions.push({ sido: w.sido, sub: v }); }
+    else if ((x = t("[data-wrm]"))) w.regions.splice(Number(x.dataset.wrm), 1);
+    else if ((x = t("[data-wg]"))) w.group = x.dataset.wg;
+    else if ((x = t("[data-wl]"))) { const k = x.dataset.wl, i = w.picks.indexOf(k); if (i >= 0) w.picks.splice(i, 1); else w.picks.push(k); }
+    else if ((x = t("[data-wall]"))) { const g = secOf(w.sector).groups.find((y) => y.id === x.dataset.wall), keys = g.items.map((y) => `${g.id}/${y}`), all = keys.every((k) => w.picks.includes(k));
+      w.picks = w.picks.filter((k) => !keys.includes(k)); if (!all) w.picks.push(...keys); }
+    else if ((x = t("[data-step]"))) { const [k, d] = x.dataset.step.split(":"), lim = G.cats.limits[k]; w[k] = Math.min(lim[1], Math.max(lim[0], w[k] + Number(d))); }
+    else if ((x = t("[data-wevery]"))) w.every = Number(x.dataset.wevery);
+    else if ((x = t("[data-wonoff]"))) { G.v = await api("PUT", `/api/gather/job/${w.edit}`, { on: !w.on }); w.on = !w.on; toast(w.on ? "다시 켰어요" : "쉬어요"); }
+    else if (t("#gaWGo")) {
+      const body = { kind: "auto", cfg: { sector: w.sector, picks: w.picks, regions: w.regions, per: w.per, stores: w.stores, imgs: w.imgs, every: w.every } };
+      if (w.edit) { G.v = await api("PUT", `/api/gather/job/${w.edit}`, body); toast("저장했어요"); const id = w.edit; G.w = null; location.hash = `#gather/auto?id=${id}`; return true; }
+      const r = await api("POST", "/api/gather/job", body);
+      G.v = r.view; G.w = null;
+      try { G.v = await api("POST", `/api/gather/job/${r.id}/run`); toast("만들었어요. 첫 바퀴를 돌기 시작했어요"); } catch (err) { toast(`만들었어요. ${err.message}`, true); }
+      location.hash = `#gather/auto?id=${r.id}`; return true;
+    }
+    else return false;
+    const y = window.scrollY; draw(); window.scrollTo(0, y);
+    return true;
+  }
+
   function draw() {
     const host = $("#gaApp");
     if (!host || !G.v) return;
     const keep = document.activeElement && document.activeElement.id === "gaQ" ? document.activeElement.selectionStart : null;
-    host.innerHTML = ({ home, rows: rowsView, new: formView, read: readView }[G.sub] || home)(G.v);
+    host.innerHTML = ({ home, rows: rowsView, new: formView, read: readView, auto: autoView }[G.sub] || home)(G.v);
     pics(host);
     if (keep != null && $("#gaQ")) { $("#gaQ").focus(); $("#gaQ").setSelectionRange(keep, keep); }
     const cur = $(".ga-pick [aria-current]", host), nav = $(".ga-pick", host);          // 고른 수집이 가려져 있으면 보이는 곳으로
@@ -248,7 +434,7 @@
   async function loadRows() {
     if (!G.job) { G.rows = null; return; }
     const my = ++G.ask;
-    const r = await GET(`/api/gather/job/${G.job}/rows?q=${encodeURIComponent(G.q)}&sort=${encodeURIComponent(G.sort)}${G.onlyNew ? "&new=1" : ""}`);
+    const r = await GET(`/api/gather/job/${G.job}/rows?q=${encodeURIComponent(G.q)}&sort=${encodeURIComponent(G.sort)}${G.onlyNew ? "&new=1" : ""}${G.store ? `&store=${G.store}` : ""}${G.tkey ? `&tkey=${encodeURIComponent(G.tkey)}` : ""}`);
     if (my === G.ask) G.rows = r;
   }
   // 모으는 중이면 4초마다 다시 본다(끝나면 멈춤). 글을 넣는 중(새 수집 화면)에는 다시 그리지 않는다
@@ -261,7 +447,8 @@
         G.v = await GET("/api/gather");
         if (G.sub === "rows" && !G.v.jobs.some((j) => j.id === G.job && j.running)) await loadRows();
         else if (G.sub === "rows" && G.rows) G.rows.job = G.v.jobs.find((j) => j.id === G.job) || G.rows.job;
-        if (G.sub !== "new" && G.sub !== "read") draw();
+        if (G.sub === "auto" && G.av === "plan" && G.plan) G.plan = await GET(`/api/gather/job/${G.plan.job.id}/auto`);
+        if (G.sub !== "new" && G.sub !== "read" && !(G.sub === "auto" && G.av === "wiz")) draw();
       } catch (e) { /* 다음에 다시 */ }
       watch();
     }, 4000);
@@ -287,11 +474,13 @@
   async function onClick(e) {
     const t = (sel) => e.target.closest(sel);
     let x;
+    if (G.sub === "auto" && !t("[data-del]") && await autoClick(e)) return;
     if ((x = t("[data-run]"))) {
       x.disabled = true;
       try { G.v = await api("POST", `/api/gather/job/${x.dataset.run}/run`); toast("노트북의 Ego Lite가 모으기 시작했어요"); }
       catch (err) { x.disabled = false; throw err; }
       if (G.rows && G.rows.job.id === Number(x.dataset.run)) G.rows.job = G.v.jobs.find((j) => j.id === G.rows.job.id) || G.rows.job;
+      if (G.plan && G.plan.job.id === Number(x.dataset.run)) G.plan.job = G.v.jobs.find((j) => j.id === G.plan.job.id) || G.plan.job;
       draw(); return watch();
     }
     if ((x = t("[data-sort]"))) { const k = x.dataset.sort; G.sort = G.sort === k ? `-${k}` : G.sort === `-${k}` ? "" : k; await loadRows(); return draw(); }
@@ -299,7 +488,7 @@
     if (t("[data-new]")) { G.onlyNew = !G.onlyNew; await loadRows(); return draw(); }
     if ((x = t("[data-xlsx]"))) {
       x.disabled = true;
-      try { const blob = await apiBlob(`/api/gather/job/${x.dataset.xlsx}/xlsx`, { q: G.q, new: G.onlyNew, sort: G.sort });
+      try { const blob = await apiBlob(`/api/gather/job/${x.dataset.xlsx}/xlsx`, { q: G.q, new: G.onlyNew, sort: G.sort, store: G.store, tkey: G.tkey });
         const d = new Date(), name = `${G.rows.job.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "수집"} ${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}.xlsx`;
         await bkSave(blob, name); }
       finally { x.disabled = false; }
@@ -309,7 +498,7 @@
     if ((x = t("[data-onoff]"))) { G.v = await api("PUT", `/api/gather/job/${x.dataset.onoff}`, { on: !G.edit.on }); G.edit = G.v.jobs.find((j) => j.id === G.edit.id); toast(G.edit.on ? "자동 실행을 다시 켰어요" : "자동 실행을 쉬어요"); return draw(); }
     if ((x = t("[data-del]"))) {
       if (x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "모은 결과까지 지워요. 한 번 더 누르기"; return; }
-      G.v = await api("DELETE", `/api/gather/job/${x.dataset.del}`); G.edit = null; G.rows = null; G.job = null; toast("수집을 지웠어요"); location.hash = "#gather/home";
+      G.v = await api("DELETE", `/api/gather/job/${x.dataset.del}`); const wasAuto = G.sub === "auto"; G.edit = null; G.rows = null; G.job = null; G.w = null; G.plan = null; toast("수집을 지웠어요"); location.hash = wasAuto ? "#gather/auto" : "#gather/home";
     }
   }
   function onChange(e) {
@@ -337,10 +526,11 @@
 
   pages.gather = {
     async mount(h) {
-      G.sub = ["home", "rows", "new", "read"].includes(h.sub) ? h.sub : "home";
+      G.sub = ["home", "rows", "new", "read", "auto"].includes(h.sub) ? h.sub : "home";
       setTop("수집", {});
       const id = Number(h.params.get("id")) || null;
-      if (G.sub === "rows") { if (id && id !== G.job) { G.q = ""; G.onlyNew = false; G.sort = ""; G.rows = null; } G.job = id || G.job; }
+      if (G.sub === "rows") { if (id && id !== G.job) { G.q = ""; G.onlyNew = false; G.sort = ""; G.rows = null; } G.job = id || G.job;
+        G.store = Number(h.params.get("store")) || null; G.tkey = h.params.get("tkey") || null; }
       if (G.sub === "new" && h.params.get("kind")) G.kind = h.params.get("kind");
       view.innerHTML = `<div class="ga-app" id="gaApp"><p class="ga-note">불러오는 중…</p></div>`;
       const host = $("#gaApp"), safe = (fn) => (e) => { Promise.resolve(fn(e)).catch((err) => { if (!err.shown) toast(err.message, true); }); };
@@ -350,6 +540,7 @@
       host.addEventListener("submit", safe(onSubmit));
       if (G.sub === "read") { G.art = null; G.v = G.v || { jobs: [] }; draw(); G.art = await GET(`/api/gather/job/${id}/row/${Number(h.params.get("row"))}`); window.scrollTo(0, 0); return draw(); }
       G.v = await GET("/api/gather");
+      if (G.sub === "auto") { await autoMount(h); draw(); return watch(); }
       G.edit = G.sub === "new" && id ? G.v.jobs.find((j) => j.id === id) || null : null;
       if (G.sub === "rows") { if (!G.v.jobs.some((j) => j.id === G.job)) G.job = G.v.jobs.length ? G.v.jobs[0].id : null; await loadRows(); }
       draw(); watch();

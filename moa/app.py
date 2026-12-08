@@ -1675,7 +1675,16 @@ def create_app(rt, updater=None):
     @app.get("/api/gather/job/<int:jid>/rows")
     def gather_rows(jid):
         a = request.args
-        return _ga(rt.gather.rows, jid, a.get("q", ""), a.get("new") == "1", a.get("sort", ""))
+        return _ga(rt.gather.rows, jid, a.get("q", ""), a.get("new") == "1", a.get("sort", ""), store=a.get("store", type=int), tkey=a.get("tkey") or None)
+
+    @app.get("/api/gather/auto/cats")
+    def gather_cats():
+        from .gather_cats import tree
+        return jsonify(dict(tree(), limits=rt.gather.auto.limits()))
+
+    @app.get("/api/gather/job/<int:jid>/auto")
+    def gather_auto(jid):
+        return _ga(rt.gather.auto.detail, jid)
 
     @app.get("/api/gather/job/<int:jid>/row/<int:rid>")
     def gather_row(jid, rid):
@@ -1693,7 +1702,7 @@ def create_app(rt, updater=None):
     def gather_xlsx(jid):
         d = body()
         try:
-            data, name = rt.gather.export(jid, d.get("q", ""), bool(d.get("new")), d.get("sort", ""))
+            data, name = rt.gather.export(jid, d.get("q", ""), bool(d.get("new")), d.get("sort", ""), store=d.get("store") or None, tkey=d.get("tkey") or None)
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

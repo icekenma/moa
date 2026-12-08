@@ -83,10 +83,10 @@ def test_news_reviews_and_page_kinds(env):
     rows = g.rows(n)["rows"]
     assert {r["title"] for r in rows} == {"근로장려금 반기 신청 15일 마감", "2027년 지방세 감면 안내"} and {r["src"] for r in rows} == {"yna.co.kr", "mois.go.kr"}
 
-    r = g.add({"kind": "reviews", "cfg": {"query": "나성동 양꼬치"}})["id"]
+    r = g.add({"kind": "reviews", "cfg": {"query": "강남역 양꼬치"}})["id"]
     box["pages"]["search.naver.com"] = {"items": [
-        {"title": "세종 나성동 양꼬치 다녀온 날", "link": "https://blog.naver.com/someone/223", "date": "2026.11.30.", "desc": "주차는 건물 지하"},
-        {"title": "나성동 양꼬치 지도", "link": "https://map.naver.com/p/1", "date": "", "desc": ""}]}
+        {"title": "서울 강남역 양꼬치 다녀온 날", "link": "https://blog.naver.com/someone/223", "date": "2026.11.30.", "desc": "주차는 건물 지하"},
+        {"title": "강남역 양꼬치 지도", "link": "https://map.naver.com/p/1", "date": "", "desc": ""}]}
     g.run(r)
     rows = g.rows(r)["rows"]
     assert len(rows) == 1 and rows[0]["src"] == "someone"
@@ -131,7 +131,7 @@ def test_schedule_runs_once_a_day_and_waits_for_ego(env, monkeypatch):
 def test_failure_is_recorded_not_raised(env):
     rt, box = env
     g = rt.gather
-    jid = g.add({"kind": "reviews", "cfg": {"query": "나성동 국밥"}})["id"]
+    jid = g.add({"kind": "reviews", "cfg": {"query": "강남역 국밥"}})["id"]
     rt.blog.ego.runner = lambda js, t: "@@EGO@@" + json.dumps({"error": "Ego Lite 창이 닫혔어요"})
     g.run(jid)
     v = g.view()["jobs"][0]
@@ -250,3 +250,168 @@ def test_article_script_is_valid_module(tmp_path):
     ego = EgoLite(str(tmp_path), runner=lambda js, t: (open(tmp_path / "a.mjs", "w", encoding="utf-8").write(js), '@@EGO@@{"pages": []}')[1])
     ego.read_articles(["https://example.com/a"], G.ARTICLE_JS, {"imgs": 8})
     assert subprocess.run(["node", "--check", str(tmp_path / "a.mjs")], capture_output=True).returncode == 0
+
+
+# ---------- 자동수집 ----------
+from urllib.parse import unquote  # noqa: E402
+
+from moa import gather_auto as GA  # noqa: E402
+from moa import gather_cats as CATS  # noqa: E402
+
+
+def test_category_table_is_three_levels_and_regions_resolve():
+    t = CATS.tree()
+    assert len(t["sectors"]) >= 8 and len(t["regions"]) == 17
+    for s in t["sectors"]:
+        assert len(s["groups"]) >= 3 and all(len(g["items"]) >= 2 for g in s["groups"])          # 분야 → 갈래 → 세부
+        keys = [f"{g['id']}/{n}" for g in s["groups"] for n in g["items"]]
+        assert len(keys) == len(set(keys)) and all(CATS.leaf(CATS.sector(s["id"]), k) for k in keys)
+    food = CATS.sector("food")
+    assert CATS.leaf(food, "korean/불고기")["q"] == "불고기" and CATS.leaf(food, "chinese/짜장면·짬뽕")["q"] == "중국집" and CATS.leaf(food, "korean/없는것") is None
+    r = CATS.region({"sido": "서울", "sub": "강남구"})
+    assert (r["term"], r["short"]) == ("서울 강남구", "강남") and "서울" in r["hits"]
+    assert CATS.region({"sido": "부산", "sub": "중구"})["short"] == "부산 중구"                      # 이름만으로 한 곳이 안 정해지는 지역
+    assert CATS.region({"sido": "서울", "sub": "성수동"})["custom"] and CATS.region({"sido": "없는도", "sub": "x"}) is None
+
+
+def test_store_match_needs_name_and_place():
+    hits = ["강남", "강남구", "서울"]
+    assert GA.match_store({"title": "강남 불향 다녀옴", "desc": ""}, "불향", hits)
+    assert not GA.match_store({"title": "부산 불향 후기", "desc": ""}, "불향", hits)                 # 다른 지역의 같은 이름
+    assert not GA.match_store({"title": "강남 고기집 추천", "desc": ""}, "불향", hits)
+    assert GA.match_store({"title": "한우불고기집 강남점 점심", "desc": ""}, "한우불고기집 강남점", [])
+    assert GA.match_store({"title": "명륜진사갈비본가 후기", "desc": ""}, "명륜진사갈비본가", [])     # 긴 이름은 그 자체로 특정
+
+
+@pytest.fixture
+def auto_env(env):
+    rt, box = env
+    g = rt.gather
+
+    class R:
+        def __init__(self, content):
+            self.content, self.ok = content, True
+    g.http = lambda method, url, **kw: R(_jpg())
+    box.update(stores={}, posts={}, wall=None, opened=[], scripts=[])
+
+    def runner(js, timeout):
+        box["scripts"].append(js)
+        D = json.loads(js.split("const D = ", 1)[1].split(";\n", 1)[0])
+        assert ".click(" not in js and "fill(" not in js
+        if "urls" in D:
+            box["opened"] += D["urls"]
+            return "@@EGO@@" + json.dumps({"pages": [{"url": u, "final": u, "ok": True, "text": "가게 글 본문입니다. " * 20, "date": "2026-12-01",
+                                                      "imgs": [{"src": f"https://img.example.com/{i}.jpg", "alt": ""} for i in range(2)]} for u in D["urls"]]})
+        out = []
+        for p in D["pages"]:
+            q = unquote(p["url"].split("query=", 1)[1])
+            if "place.naver.com" in p["url"]:
+                assert "__APOLLO_STATE__" in js and p["opt"]["max"] == 3
+                out.append({"url": p["url"], "ok": True, "wall": box["wall"] == "stores", "stores": [] if box["wall"] == "stores" else box["stores"].get(q, [])})
+            else:
+                out.append({"url": p["url"], "ok": True, "wall": box["wall"] == "posts", "items": [] if box["wall"] == "posts" else box["posts"].get(q, [])})
+        return "@@EGO@@" + json.dumps({"pages": out})
+    rt.blog.ego.runner = runner
+    return rt, box
+
+
+def _post(i, title, desc="", host="blog.naver.com"):
+    return {"title": title, "link": f"https://{host}/user{i}/{1000 + i}", "date": "2026.12.0%d." % (i % 9 + 1), "desc": desc}
+
+
+def test_auto_plan_finds_stores_then_posts_and_photos(auto_env, monkeypatch):
+    rt, box = auto_env
+    g, a = rt.gather, rt.gather.auto
+    for bad in ({"cfg": {"sector": "food", "picks": []}}, {"cfg": {"sector": "food", "picks": ["korean/불고기"], "regions": []}},
+                {"cfg": {"sector": "food", "picks": ["korean/불고기"], "regions": [{"sido": "달나라", "sub": "x"}]}}, {"cfg": {"sector": "x", "picks": ["a/b"]}},
+                {"cfg": {"sector": "food", "picks": [f"korean/{n}" for n in CATS.tree()["sectors"][0]["groups"][0]["items"]], "regions": [{"sido": "서울", "sub": s} for s in ("강남구", "서초구", "송파구")]}}):
+        with pytest.raises(ValueError):
+            g.add(dict(bad, kind="auto"))
+    jid = g.add({"kind": "auto", "cfg": {"sector": "food", "picks": ["korean/불고기", "korean/갈비", "korean/불고기"], "regions": [{"sido": "서울", "sub": "강남구"}],
+                                         "per": 2, "stores": 3, "imgs": 99, "every": 12}})["id"]
+    job = g._job(jid)
+    assert job["name"] == "서울 강남구 불고기 외 1개" and job["cfg"]["imgs"] == 12 and job["cfg"]["picks"] == ["korean/불고기", "korean/갈비"]
+    tg = a.targets(job)
+    assert [t["place_q"] for t in tg] == ["서울 강남구 불고기", "서울 강남구 갈비"] and tg[1]["topic_q"] == "강남 갈비 맛집"
+    box["stores"]["서울 강남구 불고기"] = [{"id": "111111", "name": "한우불고기집 강남점", "cat": "한식", "addr": "서울 강남구 테헤란로 1", "visit": 320, "blog": 55},
+                                           {"id": "222222", "name": "불향", "cat": "소고기구이", "addr": "서울 강남구 역삼로 2"}, {"id": "333333", "name": "고기명가본점", "cat": "한식"},
+                                           {"id": "444444", "name": "넷째집"}]
+    box["posts"]["강남 한우불고기집 강남점"] = [_post(1, "한우불고기집 강남점 점심 특선"), _post(2, "한우불고기집 강남점 주차 정리", "강남역 근처"), _post(3, "한우불고기집 강남점 세 번째 글"),
+                                               _post(4, "한우불고기집 강남점 카페 글", host="cafe.naver.com")]
+    box["posts"]["강남 불향"] = [_post(5, "강남 불향 불고기 정식"), _post(6, "부산 불향 후기"), _post(7, "불향 좋은 고기집 추천")]
+    box["posts"]["강남 고기명가본점"] = []
+    assert a.due(job) is True
+    g.run(jid)
+    v = g.rows(jid)
+    last = v["job"]["last"]
+    assert last["stat"] == {"lists": 5, "stores": 3, "posts": 3, "opened": 3, "read": 3, "pics": 6} and "매장 3곳 찾음" in last["msg"] and "본문 3편·사진 6장" in last["msg"]
+    titles = {r["title"]: r for r in v["rows"]}
+    assert set(titles) == {"한우불고기집 강남점 점심 특선", "한우불고기집 강남점 주차 정리", "강남 불향 불고기 정식"}           # 매장당 2편, 다른 지역·카페 글은 뺌
+    one = titles["강남 불향 불고기 정식"]
+    assert one["store"] == "불향" and one["target"] == "서울 강남구 불고기" and one["read"] and len(one["_pics"]) == 2 and "body" not in one
+    d = a.detail(jid)
+    t0, t1 = d["targets"]
+    assert [s["name"] for s in t0["stores"]] == ["한우불고기집 강남점", "불향", "고기명가본점"] and t0["stores"][0]["posts"] == 2 and t0["stores"][0]["thumbs"] and t0["found"]
+    assert not t1["found"] and t1["stores"] == [] and t0["pics"] == 6
+    sid = t0["stores"][1]["id"]
+    assert g.rows(jid, store=sid)["match"] == 1 and g.rows(jid, tkey=t1["key"])["match"] == 0
+    pr = d["job"]["auto"]
+    assert (pr["targets"], pr["found"], pr["stores"], pr["posts"], pr["read"], pr["pics"]) == (2, 1, 3, 3, 3, 6) and pr["today"]["reads"] == 3 and pr["mb"] > 0
+    # 한 바퀴 더: 갈비는 가게를 또 못 찾으면 '지역 + 세부' 글만 모은다
+    job = g._job(jid)
+    assert a.due(job) is False                                                                  # 주기(12시간) 안
+    box["posts"]["강남 갈비 맛집"] = [_post(8, "강남 갈비 맛집 세 곳 비교"), _post(9, "제주 흑돼지")]
+    g.run(jid)
+    d = a.detail(jid)
+    t1 = d["targets"][1]
+    assert t1["found"] and [s["kind"] for s in t1["stores"]] == ["topic"] and t1["posts"] == 1 and "글만 모음" in d["job"]["last"]["msg"]
+    assert g.rows(jid, tkey=t1["key"])["rows"][0]["store"] == ""
+    with pytest.raises(ValueError):
+        g.run(jid)                                                                              # 더 모을 것이 없다
+    job = g._job(jid)
+    later = datetime.now() + GA.timedelta(hours=13)
+    assert a.due(job, later) is False and a.due(job, datetime.now() + GA.timedelta(days=11)) is True       # 가게 글은 열흘 뒤에 다시 찾는다
+    # 하루 몫
+    monkeypatch.setattr(GA, "DAY_READS", 4)
+    assert a.left_today()[1] == 0 and a.due(job, datetime.now() + GA.timedelta(days=11, hours=0)) in (True, False)
+    with pytest.raises(ValueError, match="오늘 자동수집 몫"):
+        a.check(job)
+    c = create_app(rt).test_client()
+    assert len(c.get("/api/gather/auto/cats").get_json()["sectors"]) >= 8 and c.get(f"/api/gather/job/{jid}/auto").get_json()["targets"][0]["label"] == "서울 강남구 불고기"
+    assert c.get(f"/api/gather/job/{jid}/rows?store={sid}").get_json()["match"] == 1
+    z = zipfile.ZipFile(io.BytesIO(c.post(f"/api/gather/job/{jid}/xlsx", json={}).data)).read("xl/worksheets/sheet1.xml").decode()
+    assert "불향" in z and "서울 강남구 불고기" in z and "가게 글 본문입니다" in z
+    f = g.img_path(jid, g.row(jid, one["_id"])["imgs"][0]["f"])
+    g.remove(jid)
+    assert not os.path.isfile(f) and not rt.db.q("SELECT 1 FROM ga_stores") and not rt.db.q("SELECT 1 FROM ga_targets")
+
+
+def test_auto_wall_holds_and_topic_sector_rotates(auto_env):
+    rt, box = auto_env
+    g, a = rt.gather, rt.gather.auto
+    jid = g.add({"kind": "auto", "cfg": {"sector": "food", "picks": ["japanese/초밥"], "regions": [{"sido": "부산", "sub": "해운대구"}], "stores": 3}})["id"]
+    box["wall"] = "stores"
+    g.run(jid)
+    job = g._job(jid)
+    v = g.view()["jobs"][0]
+    assert v["last"]["state"] == "wall" and "12시간 쉼" in v["last"]["msg"] and v["auto"]["hold"] and a.due(job, datetime.now() + GA.timedelta(hours=11)) is False
+    assert box["opened"] == [] and a.due(job, datetime.now() + GA.timedelta(hours=13)) is True          # 넘기지 않고 쉰 뒤 다시
+    # 주제 분야: 가게 단계 없이 세부마다 글을 찾는다. 한 바퀴에 검색 화면 6개까지
+    names = [n for n in CATS.tree()["sectors"][3]["groups"][1]["items"]] + [n for n in CATS.tree()["sectors"][3]["groups"][2]["items"]]
+    picks = [f"mirrorless/{n}" for n in CATS.tree()["sectors"][3]["groups"][1]["items"]] + [f"lens/{n}" for n in CATS.tree()["sectors"][3]["groups"][2]["items"]]
+    box["wall"] = None
+    cam = g.add({"kind": "auto", "cfg": {"sector": "camera", "picks": picks, "per": 1}})["id"]
+    assert len(a.targets(g._job(cam))) == len(names) >= 8
+    box["posts"]["소니 풀프레임 미러리스"] = [_post(11, "소니 풀프레임 미러리스 입문기"), _post(12, "소니 풀프레임 미러리스 둘째 글")]
+    g.run(cam)
+    last = g.view()["jobs"][0]["last"]
+    assert last["stat"]["lists"] == GA.LISTS and last["stat"]["posts"] == 1 and last["stat"]["read"] == 1
+    assert sum(1 for s in rt.db.q("SELECT searched_ts FROM ga_stores WHERE job_id=?", (cam,)) if s["searched_ts"]) == GA.LISTS
+    assert g.rows(cam)["rows"][0]["target"] == "소니 풀프레임" and a.has_work(g._job(cam))                # 남은 세부는 다음 바퀴에
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_stores_script_is_valid_module(tmp_path):
+    ego = EgoLite(str(tmp_path), runner=lambda js, t: (open(tmp_path / "s.mjs", "w", encoding="utf-8").write(js), '@@EGO@@{"pages": []}')[1])
+    ego.harvest([{"url": "https://pcmap.place.naver.com/restaurant/list?query=x", "opt": {"max": 8}}], GA.STORES_JS)
+    assert subprocess.run(["node", "--check", str(tmp_path / "s.mjs")], capture_output=True).returncode == 0

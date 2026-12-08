@@ -1030,3 +1030,18 @@ def test_naver_same_title_is_not_published_twice(env):
     rt.db.x("INSERT INTO bl_posts(issue_id, title, keyword, angle, score, status, level, content, html, created, updated, naver) VALUES(0,'x','k','',80,'published','pass','{}','','t','t',?)",
             (json.dumps({"posted": "2026-12-08T09:00:00", "url": "https://blog.naver.com/me/224508067183"}),))
     assert b._naver_already("자동차세 연납 신청 기간") is None        # 이미 다른 글에 이어 둔 번호는 다시 쓰지 않는다
+
+
+def test_focus_keeps_only_chosen_categories(env):
+    """v6.43 다루는 주제: 고른 갈래 밖의 이슈는 점수가 높아도 채택하지 않고 '주제 밖'으로 적는다. 비우면 전부 다룬다."""
+    rt, http = env
+    b = rt.blog
+    assert b.cfg()["focus"] == [] and "tax" in b.view()["focus_cats"]
+    b.save_cfg({"focus": ["tax", "finance", "없는갈래", "tax"]})
+    assert b.cfg()["focus"] == ["tax", "finance"]
+    b.collect()
+    tri = next(a for a in b.asks() if a["kind"] == "triage")
+    b.answer(tri["id"], triage_answer(tri["prompt"]))          # 시험용 답은 모두 welfare 갈래
+    rows = rt.db.q("SELECT status, reason FROM bl_issues WHERE triage IS NOT NULL")
+    assert rows and not any(r["status"] == "accepted" for r in rows) and any(str(r["reason"]).startswith("주제 밖(지원금·복지)") for r in rows)
+    assert b.supply.relax(1, 20, 5) == []                       # 주제 밖은 기준을 낮춰도 올라오지 않는다

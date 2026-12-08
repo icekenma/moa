@@ -530,3 +530,8 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-lg-d dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .bl-lg-d pre{margin:0;font:inherit;font-size:12px;white-space:pre-wrap;color:var(--ink2);max-height:180px;overflow:auto}
 @media(max-width:420px){.bl-lg-d{padding-left:13px}}
+
+/* v6.43 다루는 주제 */
+.bl-lg-kinds.wrap{flex-wrap:wrap;overflow:visible}
+.bl-focus{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.bl-focus .bl-sub{margin:0}

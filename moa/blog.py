@@ -96,6 +96,7 @@ DEFAULTS = {
     "naver_first": True,        # 승인하면 네이버에 먼저 올리고, 블로그스팟은 그 뒤에(v6.22, 사용자 결정: 네이버 글이 원본)
     "blog_after_min": 180,      # 네이버에 올라간 뒤 이만큼 지나서 블로그스팟에 올린다
     "auto_approve": False,      # 검수를 통과한 글을 사람 승인 없이 승인한다(v6.19, 사용자 요청으로 넣은 선택 기능. 기본 꺼짐)
+    "focus": [],                   # 다루는 주제(이슈 갈래). 비어 있으면 전부. 적혀 있으면 그 밖의 이슈는 점수가 높아도 채택하지 않는다(v6.43)
     "grade_gate": True,            # 채점이 믿을 만해지면(글 20편·상관 0.4) 기준 아래 글을 한 번에·자동 승인에서 빼고 보강을 요청한다. 그 전에는 아무 영향 없음
     "grade_min": 60,               # 그 기준 점수
     "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
@@ -293,6 +294,8 @@ NAVER_MENU = (
 )
 
 # 글이 쌓이면 나누는 하위 카테고리: 글 갈래 → 이름. 그 갈래로 네이버에 올린 글이 SUB_MIN개가 되면 상위 아래에 만들고, 그 뒤 글은 거기로 간다
+FOCUS_CATS = {"tax": "세금", "welfare": "지원금·복지", "policy": "정책·제도", "finance": "금융·연금", "telecom": "통신비", "housing": "주거·청약", "transport": "교통·자동차",
+              "consumer": "소비·가격", "tech": "IT·신제품", "travel": "여행", "weather": "날씨", "other": "기타"}      # 선별이 붙이는 이슈 갈래(다루는 주제를 고를 때 쓴다)
 NAVER_SUBS = {"tax": "세금·연말정산", "welfare": "지원금·복지", "policy": "정책·제도", "finance": "금융·카드", "telecom": "통신비",
               "housing": "주거·부동산", "tech": "IT 기기", "consumer": "쇼핑·소비", "transport": "교통", "weather": "날씨", "travel": "여행",
               "recipe": "요리·레시피", "photo": "사진·나들이"}
@@ -392,6 +395,8 @@ class Blog:
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
+            elif k == "focus":
+                v = [x for x in dict.fromkeys(v if isinstance(v, list) else []) if x in FOCUS_CATS]
             elif k == "follow_text":
                 v = str(v or "").strip()[:80]
             elif k == "follow_url":
@@ -720,6 +725,7 @@ class Blog:
         ids = json.loads(a["meta"] or "{}").get("ids", [])
         rows = self.db.q(f"SELECT * FROM bl_issues WHERE id IN ({','.join('?' * len(ids))}) AND status='new'", ids) if ids else []
         mins, acc, miss = int(self.cfg()["min_score"]), 0, 0
+        focus = self.cfg().get("focus") or []
         for r in rows:
             x = res.get(r["id"])
             if not x or x.get("decision") not in ("accept", "reject"):
@@ -732,9 +738,10 @@ class Blog:
                 continue
             sc = score_of(x, r["traffic"])
             narrow = str(x.get("reach", "")).strip() == "1"            # 몇백 명·한 지역만 해당되는 이슈는 버린다
-            ok = sc >= mins and x.get("keyword") and x.get("title") and not narrow
+            off = bool(focus) and x.get("category") not in focus          # 다루는 주제 밖(v6.43): 점수가 높아도 채택하지 않고, 기준 낮춤으로도 올리지 않는다
+            ok = sc >= mins and x.get("keyword") and x.get("title") and not narrow and not off
             self.db.x("UPDATE bl_issues SET status=?, reason=?, category=?, angle=?, keyword=?, title_s=?, score=?, triage=? WHERE id=?",
-                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else ("해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{mins})"), x.get("category"),
+                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else (f"주제 밖({FOCUS_CATS.get(x.get('category'), x.get('category') or '갈래 없음')})" if off else "해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{mins})"), x.get("category"),
                        x.get("angle_type"), x.get("keyword"), x.get("title"), sc, tj, r["id"]))
             acc += 1 if ok else 0
         return f"선별 {len(rows) - miss}건, 채택 {acc}건" + (f" (답에 빠진 {miss}건은 다음 선별에)" if miss else ""), {}
@@ -2254,7 +2261,7 @@ class Blog:
             p["views"] = (nviews.get(p["id"]) or {}).get("views")
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
-        return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
+        return {"focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],

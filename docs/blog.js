@@ -463,6 +463,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener"><b>Bing 웹마스터도구</b><small>서치콘솔에서 가져오기</small></a>
         </div></section>`;
     const cfgCard = `<section class="bl-card"><h2>운영 기준</h2>
+        <div class="bl-focus"><h3 class="bl-auto-h">다루는 주제 <small>${(c.focus || []).length ? "고른 갈래의 이슈만 채택해요" : "고르지 않으면 모든 갈래를 다뤄요"}</small></h3>
+          <div class="bl-lg-kinds wrap" role="group" aria-label="다루는 주제">${Object.entries(v.focus_cats || {}).map(([k, n]) => `<button type="button" data-focus="${k}" aria-pressed="${(c.focus || []).includes(k)}">${n}</button>`).join("")}</div>
+          <p class="bl-sub">고른 갈래 밖의 이슈는 점수가 높아도 후보에서 빠져요(사유에 '주제 밖'으로 적혀요). 내 메모·내 자료 글감에는 적용되지 않아요.</p></div>
         <form class="bl-form" id="blCfg">
           <label class="bl-sw"><input type="checkbox" data-on ${v.on ? "checked" : ""}><span>매일 자동으로 이슈 모으기</span></label>
           <label><span>모으는 시각</span><input class="bl-in" name="daily_time" type="time" value="${esc(c.daily_time)}"></label>
@@ -866,6 +869,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       return;
     }
     if ((b = t("[data-chtab]"))) { B.chTab = b.dataset.chtab; return draw(); }
+    if ((b = t("[data-focus]"))) { const cur = new Set(B.v.cfg.focus || []); cur.has(b.dataset.focus) ? cur.delete(b.dataset.focus) : cur.add(b.dataset.focus); await act(() => api("PUT", "/api/blog/config", { focus: [...cur] }), null, true); return; }
     if ((b = t("[data-lgwho]"))) { B.lf = { ...(B.lf || {}), who: b.dataset.lgwho }; B.lg = await logGet(); return draw(); }
     if ((b = t("[data-lgkind]"))) { B.lf = { ...(B.lf || {}), kind: b.dataset.lgkind }; B.lg = await logGet(); return draw(); }
     if ((b = t("[data-lgmore]"))) { const m = await logGet(b.dataset.lgmore); B.lg = { ...m, rows: [...B.lg.rows, ...m.rows] }; return draw(); }

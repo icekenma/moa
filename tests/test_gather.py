@@ -169,3 +169,84 @@ def test_harvest_script_is_valid_module(tmp_path):
     ego = EgoLite(str(tmp_path), runner=lambda js, t: (open(tmp_path / "t.mjs", "w", encoding="utf-8").write(js), '@@EGO@@{"pages": []}')[1])
     ego.harvest([{"url": "https://example.com", "opt": {"mode": "auto"}}], G.HARVEST_JS)
     assert subprocess.run(["node", "--check", str(tmp_path / "t.mjs")], capture_output=True).returncode == 0
+
+
+def _jpg(w=800, h=600):
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (w, h), (40, 90, 200)).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_topic_reads_body_and_keeps_photos(env, tmp_path):
+    """주제 글·사진: 목록에서 찾은 새 글을 열어 본문과 사진을 보관하고, 다시 모을 때는 읽은 글을 또 열지 않는다."""
+    rt, box = env
+    g = rt.gather
+    asked = []
+
+    class R:
+        def __init__(self, content, ok=True):
+            self.content, self.ok = content, ok
+
+    def http(method, url, **kw):
+        asked.append((url, kw["headers"]["Referer"]))
+        return R(_jpg(64, 64)) if "icon" in url else R(b"", False) if "blocked" in url else R(_jpg())
+    g.http = http
+    arts = {"m.blog.naver.com/cam1/11": {"ok": True, "title": "캐논 5D 클래식 색감 후기", "date": "2026-12-01T09:00:00+09:00", "site": "네이버 블로그",
+                                          "text": "오래된 풀프레임의 색감을 다시 꺼내 봤다.\n" + "둘째 문단. " * 40,
+                                          "imgs": [{"src": "https://postfiles.pstatic.net/a.jpg?type=w966", "alt": "샘플"}, {"src": "https://x.example.com/icon.png", "alt": ""},
+                                                   {"src": "https://x.example.com/blocked.jpg", "alt": ""}, {"src": "http://192.168.0.10/in.jpg", "alt": ""}]},
+            "news.example.com/a/1": {"ok": True, "wall": True, "text": "자동입력 방지", "imgs": []},
+            "m.blog.naver.com/cam2/22": {"ok": True, "text": "짧음", "imgs": []}}
+    real = rt.blog.ego.runner
+
+    def runner(js, timeout):
+        D = json.loads(js.split("const D = ", 1)[1].split(";\n", 1)[0])
+        if "urls" in D:
+            box["read"] = D["urls"]
+            assert "ARTICLE" in js and ".click(" not in js
+            return "@@EGO@@" + json.dumps({"pages": [dict({"url": u, "final": u}, **next((v for k, v in arts.items() if k in u), {"ok": False})) for u in D["urls"]]})
+        return real(js, timeout)
+    rt.blog.ego.runner = runner
+    with pytest.raises(ValueError):
+        g.add({"kind": "topic", "cfg": {}})
+    jid = g.add({"kind": "topic", "cfg": {"query": "캐논 5D 색감", "per": 99, "imgs": 6}, "sched": {"mode": "daily", "time": "07:10"}})["id"]
+    job = g._job(jid)
+    assert job["cfg"]["per"] == G.PER_MAX and [p["type"] for p in g.pages(job)] == ["블로그", "뉴스"]
+    box["pages"]["ssc=tab.blog"] = {"items": [{"title": "캐논 5D 클래식 색감 후기", "link": "https://blog.naver.com/cam1/11", "date": "", "desc": "색감"},
+                                              {"title": "캐논 5D 색감 비교", "link": "https://blog.naver.com/cam2/22", "date": "", "desc": ""}]}
+    box["pages"]["where=news"] = {"items": [{"title": "캐논 5D 색감 재조명", "link": "https://news.example.com/a/1", "date": "어제", "desc": "기사"}]}
+    g.run(jid)
+    assert "https://m.blog.naver.com/cam1/11" in box["read"] and len(box["read"]) == 3
+    v = g.rows(jid)
+    rows = {r["title"]: r for r in v["rows"]}
+    a = rows["캐논 5D 클래식 색감 후기"]
+    assert a["type"] == "블로그" and a["read"] and a["_n"] > 200 and len(a["_pics"]) == 1 and "body" not in a and a["date"] == "2026-12-01"
+    assert not rows["캐논 5D 색감 재조명"].get("read") and v["tot"] == {"read": 1, "pics": 1} and "본문 1편·사진 1장" in v["job"]["last"]["msg"]
+    assert all("192.168" not in u for u, _ in asked) and asked[0][1] == "https://m.blog.naver.com/cam1/11"       # 집 안 주소로는 요청하지 않는다
+    full = g.row(jid, a["_id"])
+    assert full["body"].startswith("오래된 풀프레임") and [bool(i.get("f")) for i in full["imgs"]] == [True, False, False]
+    f = g.img_path(jid, full["imgs"][0]["f"])
+    assert f and os.path.isfile(f) and g.img_path(jid, full["imgs"][0]["f"] + "_t") and g.img_path(jid, "../../x") is None
+    from PIL import Image
+    assert max(Image.open(g.img_path(jid, full["imgs"][0]["f"] + "_t")).size) <= G.THUMB_SIDE
+    assert g.rows(jid, q="풀프레임")["match"] == 1                       # 본문에서도 찾는다
+    # 다시 모으기: 읽은 글은 또 열지 않고, 짧게 읽힌 글은 한 번 더만, 사람 확인이 떴던 글은 다시 본다
+    g.run(jid)
+    assert sorted(box["read"]) == ["https://m.blog.naver.com/cam2/22", "https://news.example.com/a/1"]
+    g.run(jid)
+    assert box["read"] == ["https://news.example.com/a/1"] and g.row(jid, a["_id"])["body"].startswith("오래된")
+    c = create_app(rt).test_client()
+    assert c.get(f"/api/gather/job/{jid}/img/{full['imgs'][0]['f']}_t").mimetype == "image/jpeg" and c.get(f"/api/gather/job/{jid}/img/zz").status_code == 404
+    assert c.get(f"/api/gather/job/{jid}/row/{a['_id']}").get_json()["job"]["name"] == "캐논 5D 색감"
+    z = zipfile.ZipFile(io.BytesIO(c.post(f"/api/gather/job/{jid}/xlsx", json={}).data)).read("xl/worksheets/sheet1.xml").decode()
+    assert "오래된 풀프레임" in z and "postfiles.pstatic.net" in z
+    g.remove(jid)
+    assert not os.path.isfile(f)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_article_script_is_valid_module(tmp_path):
+    ego = EgoLite(str(tmp_path), runner=lambda js, t: (open(tmp_path / "a.mjs", "w", encoding="utf-8").write(js), '@@EGO@@{"pages": []}')[1])
+    ego.read_articles(["https://example.com/a"], G.ARTICLE_JS, {"imgs": 8})
+    assert subprocess.run(["node", "--check", str(tmp_path / "a.mjs")], capture_output=True).returncode == 0

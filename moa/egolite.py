@@ -290,6 +290,27 @@ class EgoLite:
         data = {"pages": [{"url": p["url"], "opt": p.get("opt") or {}} for p in list(pages)[:6]]}
         return self.run(self.script(name, data, body), timeout=60 + 60 * len(data["pages"]))["pages"]
 
+    def read_articles(self, urls, fn_js, opt=None, name="gather read"):
+        """수집의 주제 글·사진(v6.32): 글 주소를 하나씩 열어 본문 글자와 본문 안 사진 주소를 읽는다. 읽기만 한다(누르기·입력 없음).
+        늦게 뜨는 사진을 위해 끝까지 세 번에 나눠 내려 본 뒤 읽는다. 한 번에 12편까지."""
+        body = "  const ARTICLE = " + fn_js + ";" + r"""
+  out.pages = [];
+  for (const u of D.urls) {
+    const r = { url: u, ok: false };
+    try {
+      await page.goto(u, { timeout: 30000 });
+      try { await page.waitForLoadState('load', { timeout: 12000 }); } catch (e) {}
+      await page.waitForTimeout(1200);
+      for (let i = 1; i <= 3; i++) { await page.evaluate((k) => window.scrollTo(0, document.body.scrollHeight * k / 3), i); await page.waitForTimeout(700); }
+      const got = await page.evaluate(ARTICLE, D.opt);
+      Object.assign(r, got, { ok: true, final: await page.url() });
+    } catch (e) { r.err = String((e && e.message) || e).slice(0, 200); }
+    out.pages.push(r);
+    await page.waitForTimeout(1500);
+  }"""
+        data = {"urls": list(urls)[:12], "opt": opt or {}}
+        return self.run(self.script(name, data, body), timeout=60 + 45 * len(data["urls"]))["pages"]
+
     def naver_stats(self, blog_id, pages=4):
         """내 블로그 글 목록(모바일)을 내 로그인으로 읽어 글마다 누적 조회수를 돌려준다(v6.10). 읽기만 한다."""
         body = r"""

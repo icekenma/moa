@@ -62,7 +62,7 @@ class Runtime:
         from .blog import Blog
         self.blog = Blog(self, data_dir)  # 블로그(이슈형 반자동 블로그) — 대화창으로 글을 받는다(API 안 씀)
         from .gather import Gather
-        self.gather = Gather(self)        # 수집: Ego Lite로 원하는 정보를 모아 표로(읽기만, 자동은 하루 한 번까지)
+        self.gather = Gather(self, data_dir)        # 수집: Ego Lite로 원하는 정보를 모아 표로(읽기만, 자동은 하루 한 번까지)
         from .rulebt import RuleBT
         self.rulebt = RuleBT(self)        # 규칙 추천 과거 시험(AI 안 씀, 스윙·국내)
         from .calmdays import CalmDays

@@ -1677,6 +1677,18 @@ def create_app(rt, updater=None):
         a = request.args
         return _ga(rt.gather.rows, jid, a.get("q", ""), a.get("new") == "1", a.get("sort", ""))
 
+    @app.get("/api/gather/job/<int:jid>/row/<int:rid>")
+    def gather_row(jid, rid):
+        return _ga(rt.gather.row, jid, rid)
+
+    @app.get("/api/gather/job/<int:jid>/img/<name>")
+    def gather_img(jid, name):
+        f = rt.gather.img_path(jid, name)
+        if not f:
+            return jsonify({"error": "없는 사진이에요"}), 404
+        with open(f, "rb") as fh:
+            return Response(fh.read(), mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+
     @app.post("/api/gather/job/<int:jid>/xlsx")
     def gather_xlsx(jid):
         d = body()

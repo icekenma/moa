@@ -2,6 +2,8 @@
 
 - 사용자 요청(2026-12-08): "에고라이트 브라우저를 활용해서 원하는 정보를 자동으로 수집하는 프로그램". 갈래는 넷:
   page(주소·항목을 직접 지정), news(뉴스·이슈·정책 공지), reviews(가게 후기 글 목록), price(가격·중고 시세).
+- 주제 글·사진(topic, v6.32): 사용자가 "수집의 핵심은 관련 섹터의 글과 사진"이라고 했다(2026-12-08). 주제어로 블로그·뉴스 글 목록을 찾고,
+  새 글을 하나씩 열어 본문과 사진을 노트북에 보관한다(내 참고 자료). 보관한 남의 글·사진을 블로그 글감·그림으로 넘기는 길은 만들지 않는다.
 - 읽기만 한다: 주소를 열고(검색 주소 포함) 화면에 보이는 글자·링크를 읽는 것까지. 글쓰기·버튼 누르기·로그인·구매는 하지 않는다.
 - 사람 확인 화면(자동입력 방지 등)이 뜨면 넘기려 하지 않고 그 수집을 멈춘 뒤 알려 준다.
 - 한 수집은 주소 6개까지, 자동 실행은 하루 한 번(매일·매주)까지. 더 잦게 돌리는 길을 만들지 않는다.
@@ -11,8 +13,11 @@
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
 import statistics
+import tempfile
 import threading
 import time
 import zipfile
@@ -21,6 +26,7 @@ from urllib.parse import quote, urlparse
 from xml.sax.saxutils import escape as _x
 
 KINDS = {
+    "topic": ("주제 글·사진", "주제어로 블로그·뉴스 글을 찾아 본문과 사진까지"),
     "page": ("직접 지정", "주소와 뽑을 항목을 내가 정해요"),
     "news": ("뉴스·공지", "검색어로 최신 기사, 주소로 공지 게시판"),
     "reviews": ("가게 후기", "가게 이름으로 블로그 후기 글 목록"),
@@ -33,6 +39,12 @@ PRICE_SITES = {
 }
 NEWS_URL = "https://search.naver.com/search.naver?where=news&sort=1&query={q}"       # sort=1: 최신순
 BLOG_URL = "https://search.naver.com/search.naver?ssc=tab.blog.all&sm=tab_jum&query={q}"
+TOPIC_FROM = {"blog": "블로그", "news": "뉴스"}
+PER_RUN, PER_MAX = 8, 12       # 주제: 한 번에 새로 열어 읽는 글 수(기본·상한)
+IMGS, IMGS_MAX = 8, 12         # 글 하나에서 보관하는 사진 수(기본·상한)
+BODY_MAX = 12000               # 글 하나에서 보관하는 본문 글자 수
+TOPIC_ROWS = 400               # 주제 수집 하나가 쌓아 두는 글 수(넘으면 오래된 글과 그 사진부터 지움)
+IMG_SIDE, THUMB_SIDE, IMG_MIN = 1280, 360, 240
 MAX_URLS = 6
 MAX_ROWS = 3000          # 수집 하나가 쌓아 두는 줄 수(넘으면 오래 안 보인 줄부터 지움)
 RETRY_MIN = 15           # 자동 실행 때 Ego Lite가 꺼져 있으면 이 간격으로만 다시 본다
@@ -40,6 +52,7 @@ BLOCK_HOSTS = ("claude.ai", "anthropic.com", "claude.com")      # 대화창을 �
 DOW = "월화수목금토일"
 BLOGS = ("blog.naver.com", "tistory.com", "brunch.co.kr", "velog.io", "post.naver.com")
 COLS = {
+    "topic": [("title", "제목"), ("type", "갈래"), ("src", "출처"), ("date", "날짜")],
     "news": [("title", "제목"), ("src", "출처"), ("date", "날짜"), ("desc", "요약")],
     "reviews": [("title", "글 제목"), ("src", "블로그"), ("date", "날짜"), ("desc", "앞부분")],
     "price": [("title", "상품"), ("price", "가격"), ("src", "곳")],
@@ -154,6 +167,72 @@ HARVEST_JS = r"""(o) => {
 }"""
 
 
+# 글 하나를 연 페이지 안에서 도는 읽기 함수: 본문 글자와 본문 안 사진 주소. o = {imgs}
+ARTICLE_JS = r"""(o) => {
+  const T = (el) => (el ? (el.innerText || el.textContent || '') : '');
+  const abs = (h) => { try { return new URL(h, location.href).href; } catch (e) { return ''; } };
+  const meta = (...qs) => { for (const q of qs) { const m = document.querySelector(q); const v = m && (m.getAttribute('content') || '').trim(); if (v) return v; } return ''; };
+  const res = { title: meta('meta[property="og:title"]', 'meta[name="title"]') || document.title, site: meta('meta[property="og:site_name"]'),
+    date: meta('meta[property="article:published_time"]', 'meta[name="article:published_time"]', 'meta[property="og:article:published_time"]', 'meta[itemprop="datePublished"]'), imgs: [] };
+  const head = (document.body ? T(document.body) : '').slice(0, 3000);
+  res.wall = /자동입력 방지|자동 입력 방지|로봇이 아닙니다|비정상적인 (접근|트래픽)|보안문자|captcha|unusual traffic|are you a robot/i.test(head);
+  // 본문 칸: 널리 쓰이는 본문 칸 이름 → 없으면 문단 글자가 가장 많이 모인 칸
+  let box = null, loose = false;
+  const ZONE = 'nav,header,footer,aside,form,[role=navigation],[role=banner],[role=contentinfo]';
+  for (const q of ['.se-main-container', '#postViewArea', '.post_ct', '#dic_area', '#newsct_article', '#articleBodyContents', '#articeBody', '[itemprop="articleBody"]',
+                   '.article_view', '.article-body', '.article_body', '.tt_article_useless_p_margin', '.entry-content', '.post-content', 'article']) {
+    const el = document.querySelector(q); if (el && T(el).trim().length > 80) { box = el; break; } }
+  if (!box) { let score = 0;
+    for (const el of document.querySelectorAll('div,section,td,main')) { if (el.closest('nav,header,footer,aside')) continue;
+      let n = 0; for (const c of el.children) { if (/^(P|BR|H2|H3|BLOCKQUOTE|FIGURE)$/.test(c.tagName)) n += T(c).trim().length + 20; }
+      if (n > score) { score = n; box = el; } }
+    if (score < 150) { box = document.querySelector('main') || document.body; loose = true; } }
+  const dateIn = T(box.closest('article,main,body') || box).match(/\d{4}[.\-\/]\s?\d{1,2}[.\-\/]\s?\d{1,2}/);
+  if (!res.date && dateIn) res.date = dateIn[0];
+  // 본문 칸을 못 찾아 페이지 전체를 볼 때는 메뉴·머리·꼬리 칸을 빼고 문단만 읽는다
+  const raw = loose ? [...box.querySelectorAll('p,h1,h2,h3,li,blockquote,figcaption')].filter((el) => !el.closest(ZONE)).map(T).join('\n') : T(box);
+  res.text = raw.split(/\n+/).map((x) => x.replace(/[\s\u200b]+/g, ' ').trim()).filter((x) => x.length > 1).join('\n').slice(0, o.max || 12000);
+  const seen = new Set(), JUNK = /sticker|emoticon|emoji|icon|profile|logo|blank|spacer|btn_|button|banner|ad[sx]?[._\/-]|loading|\.svg(\?|$)|\.gif(\?|$)/i;
+  for (const im of box.querySelectorAll('img')) {
+    if (loose && im.closest(ZONE)) continue;
+    let u = im.getAttribute('data-lazy-src') || im.getAttribute('data-src') || im.getAttribute('data-original') || im.currentSrc || im.getAttribute('src') || '';
+    u = abs(u);
+    if (!/^https?:/.test(u) || JUNK.test(u)) continue;
+    const w = im.naturalWidth || Number(im.getAttribute('width')) || 0, h = im.naturalHeight || Number(im.getAttribute('height')) || 0;
+    const lazy = /type=w\d+_blur|type=w80/.test(u);
+    if (!lazy && ((w && w < 240) || (h && h < 160))) continue;
+    try { const x = new URL(u); if (/pstatic\.net$/.test(x.hostname) && x.searchParams.has('type')) { x.searchParams.set('type', 'w966'); u = x.href; } } catch (e) {}
+    if (seen.has(u)) continue; seen.add(u);
+    const fig = im.closest('figure'), cap = fig && fig.querySelector('figcaption');
+    res.imgs.push({ src: u, alt: ((cap ? T(cap) : '') || im.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
+    if (res.imgs.length >= (o.imgs || 8)) break;
+  }
+  if (!res.imgs.length) { const og = meta('meta[property="og:image"]'); if (og && !JUNK.test(og)) res.imgs.push({ src: abs(og), alt: '' }); }
+  return res;
+}"""
+
+
+def read_url(u):
+    """글을 열 주소: 네이버 블로그는 PC 주소가 안쪽 틀이라 본문이 안 보인다 → 모바일 주소로 연다."""
+    m = re.match(r"https?://(?:m\.)?blog\.naver\.com/([A-Za-z0-9_\-]+)/(\d+)", u or "")
+    if m:
+        return f"https://m.blog.naver.com/{m.group(1)}/{m.group(2)}"
+    m = re.match(r"https?://(?:m\.)?blog\.naver\.com/PostView\.(?:naver|nhn)\?(.*)", u or "")
+    if m:
+        q = dict(x.split("=", 1) for x in m.group(1).split("&") if "=" in x)
+        if q.get("blogId") and q.get("logNo"):
+            return f"https://m.blog.naver.com/{q['blogId']}/{q['logNo']}"
+    return u
+
+
+def _public_host(u):
+    """사진을 받아도 되는 바깥 주소인지(내 노트북·집 안 주소로 요청이 나가지 않게)."""
+    h = _host(u)
+    if not h or "." not in h or h == "localhost" or h.endswith((".local", ".internal", ".lan")):
+        return False
+    return not re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", h)
+
+
 def _now():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -258,8 +337,10 @@ def xlsx(title, head, rows):
 
 
 class Gather:
-    def __init__(self, rt):
+    def __init__(self, rt, data_dir=None, http=None):
         self.rt = rt
+        self.img_dir = os.path.join(data_dir or tempfile.gettempdir(), "gather", "img")
+        self.http = http                 # 시험용: http(method, url, **kw) -> 응답
         self.db = db = rt.db
         self.running = {}            # job_id -> 시작 시각
         self._retry_at = 0.0
@@ -284,7 +365,18 @@ class Gather:
             raise ValueError("수집 갈래를 골라 주세요")
         c = d.get("cfg") or {}
         cfg = {"query": str(c.get("query") or "").strip()[:60], "urls": _urls(c.get("urls")), "must": _words(c.get("must")), "skip": _words(c.get("skip"))}
-        if kind == "page":
+        if kind == "topic":
+            cfg["from"] = [f for f in (c.get("from") or list(TOPIC_FROM)) if f in TOPIC_FROM]
+            for k, dv, mx in (("per", PER_RUN, PER_MAX), ("imgs", IMGS, IMGS_MAX)):
+                try:
+                    cfg[k] = min(mx, max(0 if k == "imgs" else 1, int(c.get(k) if c.get(k) not in (None, "") else dv)))
+                except (TypeError, ValueError):
+                    raise ValueError("글 수·사진 수는 숫자로 넣어 주세요")
+            if not cfg["query"] and not cfg["urls"]:
+                raise ValueError("주제어나 글 목록 주소 중 하나는 넣어 주세요")
+            if cfg["query"] and not cfg["from"] and not cfg["urls"]:
+                raise ValueError("찾을 곳(블로그·뉴스)을 하나 이상 골라 주세요")
+        elif kind == "page":
             cfg["item"] = str(c.get("item") or "").strip()[:200]
             fs = []
             for f in (c.get("fields") or [])[:8]:
@@ -341,6 +433,7 @@ class Gather:
             raise ValueError("지금 모으는 중이에요. 끝난 뒤에 지워 주세요")
         for t in ("ga_rows", "ga_runs"):
             self.db.x(f"DELETE FROM {t} WHERE job_id=?", (jid,))
+        shutil.rmtree(os.path.join(self.img_dir, str(int(jid))), ignore_errors=True)
         self.db.x("DELETE FROM ga_jobs WHERE id=?", (jid,))
         return self.view()
 
@@ -360,6 +453,12 @@ class Gather:
         out = []
         if k == "price":
             out = [{"url": PRICE_SITES[s][1].format(q=q), "src": PRICE_SITES[s][0], "opt": {"mode": "price", "max": 60}} for s in c.get("sites") or []]
+        elif k == "topic":
+            if c.get("query") and "blog" in (c.get("from") or []):
+                out.append({"url": BLOG_URL.format(q=q), "src": "", "as": "reviews", "type": "블로그", "opt": {"mode": "list", "max": 60}})
+            if c.get("query") and "news" in (c.get("from") or []):
+                out.append({"url": NEWS_URL.format(q=q), "src": "", "as": "news", "type": "뉴스", "opt": {"mode": "list", "max": 60}})
+            out += [{"url": u, "src": _host(u), "as": "site", "type": "사이트", "opt": {"mode": "auto", "max": 40}} for u in c.get("urls") or []]
         elif k == "reviews":
             out = [{"url": BLOG_URL.format(q=q), "src": "", "opt": {"mode": "list", "max": 60}}]
         elif k == "news":
@@ -373,7 +472,7 @@ class Gather:
 
     def refine(self, job, page, items):
         """페이지에서 읽은 것 → 표에 넣을 줄. 검색어와 상관없는 링크(메뉴·광고)를 걸러 낸다."""
-        k, c = job["kind"], job["cfg"]
+        k, c = page.get("as") or job["kind"], job["cfg"]
         must = [_flat(w) for w in c.get("must") or []]
         skip = [_flat(w) for w in c.get("skip") or []]
         toks = [_flat(t) for t in _toks(c.get("query"))]
@@ -402,12 +501,18 @@ class Gather:
                 if p < 1000 or (c.get("min") and p < c["min"]) or (c.get("max") and p > c["max"]):
                     continue
                 it = {"title": it["title"], "price": p, "src": page.get("src") or h, "link": link}
+            if page.get("type"):
+                it["type"] = page["type"]
             elif k in ("news", "reviews"):
                 src = h
                 if k == "reviews" and h.endswith("blog.naver.com"):
                     m = re.search(r"blog\.naver\.com/([A-Za-z0-9_\-]+)", link)
                     src = m.group(1) if m else h
                 it = {"title": it.get("title", ""), "src": src, "date": it.get("date", ""), "desc": it.get("desc", "")[:160 if k == "reviews" else 200], "link": link}
+            elif k == "site":
+                if not link or not it.get("title"):
+                    continue
+                it = {"title": it.get("title") or it.get("c1") or it.get("c0") or "", "src": h, "date": it.get("date", ""), "desc": it.get("desc", "")[:200], "link": link}
             elif "src" not in it and len(job["cfg"].get("urls") or []) > 1:
                 it["src"] = page.get("src") or ""
             out.append(it)
@@ -438,7 +543,9 @@ class Gather:
         try:
             pages = self.pages(job)
             got = self.ego.harvest(pages, HARVEST_JS, name=f"gather {jid}")
-            self._store(job, pages, got, auto)
+            rid = self._store(job, pages, got, auto)
+            if job["kind"] == "topic":
+                self._read_new(job, rid)
         except Exception as e:
             self.db.x("INSERT INTO ga_runs(job_id,ts,auto,state,msg) VALUES(?,?,?,?,?)", (jid, _now(), int(auto), "fail", str(e)[:240]))
         finally:
@@ -448,7 +555,7 @@ class Gather:
         jid, now = job["id"], _now()
         rows, notes, walls, cols = [], [], 0, None
         for pg, res in zip(pages, got or []):
-            label = pg.get("src") or _host(pg["url"])
+            label = pg.get("src") or pg.get("type") or _host(pg["url"])
             if not res.get("ok"):
                 notes.append(f"{label}: 열지 못함")
                 continue
@@ -484,6 +591,11 @@ class Gather:
                     it["was"] = prev["price"]
                 elif prev.get("was"):
                     it["was"] = prev["was"]
+                for keep in ("body", "imgs", "read", "tries", "site"):          # 이미 읽어 둔 본문·사진은 그대로 둔다
+                    if keep in prev:
+                        it[keep] = prev[keep]
+                if prev.get("read") and prev.get("date") and not it.get("date"):
+                    it["date"] = prev["date"]
                 self.db.x("UPDATE ga_rows SET data=?, last_run=?, last_ts=? WHERE id=?", (json.dumps(it, ensure_ascii=False), rid, now, old["id"]))
             else:
                 new_n += 1
@@ -492,11 +604,118 @@ class Gather:
         self.db.x("UPDATE ga_runs SET new_n=? WHERE id=?", (new_n, rid))
         if cols and job["kind"] == "page":
             self.db.x("UPDATE ga_jobs SET cols=? WHERE id=?", (json.dumps(cols, ensure_ascii=False), jid))
-        over = (self.db.one("SELECT COUNT(*) AS n FROM ga_rows WHERE job_id=?", (jid,)) or {"n": 0})["n"] - MAX_ROWS
+        over = (self.db.one("SELECT COUNT(*) AS n FROM ga_rows WHERE job_id=?", (jid,)) or {"n": 0})["n"] - (TOPIC_ROWS if job["kind"] == "topic" else MAX_ROWS)
         if over > 0:
-            self.db.x("DELETE FROM ga_rows WHERE id IN (SELECT id FROM ga_rows WHERE job_id=? ORDER BY last_run, id LIMIT ?)", (jid, over))
+            for old in self.db.q("SELECT id, data FROM ga_rows WHERE job_id=? ORDER BY first_run, id LIMIT ?", (jid, over)):
+                self._drop_files(jid, json.loads(old["data"]))
+                self.db.x("DELETE FROM ga_rows WHERE id=?", (old["id"],))
         self.db.x("DELETE FROM ga_runs WHERE job_id=? AND id NOT IN (SELECT id FROM ga_runs WHERE job_id=? ORDER BY id DESC LIMIT 120)", (jid, jid))
         return rid
+
+    # ---------- 주제: 새 글을 열어 본문·사진 보관 ----------
+    def _read_new(self, job, rid):
+        """아직 안 읽은 글을 최근 것부터 per개까지 열어 본문과 사진을 보관한다. 실패한 글은 두 번까지만 다시 본다."""
+        jid, c = job["id"], job["cfg"]
+        todo = []
+        for r in self.db.q("SELECT id, data FROM ga_rows WHERE job_id=? ORDER BY first_run DESC, id", (jid,)):
+            d = json.loads(r["data"])
+            if d.get("read") or int(d.get("tries") or 0) >= 2 or not d.get("link"):
+                continue
+            todo.append((r["id"], d))
+            if len(todo) >= int(c.get("per") or PER_RUN):
+                break
+        if not todo:
+            return 0
+        try:
+            got = self.ego.read_articles([read_url(d["link"]) for _, d in todo], ARTICLE_JS, {"imgs": int(c.get("imgs", IMGS)), "max": BODY_MAX}, name=f"gather read {jid}")
+        except Exception as e:
+            self.db.x("UPDATE ga_runs SET msg=? WHERE id=?", ((f"글 본문을 읽지 못함: {e}")[:240], rid))
+            return 0
+        done = walls = pics = 0
+        for (row_id, d), res in zip(todo, got or []):
+            text = str(res.get("text") or "").strip() if res.get("ok") else ""
+            if res.get("wall") and len(text) < 200:
+                walls += 1
+                continue                     # 사람 확인 화면: 시도 횟수를 올리지 않고 다음 수집 때 다시 본다
+            if len(text) < 80:
+                d["tries"] = int(d.get("tries") or 0) + 1
+            else:
+                d["body"], d["read"] = text[:BODY_MAX], _now()
+                d["imgs"] = self._save_imgs(jid, row_id, res.get("imgs") or [], res.get("final") or d["link"], int(c.get("imgs", IMGS)))
+                if res.get("date") and not d.get("date"):
+                    d["date"] = str(res["date"])[:10]
+                if res.get("site"):
+                    d["site"] = str(res["site"])[:40]
+                done += 1
+                pics += sum(1 for im in d["imgs"] if im.get("f"))
+            self.db.x("UPDATE ga_rows SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), row_id))
+        run = self.db.one("SELECT msg, stat FROM ga_runs WHERE id=?", (rid,)) or {"msg": ""}
+        note = f"본문 {done}편·사진 {pics}장 보관" + (f" · 사람 확인 화면 {walls}편은 다음에" if walls else "")
+        self.db.x("UPDATE ga_runs SET msg=?, stat=? WHERE id=?", ((" · ".join(x for x in (note, run["msg"]) if x))[:240], json.dumps({"read": done, "pics": pics}), rid))
+        return done
+
+    def _get(self, url, referer):
+        import requests
+        fn = self.http or requests.request
+        return fn("GET", url, timeout=15, stream=False, headers={"Referer": referer, "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"})
+
+    def _save_imgs(self, jid, row_id, imgs, referer, limit):
+        """본문 사진을 노트북에 줄여 보관(긴 변 1280, 작은 그림 360). 못 받은 사진은 주소만 남긴다."""
+        from PIL import Image
+        d = os.path.join(self.img_dir, str(int(jid)))
+        out = []
+        for im in imgs[:limit]:
+            src = str(im.get("src") or "")
+            it = {"src": src, "alt": str(im.get("alt") or "")[:120]}
+            if _public_host(src):
+                try:
+                    r = self._get(src, referer)
+                    raw = r.content if getattr(r, "ok", False) else b""
+                    if 0 < len(raw) <= 15 * 1024 * 1024:
+                        pic = Image.open(io.BytesIO(raw))
+                        pic.load()
+                        if min(pic.size) < IMG_MIN:
+                            continue                  # 아이콘·꾸밈 그림
+                        pic = pic.convert("RGB")
+                        name = hashlib.sha1(f"{row_id}:{src}".encode()).hexdigest()[:16]
+                        os.makedirs(d, exist_ok=True)
+                        big = pic.copy()
+                        big.thumbnail((IMG_SIDE, IMG_SIDE))
+                        big.save(os.path.join(d, name + ".jpg"), "JPEG", quality=84)
+                        pic.thumbnail((THUMB_SIDE, THUMB_SIDE))
+                        pic.save(os.path.join(d, name + "_t.jpg"), "JPEG", quality=78)
+                        it.update(f=name, w=big.size[0], h=big.size[1])
+                except Exception:
+                    pass
+                time.sleep(0 if self.http else 0.25)
+            out.append(it)
+        return out
+
+    def _drop_files(self, jid, d):
+        for im in d.get("imgs") or []:
+            if im.get("f"):
+                for tail in (".jpg", "_t.jpg"):
+                    try:
+                        os.remove(os.path.join(self.img_dir, str(int(jid)), im["f"] + tail))
+                    except OSError:
+                        pass
+
+    def img_path(self, jid, name):
+        if not re.fullmatch(r"[0-9a-f]{16}(_t)?", name or ""):
+            return None
+        f = os.path.join(self.img_dir, str(int(jid)), name + ".jpg")
+        return f if os.path.isfile(f) else None
+
+    def row(self, jid, row_id):
+        """글 하나 전체(본문·사진)."""
+        job = self._job(jid)
+        r = self.db.one("SELECT id, data, first_ts, last_ts FROM ga_rows WHERE job_id=? AND id=?", (jid, row_id))
+        if not r:
+            raise ValueError("없는 글이에요")
+        d = json.loads(r["data"])
+        d.update(_id=r["id"], _first=r["first_ts"][:10], _last=r["last_ts"][:10], job={"id": jid, "name": job["name"]})
+        return d
 
     # ---------- 자동 실행(1분에 한 번 불린다) ----------
     def due(self, job, now=None):
@@ -573,40 +792,47 @@ class Gather:
         total = (self.db.one("SELECT COUNT(*) AS n FROM ga_rows WHERE job_id=?", (jid,)) or {"n": 0})["n"]
         return {"id": jid, "name": job["name"], "kind": job["kind"], "kind_name": KINDS[job["kind"]][0], "on": job["on"], "cfg": job["cfg"], "sched": job["sched"],
                 "sched_text": self._sched_text(job["sched"]), "next": self.next_at(job), "last": last, "total": total, "running": jid in self.running,
-                "opens": [_host(p["url"]) for p in self.pages(job)]}
+                "opens": list(dict.fromkeys(p.get("type") if p.get("as") in ("reviews", "news") and job["kind"] == "topic" else _host(p["url"]) for p in self.pages(job)))}
 
     def view(self):
         jobs = [self._brief_job(self._job(r["id"])) for r in self.db.q("SELECT id FROM ga_jobs ORDER BY id DESC")]
         names = {j["id"]: j for j in jobs}
         fresh = []
-        for r in self.db.q("""SELECT r.job_id, r.data, r.first_ts FROM ga_rows r JOIN (SELECT job_id, MAX(id) AS rid FROM ga_runs WHERE state='ok' GROUP BY job_id) x
+        for r in self.db.q("""SELECT r.id, r.job_id, r.data, r.first_ts FROM ga_rows r JOIN (SELECT job_id, MAX(id) AS rid FROM ga_runs WHERE state='ok' GROUP BY job_id) x
                               ON x.job_id=r.job_id AND r.first_run=x.rid ORDER BY r.id DESC LIMIT 60"""):
             d, j = json.loads(r["data"]), names.get(r["job_id"])
             if not j or sum(1 for f in fresh if f["job"] == j["id"]) >= 4:
                 continue
             fresh.append({"job": j["id"], "job_name": j["name"], "kind": j["kind"], "title": d.get("title") or d.get("c0") or next((str(v) for k, v in d.items() if k != "link" and v), ""),
-                          "price": d.get("price"), "src": d.get("src") or "", "link": d.get("link") or "", "ts": r["first_ts"]})
+                          "price": d.get("price"), "src": d.get("src") or "", "link": d.get("link") or "", "ts": r["first_ts"], "row": r["id"],
+                          "read": bool(d.get("read")), "pic": next((im["f"] for im in d.get("imgs") or [] if im.get("f")), None)})
         st = self.ego.status() if self.ego.runner or self.ego._st else {"installed": None, "ready": None, "msg": "확인 중"}
         if st.get("ready") is None and not self.ego.runner:
             self.ego.job(lambda: self.ego.status())           # 첫 확인은 뒤에서(노드 프로세스가 떠 몇 초 걸린다)
         return {"jobs": jobs, "fresh": fresh[:14], "ego": {"installed": st.get("installed"), "ready": st.get("ready"), "msg": st.get("msg", "")},
                 "kinds": [{"id": k, "name": v[0], "desc": v[1]} for k, v in KINDS.items()],
-                "price_sites": [{"id": k, "name": v[0]} for k, v in PRICE_SITES.items()], "max_urls": MAX_URLS}
+                "price_sites": [{"id": k, "name": v[0]} for k, v in PRICE_SITES.items()], "max_urls": MAX_URLS,
+                "topic": {"from": [{"id": k, "name": v} for k, v in TOPIC_FROM.items()], "per": PER_RUN, "per_max": PER_MAX, "imgs": IMGS, "imgs_max": IMGS_MAX}}
 
-    def rows(self, jid, q="", only_new=False, sort="", limit=600):
+    def rows(self, jid, q="", only_new=False, sort="", limit=600, full=False):
         job = self._job(jid)
         b = self._brief_job(job)
         last_ok = self.db.one("SELECT MAX(id) AS rid FROM ga_runs WHERE job_id=? AND state='ok'", (jid,))["rid"] or 0
         out = []
         ql = _flat(q)
-        for r in self.db.q("SELECT data, first_run, last_run, first_ts, last_ts FROM ga_rows WHERE job_id=? ORDER BY first_run DESC, id", (jid,)):
+        topic = job["kind"] == "topic"
+        for r in self.db.q("SELECT id, data, first_run, last_run, first_ts, last_ts FROM ga_rows WHERE job_id=? ORDER BY first_run DESC, id", (jid,)):
             d = json.loads(r["data"])
+            d["_id"] = r["id"]
             new = bool(last_ok) and r["first_run"] == last_ok
             if only_new and not new:
                 continue
             if ql and ql not in _flat(" ".join(str(v) for v in d.values())):
                 continue
             d.update(_new=new, _gone=bool(last_ok) and r["last_run"] < last_ok, _first=r["first_ts"][:10], _last=r["last_ts"][:10])
+            if topic and not full:           # 목록에는 본문 앞부분과 사진 이름만
+                body = d.pop("body", "") or ""
+                d.update(_n=len(body), _lead=(body[:220].replace("\n", " ") if body else d.get("desc", "")), _pics=[im["f"] for im in d.pop("imgs", None) or [] if im.get("f")])
             out.append(d)
         cols = self.cols_of(job)
         key, desc = (sort[1:], True) if sort.startswith("-") else (sort, False)
@@ -617,15 +843,20 @@ class Gather:
         for r in self.db.q("SELECT ts, state, n, new_n, stat, msg, auto FROM ga_runs WHERE job_id=? ORDER BY id DESC LIMIT 30", (jid,)):
             r["stat"] = json.loads(r["stat"]) if r["stat"] else None
             runs.append(r)
-        return {"job": b, "cols": cols, "rows": out[:limit], "shown": min(len(out), limit), "match": len(out), "runs": runs}
+        tot = None
+        if topic and not full:
+            tot = {"read": sum(1 for d in out if d.get("read")), "pics": sum(len(d["_pics"]) for d in out)}
+        return {"job": b, "cols": cols, "rows": out[:limit], "shown": min(len(out), limit), "match": len(out), "runs": runs, "tot": tot}
 
     def export(self, jid, q="", only_new=False, sort=""):
-        v = self.rows(jid, q, only_new, sort, limit=MAX_ROWS)
-        cols = v["cols"]
-        head = [c[1] for c in cols] + (["이전 가격"] if v["job"]["kind"] == "price" else []) + ["링크", "처음 본 날", "마지막 확인"]
+        v = self.rows(jid, q, only_new, sort, limit=MAX_ROWS, full=True)
+        cols, kind = v["cols"], v["job"]["kind"]
+        extra = ["이전 가격"] if kind == "price" else ["본문", "사진 수", "사진 주소"] if kind == "topic" else []
+        head = [c[1] for c in cols] + extra + ["링크", "처음 본 날", "마지막 확인"]
         body = []
         for d in v["rows"]:
-            body.append([d.get(c[0], "") for c in cols] + ([d.get("was") or ""] if v["job"]["kind"] == "price" else []) + [d.get("link", ""), d["_first"], d["_last"]])
+            more = [d.get("was") or ""] if kind == "price" else [d.get("body", ""), len(d.get("imgs") or []), "\n".join(im["src"] for im in d.get("imgs") or [])] if kind == "topic" else []
+            body.append([d.get(c[0], "") for c in cols] + more + [d.get("link", ""), d["_first"], d["_last"]])
         name = re.sub(r'[\\/:*?"<>|]+', " ", v["job"]["name"]).strip() or "수집"
         return xlsx(name, head, body), f"{name} {datetime.now():%Y%m%d}.xlsx"
 

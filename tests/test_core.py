@@ -1052,7 +1052,7 @@ def test_fixed_recurring_match_post_absorb_and_suggest(rt):
     F.run(today=date(2026, 11, 5), force=True)
     assert rt.db.one("SELECT COUNT(*) AS n FROM transactions WHERE memo='월세' AND date='2026-11-05'")["n"] == 1
     F.run(today=date(2026, 11, 6), force=True)  # 두 번 기록하지 않음
-    assert rt.db.one("SELECT COUNT(*) AS n FROM transactions WHERE memo='월세'")["n"] == 1
+    assert rt.db.one("SELECT COUNT(*) AS n FROM transactions WHERE memo='월세' AND date LIKE '2026-11-%'")["n"] == 1  # 실제 오늘이 지나면 다음 달 몫도 기록되므로 11월만
     s = F.summary(today=date(2026, 11, 6))
     assert s["month_total"] == 13900 + 500000 and s["month_paid"] == s["month_total"] and s["yearly"] > 0
     # 반복 결제 찾기: 3개월 같은 날 같은 금액

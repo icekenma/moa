@@ -24,7 +24,7 @@
       <path d="M38 42h38M38 56h38M38 70h22" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M70 92l26-26 10 10-26 26H70z" fill="currentColor"/></svg>`,
   });
 
-  const B = { v: null, sub: "today", tab: "pending", post: null, open: {}, picks: null };
+  const B = { v: null, sub: "today", tab: "pending", post: null, open: {}, picks: null, det: {} };
   const STATUS = { pending: ["승인 대기", "wait"], approved: ["발행 예정", "go"], publishing: ["발행 중", "go"], published: ["발행됨", "done"],
     rejected: ["반려", "off"], expired: ["만료", "off"], failed: ["발행 실패", "bad"] };
   const LEVEL = { pass: ["검수 통과", "pass"], warn: ["확인 필요", "warn"], fail: ["검수 실패", "fail"] };
@@ -128,48 +128,81 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       </ol></article>`;
   }
 
-  // ---------- 오늘 ----------
+  // ---------- 오늘(v6.36): 겉으로는 한 문장 + 자동 흐름 다섯 단계 + 내 차례. 나머지는 접어 둔다 ----------
+  const opened = (k, def) => (k in B.det ? B.det[k] : def) ? " open" : "";
+  function flowRows(v) {
+    const c = v.cfg, F = v.flow || {}, A = v.auto || { now: {} }, S = v.supply || {}, last = v.last || {}, P = v.posts;
+    const auto = A.on, nextAuto = auto && F.next_auto ? whenLeft(F.next_auto).split(" · ")[0].replace("오늘 ", "") : "";
+    const triage = v.asks.filter((a) => a.kind === "triage").length, writeAsks = v.asks.filter((a) => a.kind !== "triage").length;
+    const relaxed = v.cands.filter((x) => x.relaxed).length, nvToday = F.naver_today || 0, nb = F.next_naver;
+    const collectedToday = last.at && last.at.slice(0, 10) === new Date().toLocaleDateString("sv-SE");
+    return [
+      { k: "모으기", st: collectedToday ? "done" : "wait",
+        t: collectedToday ? `${hm(last.at)} 모음 · 새 이슈 ${last.added ?? 0}건` : `매일 ${c.daily_time}에 모아요`,
+        s: S.tries ? `다시 모으기 ${S.tries}회` : (v.on ? "" : "자동 모으기 꺼짐") },
+      { k: "고르기", st: triage ? "now" : v.cands.length ? "done" : S.short ? "warn" : "wait",
+        t: triage ? `선별 기다림 ${triage}건` : v.cands.length ? `글감 ${v.cands.length}개${relaxed ? ` · 기준 낮춤 ${relaxed}` : ""}` : "글감 없음",
+        s: triage ? (auto ? `${nextAuto} 자동 처리` : "직접 처리") : S.short ? `${S.short}개 더 필요 · 글감 지키기 작동` : "", jump: v.cands.length ? "bl-s-cands" : triage ? "bl-s-asks" : "" },
+      { k: "쓰기", st: writeAsks ? "now" : A.wrote >= A.posts ? "done" : "wait",
+        t: `오늘 ${A.wrote}/${A.posts}편`, s: !auto ? "자동 글쓰기 꺼짐" : writeAsks ? `요청 ${writeAsks}건 · ${nextAuto} 처리` : A.now.posts ? (v.cands.length ? `${nextAuto}에 ${A.now.posts}편` : "글감이 생기면 써요") : A.wrote >= A.posts ? "오늘 몫 끝" : `${nextAuto} 확인` },
+      { k: "승인", st: P.pending.length ? "you" : P.queue.length || F.naver ? "done" : "wait",
+        t: P.pending.length ? `내 차례 ${P.pending.length}편` : "대기 없음", s: c.auto_approve ? "검수 통과 글 자동 승인" : P.pending.length ? "읽고 승인" : "", jump: P.pending.length ? "bl-s-pend" : "" },
+      { k: "네이버", st: nb ? "now" : nvToday ? "done" : "wait",
+        t: `오늘 ${nvToday}/${c.naver_cap}편`, s: nb ? `다음 ${whenLeft(nb).split(" · ")[0].replace("오늘 ", "")}` : `간격 ${c.naver_gap_min}분`, jump: nb ? "bl-s-nq" : "" },
+    ];
+  }
   function today(v) {
-    const c = v.cfg, last = v.last || {}, P = v.posts, F = v.flow || {};
+    const c = v.cfg, P = v.posts, A = v.auto || { now: {} }, S = v.supply || {}, F = v.flow || {};
     const asks = v.asks, cands = v.cands, pend = P.pending, nq = v.naver_queue || [];
     if (!B.picks) B.picks = new Set(cands.slice(0, c.pick).map((x) => x.id));
-    const nothing = !asks.length && !cands.length && !pend.length && !nq.length && !P.queue.length;
-    const head = asks.length ? [`대화창에 보낼 요청 ${asks.length}건`, v.auto && v.auto.on ? `그냥 두면 ${F.next_auto ? whenLeft(F.next_auto).split(" · ")[0] : "다음"} 자동 글쓰기가 처리해요` : "요청문을 복사해 대화창에 붙여 넣어요"]
-      : pend.length ? [`승인할 글 ${pend.length}편`, "읽어 보고 승인하면 차례대로 발행돼요"]
-      : nq.length || P.queue.length ? ["발행을 기다리는 중", "승인한 글이 간격을 두고 올라가요"]
-      : ["오늘 할 일을 마쳤어요", `다음 이슈 모으기는 매일 ${c.daily_time}`];
-    const steps = [["후보", F.cands, "#bl-s-cands"], ["요청", F.asks, "#bl-s-asks"], ["승인 대기", F.pending, "#bl-s-pend"], ["발행 예정", F.queue, "#blog/posts"], ["네이버 대기", F.naver, "#bl-s-nq"]];
-    const now = steps.findIndex(([, n]) => n > 0);
-    const two = (iso) => whenLeft(iso).split(" · ");      // ["오늘 08:40", "52분 뒤"]
-    const nb = F.next_blog || F.next_naver;
-    const nexts = [
-      v.auto && v.auto.on && F.next_auto ? ["자동 글쓰기", two(F.next_auto)[0], `${two(F.next_auto)[1] || ""} · 글 ${v.auto.now.posts}`] : ["자동 글쓰기", "꺼짐", "채널에서 켜요"],
-      ["다음 발행", nb ? two(nb)[0] : "예정 없음", nb ? `${two(nb)[1] || ""} · ${F.next_blog ? "블로그" : "네이버"}` : `오늘 ${v.today}/${c.publish_cap}`],
-      ["오늘 조회", F.views_today == null ? "–" : `${Number(F.views_today).toLocaleString("ko-KR")}회`, `네이버 발행 ${F.naver_today || 0}/${c.naver_cap}`],
-    ];
-    return `<section class="bl-hero">
-        <div><h1>${head[0]}</h1><p class="bl-hero-s">${esc(head[1])}</p></div>
-        <ol class="bl-pipe" aria-label="글이 지나가는 단계">${steps.map(([l, n, to], i) => `<li class="${n ? "on" : ""}${i === now ? " now" : ""}"><a ${to.startsWith("#bl-") ? `href="#blog/today" data-jump="${to.slice(1)}"` : `href="${to}"`}><b>${n || 0}</b><span>${l}</span></a></li>`).join("")}</ol>
-        <dl class="bl-next">${nexts.map(([k, t, sub]) => `<div><dt>${k}</dt><dd>${esc(t)}</dd><small>${esc(sub)}</small></div>`).join("")}</dl>
-        <div class="bl-row"><button type="button" class="bl-btn on-dark" data-collect>${v.on ? "지금 이슈 모으기" : "지금 이슈 모으기(자동 수집 꺼짐)"}</button>
-          <span class="bl-hero-m">${last.at ? `${md(last.at)} ${hm(last.at)} 모음` : `매일 ${c.daily_time}에 자동`} · ${c.target === "blogger" ? `블로그스팟 ${esc(c.blog_name || "")}` : "테스트 저장"}</span></div>
+    const rows = flowRows(v), goal = Math.max(1, A.posts || 1), nvToday = F.naver_today || 0;
+    const next = F.next_auto ? whenLeft(F.next_auto).split(" · ")[0].replace("오늘 ", "") : "";
+    const head = pend.length ? [`승인할 글 ${pend.length}편이 있어요`, "읽어 보고 승인하면 네이버까지 차례대로 올라가요"]
+      : !A.on ? ["자동 글쓰기가 꺼져 있어요", asks.length ? "요청문을 직접 대화창에 붙여 넣어 처리해요" : "채널 탭에서 켜면 알아서 써요"]
+      : nq.length ? ["네이버 발행을 기다리는 중", `다음 글이 ${whenLeft(nq[0].eta.naver).split(" · ")[1] || "곧"} 올라가요`]
+      : A.work ? ["알아서 돌아가는 중", `${next} 자동 글쓰기가 ${asks.length ? `요청 ${asks.length}건을` : `글 ${A.now.posts}편을`} 처리해요`]
+      : S.short ? ["글감을 채우는 중", S.msg]
+      : A.wrote >= A.posts ? ["오늘 몫을 다 썼어요", `내일 ${c.daily_time}에 다시 모아요`]
+      : ["알아서 돌아가는 중", next ? `다음 확인 ${next}` : "할 일이 생기면 알려 드려요"];
+    const pct = Math.min(100, Math.round((nvToday / goal) * 100));
+    const supply = S.short || S.relaxed || (S.log || []).length;
+    return `<section class="bl-hero bl-hero2">
+        <span class="bl-live${A.on ? "" : " off"}"><i></i>${A.on ? "자동 운영" : "수동 운영"}</span>
+        <div><h1>${esc(head[0])}</h1><p class="bl-hero-s">${esc(head[1])}</p></div>
+        <div class="bl-goal" role="img" aria-label="오늘 네이버 발행 ${nvToday}편, 목표 ${goal}편">
+          <div class="bl-goal-h"><span>오늘 네이버</span><b>${nvToday}<i>/${goal}편</i></b></div>
+          <div class="bl-goal-bar"><span style="width:${pct}%"></span></div>
+        </div>
       </section>
       ${c.target !== "blogger" ? `<p class="bl-warnline">원본 블로그가 아직 연결되지 않았어요. <a href="#blog/chan">채널에서 연결</a></p>` : ""}
-      ${asks.length ? `<section class="bl-sec" id="bl-s-asks"><h2>대화창 요청</h2>${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</section>` : ""}
-      ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>승인 대기 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? ` · 검수 통과 글은 ${10}분 뒤 자동 승인` : ""}</small></h2>
+      <section class="bl-run" aria-label="자동 흐름">
+        <ol>${rows.map((r, i) => `<li class="f-${r.st}">${r.jump ? `<a href="#blog/today" data-jump="${r.jump}">` : "<div>"}
+          <span class="bl-fdot">${r.st === "done" ? "✓" : i + 1}</span><span class="bl-fk">${r.k}</span>
+          <span class="bl-ft"><b>${esc(r.t)}</b>${r.s ? `<small>${esc(r.s)}</small>` : ""}</span>${r.jump ? "</a>" : "</div>"}</li>`).join("")}</ol>
+      </section>
+      ${supply ? `<details class="bl-supply${S.short ? " short" : ""}"${opened("supply", false)} data-det="supply">
+        <summary><span class="bl-sp-t"><b>글감 지키기</b><small>${esc(S.msg || "")}${S.relaxed ? ` · 기준 낮춤 ${S.relaxed}개` : ""}</small></span>
+          ${S.next_relax ? `<span class="bl-sp-n">${new Date(S.next_relax) <= Date.now() ? "곧" : esc(hm(S.next_relax))}<small>기준 낮춤</small></span>` : ""}</summary>
+        <p class="bl-sub">글감이 모자라면 ${S.every || 30}분마다 다시 모아요. 2시간째 모자라면 점수 기준을 10점, 4시간째엔 20점 낮춰 선별에서 '쓸 만하다'였던 이슈를 채택해요(최저 50점). 낮춰 채택한 글감엔 <span class="bl-tag lo">기준 낮춤</span>이 붙고, 글 검수·승인은 그대로예요.</p>
+        ${(S.log || []).length ? `<ol class="bl-splog">${S.log.map((x) => `<li><time>${esc(x.at)}</time><span>${esc(x.msg)}</span></li>`).join("")}</ol>` : ""}
+      </details>` : ""}
+      ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>내 차례 · 승인 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? " · 검수 통과 글은 10분 뒤 자동 승인" : ""}</small></h2>
         ${pend.filter((p) => p.level === "pass").length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>검수 통과 ${pend.filter((p) => p.level === "pass").length}편 한 번에 승인</button>` : ""}
         ${pend.map(postCard).join("")}</section>` : ""}
-      ${cands.length ? `<section class="bl-sec" id="bl-s-cands"><h2>글로 만들 이슈 <small>점수 높은 순 · ${c.pick}개 미리 골라 둠</small></h2>
-        <ul class="bl-cands">${cands.map((x) => `<li><label><input type="checkbox" data-pick="${x.id}" ${B.picks.has(x.id) ? "checked" : ""}>
+      ${asks.length ? `<details class="bl-fold" id="bl-s-asks"${opened("asks", !A.on)} data-det="asks"><summary><b>대화창 요청 ${asks.length}건</b><small>${A.on ? `${next} 자동 글쓰기가 처리해요 · 급하면 직접` : "직접 처리"}</small></summary>
+        ${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</details>` : ""}
+      ${cands.length ? `<details class="bl-fold" id="bl-s-cands"${opened("cands", false)} data-det="cands"><summary><b>글감 후보 ${cands.length}개</b><small>점수 높은 순 · 자동 글쓰기가 위에서부터 써요</small></summary>
+        <ul class="bl-cands">${cands.map((x) => `<li${x.relaxed ? ' class="lo"' : ""}><label><input type="checkbox" data-pick="${x.id}" ${B.picks.has(x.id) ? "checked" : ""}>
           <span class="bl-score">${x.score ?? "–"}</span><span class="bl-ct"><b>${esc(x.title_s || x.title)}</b>
-          <small>${esc(x.angle || "")}${x.traffic ? ` · 검색 ${esc(x.traffic)}` : ""} · ${esc(x.source)}</small></span></label>
+          <small>${x.relaxed ? '<span class="bl-tag lo">기준 낮춤</span> ' : ""}${esc(x.angle || "")}${x.traffic ? ` · 검색 ${esc(x.traffic)}` : ""} · ${esc(x.source)}</small></span></label>
           <button type="button" class="bl-x" data-skip="${x.id}" aria-label="이 이슈 빼기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 15)}</button></li>`).join("")}</ul>
-        <button type="button" class="bl-btn main wide" data-articles>고른 ${B.picks.size}개 글 요청 만들기</button></section>` : ""}
-      ${P.queue.length ? `<section class="bl-sec"><h2>블로그 발행 예정 <small>${P.queue.length}편</small></h2>${P.queue.map(postCard).join("")}</section>` : ""}
-      ${nq.length ? `<section class="bl-sec" id="bl-s-nq"><h2>네이버 발행 예정 <small>${nq.length}편 · 간격 ${c.naver_gap_min}분</small></h2>
-        <ol class="bl-tl">${nq.map((p) => `<li><time>${esc(whenLeft(p.eta.naver).split(" · ")[0])}<small>${esc(whenLeft(p.eta.naver).split(" · ")[1] || "")}</small></time><a href="#blog/post?id=${p.id}">${esc(p.title)}</a></li>`).join("")}</ol>
-        ${nq[0].eta.hold ? `<p class="bl-warnline">${esc(nq[0].eta.hold)}</p>` : ""}</section>` : ""}
-      ${nothing ? `<section class="bl-empty"><p>새 요청·대기 글이 없어요. ${v.auto && v.auto.on ? "다음 자동 글쓰기 때 글이 올라오면 알림이 와요." : `내일 ${esc(c.daily_time)}에 이슈를 모으면 알림이 와요.`}</p></section>` : ""}`;
+        <button type="button" class="bl-btn wide" data-articles>고른 ${B.picks.size}개 지금 글 요청 만들기</button></details>` : ""}
+      ${nq.length || P.queue.length ? `<details class="bl-fold" id="bl-s-nq"${opened("nq", false)} data-det="nq"><summary><b>발행 예정 ${nq.length + P.queue.length}편</b><small>네이버 간격 ${c.naver_gap_min}분 · 하루 ${c.naver_cap}편까지</small></summary>
+        ${nq.length ? `<ol class="bl-tl">${nq.map((p) => `<li><time>${esc(whenLeft(p.eta.naver).split(" · ")[0])}<small>${esc(whenLeft(p.eta.naver).split(" · ")[1] || "")}</small></time><a href="#blog/post?id=${p.id}">${esc(p.title)}</a></li>`).join("")}</ol>
+        ${nq[0].eta.hold ? `<p class="bl-warnline">${esc(nq[0].eta.hold)}</p>` : ""}` : ""}
+        ${P.queue.length ? `<div class="bl-qlist">${P.queue.map(postCard).join("")}</div>` : ""}</details>` : ""}
+      <div class="bl-tools"><button type="button" class="bl-btn soft" data-collect>${v.on ? "지금 이슈 모으기" : "지금 이슈 모으기(자동 모으기 꺼짐)"}</button>
+        <a class="bl-btn soft" href="#blog/issues">모은 이슈 전체</a></div>`;
   }
 
   function postCard(p) {
@@ -474,7 +507,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const a = v.auto, c = v.cfg, when = (t) => String(t || "").slice(5, 16).replace("T", " ");
     const runs = (a.runs || []).map((r) => `<li><b>${esc(when(r.at))}</b><span>글 ${r.wrote}편 · 삽화 ${r.art}장${r.asks ? ` · 요청 ${r.asks}건` : ""}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}</li>`).join("");
     return `<section class="bl-card bl-auto"><h2>자동 글쓰기</h2>
-        <p class="bl-sub">Claude 예약 작업이 매일 <b>${esc(a.times)}</b>에 노트북에서 요청문을 읽고 글을 써서 승인 대기에 올려요. 승인·발행은 하지 않아요.</p>
+        <p class="bl-sub">Claude 예약 작업이 매일 <b>${esc(a.times)}</b>에 노트북에서 요청문을 읽고 글을 써서 승인 대기에 올려요. 할 일이 없으면 바로 끝나요. 승인·발행은 하지 않아요.</p>
         <div class="bl-auto-now"><div><small>오늘 쓴 글</small><b>${a.wrote}<i>/${a.posts}</i></b></div><div><small>오늘 삽화</small><b>${a.art_made}<i>/${a.art}</i></b></div><div><small>다음 실행에서</small><b>${a.on ? `글 ${a.now.posts} · 삽화 ${a.now.art}` : "쉼"}</b></div></div>
         <form class="bl-form" id="blAuto">
           <label class="bl-sw"><input type="checkbox" data-cfg="auto_on" ${c.auto_on ? "checked" : ""}><span>자동으로 글 쓰기</span></label>
@@ -733,7 +766,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if ((b = t("[data-tab]")) && b.closest(".bl-seg")) { B.tab = b.dataset.tab; B.tabSet = true; return draw(); }
     if ((b = t("[data-pnv]"))) { B.pnv = b.dataset.pnv; return draw(); }
-    if ((b = t("[data-jump]"))) { e.preventDefault(); const el = document.getElementById(b.dataset.jump) || [...document.querySelectorAll(".bl-card h2")].find((h) => h.textContent.trim().startsWith(b.dataset.jump)); if (el) (el.closest(".bl-card") || el).scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    if ((b = t("[data-jump]"))) { e.preventDefault(); const el = document.getElementById(b.dataset.jump) || [...document.querySelectorAll(".bl-card h2")].find((h) => h.textContent.trim().startsWith(b.dataset.jump)); if (el && el.tagName === "DETAILS") { el.open = true; if (el.dataset.det) B.det[el.dataset.det] = true; } if (el) (el.closest(".bl-card") || el).scrollIntoView({ behavior: "smooth", block: "start" }); return; }
     if ((b = t("[data-ownok]"))) {
       const keep = ownKeep();
       if (!confirm(keep.length ? `체크한 사진 ${keep.length}장을 글에 넣어요. 사람 얼굴이 보이는 사진은 없나요?` : "내 사진 없이 올릴까요? 무료 사진이 대신 들어가요.")) return;
@@ -859,7 +892,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   async function onChange(e) {
     const x = e.target;
     if (x.id === "blFind") { B.pq = x.value; return draw(); }
-    if (x.dataset.pick) { const id = Number(x.dataset.pick); x.checked ? B.picks.add(id) : B.picks.delete(id); const btn = $("[data-articles]"); if (btn) btn.textContent = `고른 ${B.picks.size}개 글 요청 만들기`; return; }
+    if (x.dataset.pick) { const id = Number(x.dataset.pick); x.checked ? B.picks.add(id) : B.picks.delete(id); const btn = $("[data-articles]"); if (btn) btn.textContent = `고른 ${B.picks.size}개 지금 글 요청 만들기`; return; }
     if (x.dataset.check) { B.v.checks = await run(() => api("PUT", "/api/blog/check", { key: x.dataset.check, done: x.checked })); return draw(); }
     if (x.dataset.cfg) { await act(() => api("PUT", "/api/blog/config", { [x.dataset.cfg]: x.checked }), x.checked ? "켰어요" : "껐어요").catch(() => {}); return; }
     if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
@@ -889,6 +922,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       host.addEventListener("click", safe(onClick));
       host.addEventListener("change", safe(onChange));
       host.addEventListener("submit", safe(onSubmit));
+      host.addEventListener("toggle", (e) => { const d = e.target; if (d.dataset && d.dataset.det) B.det[d.dataset.det] = d.open; }, true);
       if (!B.sheetOn) {                           // 채널 항목 창(공용 시트) 안에서 누른 것도 같은 처리로 보낸다
         B.sheetOn = true;
         const body = $("#sheetBody"), mine = (fn) => (e) => { if (B.sheet) safe(fn)(e); };

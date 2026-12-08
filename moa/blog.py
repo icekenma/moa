@@ -32,6 +32,7 @@ from . import blog_prompts as PR
 from . import blog_render as R
 from .blog_own import Own
 from .blog_stats import Stats
+from .blog_supply import Supply
 from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
@@ -67,6 +68,7 @@ GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급�
 ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "글 보강"}
 BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/webmasters.readonly"   # 뒤쪽은 검색 성과 읽기(v5.96, 읽기 전용)
 THREADS = "https://graph.threads.net/v1.0"
+AUTO_TIMES = "08:40, 10:40, 12:40, 14:40, 16:40, 18:40, 20:40"     # 예약 작업 실행 시각(v6.36: 2시간마다, 할 일이 없으면 바로 끝낸다)
 
 DEFAULTS = {
     "daily_time": "08:30",      # 매일 이 시각에 수집 + 선별 요청 준비
@@ -311,6 +313,7 @@ class Blog:
         self.ego = EgoLite(data_dir)
         self.own = Own(self)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
+        self.supply = Supply(self)                # 글감 지키기: 모자라면 다시 모으고 기준을 단계적으로 낮춘다(v6.36)
         self._ego_checking = False
         db = self.db
         db.x("""CREATE TABLE IF NOT EXISTS bl_issues(id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, title TEXT NOT NULL,
@@ -392,11 +395,18 @@ class Blog:
         wrote = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE created LIKE ? AND status IN ('pending','approved','publishing','published')", (day + "%",)) or {"n": 0})["n"]
         art, am = self._art_today(), _now().hour < 12
         left, art_left = max(0, c["auto_posts"] - wrote), max(0, c["auto_art"] - art)
+        # 오전 몫은 하루 오전 전체의 몫이다(오전에 여러 번 돌아도 넘지 않게, v6.36)
+        posts = (min(left, max(0, c["auto_morning"] - wrote)) if am else left) if c["auto_on"] else 0
+        arts = (min(art_left, max(0, c["auto_art_morning"] - art)) if am else art_left) if c["auto_on"] else 0
+        one = lambda sql: (self.db.one(sql) or {"n": 0})["n"]       # noqa: E731
+        asks = one("SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind IN ('triage','rewrite','naver')")
+        writable = one("SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind='article'") + one("SELECT COUNT(*) n FROM bl_issues WHERE status='accepted'")
+        # work: 예약 작업이 이번에 할 일이 있는지. 거짓이면 브라우저를 더 만지지 않고 바로 끝낸다(2시간마다 돌아도 헛걸음이 짧게)
+        work = bool(c["auto_on"]) and (asks > 0 or (posts > 0 and writable > 0))
         return {"on": bool(c["auto_on"]), "posts": c["auto_posts"], "morning": c["auto_morning"], "art": c["auto_art"], "art_morning": c["auto_art_morning"],
-                "wrote": wrote, "art_made": art, "am": am,
-                "now": {"posts": (min(left, c["auto_morning"]) if am else left) if c["auto_on"] else 0,
-                        "art": (min(art_left, c["auto_art_morning"]) if am else art_left) if c["auto_on"] else 0},
-                "times": self.db.get_setting("blog_auto_times") or "08:40, 18:40", "runs": (self.db.get_setting("blog_auto_log") or [])[:6]}
+                "wrote": wrote, "art_made": art, "am": am, "work": work,
+                "now": {"posts": posts, "art": arts},
+                "times": self.db.get_setting("blog_auto_times") or AUTO_TIMES, "runs": (self.db.get_setting("blog_auto_log") or [])[:6]}
 
     def auto_log(self, d):
         """예약 작업이 끝날 때 남기는 실행 기록(최근 10건). 화면에 '마지막 실행'으로 보여 준다."""
@@ -2011,6 +2021,10 @@ class Blog:
             except Exception as e:
                 self.db.log("system", "error", f"블로그 내 자료 글감 넣기 실패: {e}", _iso())
         try:
+            self.supply.tick()                    # 글감이 모자라면 30분마다 다시 모으고, 오래 모자라면 기준을 낮춘다
+        except Exception as e:
+            self.db.log("system", "error", f"블로그 글감 지키기 실패: {e}", _iso())
+        try:
             self.auto_approve_due()
         except Exception as e:
             self.db.log("system", "error", f"블로그 자동 승인 실패: {e}", _iso())
@@ -2063,7 +2077,7 @@ class Blog:
         if not self.cfg()["auto_on"]:
             return None
         now, out = _now(), []
-        for m in re.findall(r"(\d{1,2}):(\d{2})", self.db.get_setting("blog_auto_times") or "08:40, 18:40"):
+        for m in re.findall(r"(\d{1,2}):(\d{2})", self.db.get_setting("blog_auto_times") or AUTO_TIMES):
             t = now.replace(hour=int(m[0]) % 24, minute=int(m[1]) % 60, second=0, microsecond=0)
             out.append(t if t > now else t + timedelta(days=1))
         return _iso(min(out)) if out else None
@@ -2112,7 +2126,9 @@ class Blog:
                 a["label"] = r.get("title") or f"글 {a['ref']}"
             a["kind_name"] = ASK_KINDS[a["kind"]]
             a.pop("meta", None)
-        cands = self.db.q("SELECT id, title, keyword, title_s, angle, score, traffic, source, fetched FROM bl_issues WHERE status='accepted' ORDER BY score DESC, id DESC LIMIT 20")
+        cands = self.db.q("SELECT id, title, keyword, title_s, angle, score, traffic, source, fetched, reason FROM bl_issues WHERE status='accepted' ORDER BY score DESC, id DESC LIMIT 20")
+        for x in cands:
+            x["relaxed"] = str(x.pop("reason") or "").startswith("기준 낮춤")
         posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]
                  for s, q, o in (("pending", "'pending'", "score DESC, id DESC"), ("queue", "'approved','publishing'", "approved"),
                                  ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
@@ -2136,7 +2152,7 @@ class Blog:
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},

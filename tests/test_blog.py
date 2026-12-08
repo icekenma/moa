@@ -1045,3 +1045,25 @@ def test_focus_keeps_only_chosen_categories(env):
     rows = rt.db.q("SELECT status, reason FROM bl_issues WHERE triage IS NOT NULL")
     assert rows and not any(r["status"] == "accepted" for r in rows) and any(str(r["reason"]).startswith("주제 밖(지원금·복지)") for r in rows)
     assert b.supply.relax(1, 20, 5) == []                       # 주제 밖은 기준을 낮춰도 올라오지 않는다
+
+
+def test_auto_approve_waits_for_art_and_skips_same_topic(env):
+    """v6.45 자동 승인은 삽화를 기다리고, 같은 키워드의 글이 이미 있으면 자동으로 올리지 않는다. 같은 키워드 이슈는 글 요청에서도 뺀다."""
+    rt, _ = env
+    b = rt.blog
+    now = datetime.now()
+    mk = lambda kw, nv, mins, st="pending": rt.db.x("INSERT INTO bl_posts(issue_id, title, keyword, angle, score, status, level, content, html, created, updated, naver) VALUES(0,?,?,?,?,?,?,?,?,?,?,?)",
+                                                    ("t " + kw, kw, "", 80, st, "pass", "{}", "", (now - timedelta(minutes=mins)).isoformat(timespec="seconds"), "t", json.dumps(nv)))
+    row = lambda i: rt.db.one("SELECT * FROM bl_posts WHERE id=?", (i,))
+    a = mk("페이코 개인정보 유출 조회", {"art": ["shield"]}, 12)
+    assert b._art_wait(row(a)) is True                               # 삽화 설명이 있고 아직 없음 → 기다린다
+    assert b._art_wait(row(mk("다른 키워드 하나", {"art": []}, 12))) is False and b._art_wait(row(mk("오래된 글 키워드", {"art": ["x"]}, 50))) is False
+    b.save_cfg({"auto_art": 0})
+    assert b._art_wait(row(a)) is False                              # 오늘 삽화 한도가 없으면 기다리지 않는다
+    twin = mk("페이코  개인정보 유출 조회", {}, 1)
+    assert b._same_topic("페이코 개인정보 유출 조회", but=twin)["id"] == a and b._auto_ok(row(twin)) is False and b._auto_ok(row(a)) is False
+    assert b._same_topic("짧") is None and b._same_topic("없는 키워드입니다") is None
+    iid = rt.db.x("INSERT INTO bl_issues(title, source, link, category, status, fetched, nkey, keyword) VALUES('페이코 유출','s','lx','finance','accepted','t','kx','페이코 개인정보 유출 조회')")
+    with pytest.raises(ValueError):
+        b.request_articles([iid])
+    assert rt.db.one("SELECT status, reason FROM bl_issues WHERE id=?", (iid,))["reason"].startswith("같은 주제의 글이 이미 있어요")

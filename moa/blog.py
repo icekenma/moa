@@ -625,11 +625,38 @@ class Blog:
                                       "headlines": [x.get("title", "") for x in json.loads(r["related"] or "[]")[:3]]}, ensure_ascii=False) for r in rows)
         return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines, perf=self.perf_block()), meta={"ids": [r["id"] for r in rows]})
 
+    def _same_topic(self, keyword, days=7, but=None):
+        """같은 키워드로 요 며칠 안에 쓴 글(반려·만료·실패는 빼고). 없으면 None."""
+        key = re.sub(r"\s+", "", str(keyword or ""))
+        if len(key) < 4:
+            return None
+        since = _iso(_now() - timedelta(days=days))
+        for r in self.db.q("SELECT id, title, keyword FROM bl_posts WHERE created >= ? AND status NOT IN ('rejected','expired','failed') ORDER BY id", (since,)):
+            if r["id"] != but and re.sub(r"\s+", "", str(r["keyword"] or "")) == key:
+                return r
+        return None
+
+    def _art_wait(self, p):
+        """삽화를 기다릴 글인가: 글에 삽화 설명이 있는데 아직 한 장도 없고, 오늘 삽화 한도가 남았고, 글이 올라온 지 ART_WAIT_MIN분이 안 됐다."""
+        try:
+            nv = json.loads(p["naver"] or "null") or {}
+        except ValueError:
+            return False
+        if not nv.get("art") or self.art_files(p["id"]):
+            return False
+        if self._art_today() >= int(self.cfg().get("auto_art") or 0):
+            return False
+        return (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
+
     def request_articles(self, ids):
         made = []
         for iid in ids:
             iss = self.db.one("SELECT * FROM bl_issues WHERE id=?", (int(iid),))
             if not iss or iss["status"] not in ("accepted", "skipped"):
+                continue
+            twin = self._same_topic(iss["keyword"])
+            if twin:                              # 같은 키워드의 글을 요 며칠 안에 이미 썼다(v6.45: 같은 사건의 이슈 둘이 각각 글이 된 일) → 쓰지 않고 뺀다
+                self.db.x("UPDATE bl_issues SET status='rejected', reason=? WHERE id=?", (f"같은 주제의 글이 이미 있어요(#{twin['id']})", iss["id"]))
                 continue
             rel = json.loads(iss["related"] or "[]")
             ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
@@ -1696,6 +1723,7 @@ class Blog:
                 n += 1
         return {"n": n, "msg": f"보강 요청 {n}건을 지웠어요" if n else "지울 보강 요청이 없어요"}
 
+    ART_WAIT_MIN = 40           # 자동 승인은 삽화가 들어올 때까지 이만큼은 기다린다(v6.45: 삽화가 발행 4분 뒤에 도착해 빠진 일)
     AUTO_WAIT_MIN = 10          # 자동 승인은 글이 올라오고 이만큼 지난 뒤에(그 사이에 사람이 반려·수정할 수 있게)
 
     def _auto_ok(self, p):
@@ -1703,6 +1731,8 @@ class Blog:
         if p["status"] != "pending" or p["level"] != "pass":
             return False
         if self.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],)):
+            return False
+        if self._same_topic(dict(p).get("keyword"), but=p["id"]):     # 같은 키워드의 글이 이미 있으면 사람이 보고 정한다(v6.45)
             return False
         if self.grade.gate(p["id"]) is not None:          # 채점이 믿을 만해진 뒤, 기준 점수 아래인 글은 사람이 보고 승인한다(v6.40)
             return False
@@ -1730,7 +1760,7 @@ class Blog:
             return 0
         n, cut = 0, _iso(_now() - timedelta(minutes=self.AUTO_WAIT_MIN))
         for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' AND created <= ? ORDER BY score DESC, id", (cut,)):
-            if not self._auto_ok(p):
+            if not self._auto_ok(p) or self._art_wait(p):
                 continue
             try:
                 r = self.approve(p["id"], naver=bool(c["auto_approve_naver"]))

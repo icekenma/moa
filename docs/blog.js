@@ -579,7 +579,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${s.cats.length > 1 && s.cats[0].avg ? `<li>글당 조회가 가장 높은 갈래는 <b>${esc(s.cats[0].name)}</b> (평균 ${s.cats[0].avg}회)</li>` : ""}
         ${T.zero ? `<li>아직 조회가 0인 글 ${T.zero}개</li>` : ""}</ul></section>
       <section class="bl-card"><h2>갈래마다 <small>글당 평균 조회</small></h2>
-        ${bar(s.cats.map((c) => ({ ...c, cv: c.avg })), (c) => `${esc(c.name)}<small>${c.posts}개 · 모두 ${nf(c.views)}회</small>`)}</section>
+        ${bar(s.cats.map((c) => ({ ...c, cv: c.avg })), (c) => `${esc(c.name)}<small>${c.posts ? `${c.posts}개 · 모두 ${nf(c.views)}회` : "아직 글 없음"}</small>`)}</section>
       ${s.google ? `<section class="bl-card"><h2>구글 검색 <small>블로그스팟 · 최근 28일</small></h2>
         <dl class="bl-st-sum light"><div><dt>클릭</dt><dd>${nf(s.google.clicks)}</dd></div><div><dt>노출</dt><dd>${nf(s.google.impr)}</dd></div><div><dt>글</dt><dd>${nf(s.google.posts)}</dd></div></dl></section>` : ""}`;
     } else if (tab === "posts") {

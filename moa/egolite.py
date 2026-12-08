@@ -288,6 +288,12 @@ class EgoLite:
           if (it.length < 30) break;
         }
       } catch (e) { window.__st.err = String(e).slice(0, 160); }
+      try {                                       // 카테고리 목록(이름·번호·상위)도 같이 읽는다(v6.27). 읽기만 한다
+        const r = await fetch('/api/blogs/' + blog + '/category-list', { credentials: 'include' });
+        const j = await r.json();
+        window.__st.cats = ((j.result && j.result.mylogCategoryList) || []).filter((c) => !c.divisionLine && c.categoryNo > 0)
+          .map((c) => ({ no: c.categoryNo, name: c.categoryName || '', parent: c.parentCategoryNo || null, posts: c.postCnt || 0, seq: c.directorySeq || 0 }));
+      } catch (e) { /* 목록을 못 읽어도 조회수는 쓴다 */ }
       window.__st.done = true;
     })();
   }, [D.blog, D.pages]);
@@ -297,6 +303,7 @@ class EgoLite:
   }
   const st = await page.evaluate(() => window.__st || {});
   out.items = st.items || [];
+  out.cats = st.cats || [];
   if (st.err) out.error = st.err;"""
         return self.run(self.script("woosuk world blog stats", {"blog": blog_id, "pages": int(pages)}, body), timeout=90)
 

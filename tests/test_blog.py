@@ -873,3 +873,21 @@ def test_compare_topic_becomes_issue_with_disclosure_and_no_fake_visit(env, tmp_
     b.save_cfg({"own_compare": False})
     b.own.cmp_add("대전 가나동", "칼국수")
     assert b.own.sync(force=True)["added"] != ["대전 가나동 칼국수 3곳 비교 정리"]
+
+
+def test_naver_cats_read_from_blog_are_known_and_shown(env):
+    """v6.27 네이버에서 직접 만든 카테고리: 목록을 읽으면 번호를 알고, 통계의 갈래 목록에 글이 없어도 나온다."""
+    rt, _ = env
+    b = rt.blog
+    rt.db.set_setting("blog_naver", {"blog": "me", "cats": {"생활 이슈": 18}, "subs": {"금융·카드": 19}})
+    cats = [{"no": 18, "name": "생활 이슈", "parent": None, "posts": 1, "seq": 14}, {"no": 21, "name": "맛집", "parent": None, "posts": 0, "seq": 0},
+            {"no": 20, "name": "세금·연말정산", "parent": 8, "posts": 1, "seq": 33}]
+    assert b.naver_cats_apply("me", cats) is True and b.naver_cats_apply("me", cats) is False
+    nb = rt.db.get_setting("blog_naver")
+    assert nb["cats"]["맛집"] == 21 and nb["subs"] == {"금융·카드": 19, "세금·연말정산": 20}
+    assert b.naver_cats_apply("other", cats) is False and b.naver_cats_apply("me", []) is False
+    assert next(m for m in b.view()["naver"]["menu"] if m["name"] == "맛집")["no"] == 21
+    from moa.blog import _now
+    rt.db.x("INSERT INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)", (_now().strftime("%Y-%m-%d"), "1", "글", "생활 이슈", "", 3, 0, 0))
+    names = {c["name"]: c for c in b.stats.view()["cats"]}
+    assert names["생활 이슈"]["posts"] == 1 and names["맛집"]["posts"] == 0 and names["맛집"]["avg"] == 0

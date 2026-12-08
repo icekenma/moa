@@ -87,7 +87,9 @@ class Stats:
             err = str(e)[:120]
         if not rows and self.b.ego.ready():
             try:
-                rows, via = self._rows(self.b.ego.naver_stats(bid, PAGES).get("items")), "Ego Lite"
+                got = self.b.ego.naver_stats(bid, PAGES)
+                rows, via = self._rows(got.get("items")), "Ego Lite"
+                self.b.naver_cats_apply(bid, got.get("cats"))          # 네이버에서 만든 카테고리도 알아 둔다
             except Exception as e:
                 err = str(e)[:120]
         if not rows:
@@ -271,7 +273,9 @@ class Stats:
             c = cats.setdefault(p["cat"] or "기타", {"name": p["cat"] or "기타", "posts": 0, "views": 0})
             c["posts"] += 1
             c["views"] += p["views"]
-        out["cats"] = sorted(({**c, "avg": round(c["views"] / c["posts"], 1)} for c in cats.values()), key=lambda c: -c["avg"])
+        for name in ((self.b.db.get_setting("blog_naver") or {}).get("cats") or {}):      # 아직 글이 없는 카테고리도 보여 준다
+            cats.setdefault(name, {"name": name, "posts": 0, "views": 0})
+        out["cats"] = sorted(({**c, "avg": round(c["views"] / c["posts"], 1) if c["posts"] else 0} for c in cats.values()), key=lambda c: (-c["avg"], -c["posts"]))
         n, tot = len(out["posts"]), sum(p["views"] for p in out["posts"])
         out["total"] = {"day": today, "posts": n, "views": tot, "avg": round(tot / n, 1) if n else 0,
                         "d1": nmap[today]["cv"] if "cv" in (nmap.get(today) or {}) else (sum(gains[today].values()) if today in gains else None),

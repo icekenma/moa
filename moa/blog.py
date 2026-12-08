@@ -994,6 +994,31 @@ class Blog:
             self.db.set_setting("blog_naver", dict(old if old.get("blog") == blog_id else {}, blog=blog_id, cats={x["name"]: x["no"] for x in r["nos"]}, subs=subs))
         return r
 
+    def naver_cats_apply(self, blog_id, cats):
+        """네이버에서 읽은 카테고리 목록(이름·번호)을 적어 둔다(v6.27). 사용자가 네이버에서 직접 만든 카테고리도 이렇게 알게 된다. 바뀐 것이 있으면 True."""
+        rows = [x for x in (cats or []) if isinstance(x, dict) and x.get("name") and x.get("no")]
+        if not rows or not blog_id:
+            return False
+        old = self.db.get_setting("blog_naver") or {}
+        if old.get("blog") not in (None, "", blog_id):
+            return False
+        new = dict(old, blog=blog_id, cats={x["name"]: int(x["no"]) for x in rows}, seqs={x["name"]: int(x.get("seq") or 0) for x in rows},
+                   subs={**(old.get("subs") or {}), **{x["name"]: int(x["no"]) for x in rows if x["name"] in NAVER_SUBS.values()}})
+        if new == old:
+            return False
+        self.db.set_setting("blog_naver", new)
+        return True
+
+    def naver_cats_sync(self):
+        """카테고리 목록만 다시 읽는다(읽기만). 발행하려는 글의 카테고리 번호를 모를 때 쓴다."""
+        bid = (self.db.get_setting("blog_naver") or {}).get("blog")
+        if not bid or not self.ego.ready():
+            return False
+        try:
+            return self.naver_cats_apply(bid, self.ego.naver_stats(bid, 1).get("cats"))
+        except Exception:
+            return False
+
     def naver_topic(self, blog_id, seq=33):
         import re
         if not re.fullmatch(r"[A-Za-z0-9_-]{3,30}", str(blog_id or "")):
@@ -1226,6 +1251,8 @@ class Blog:
                 if not dry:
                     self._naver_sub_make(pid)                      # 글이 쌓였으면 하위 카테고리를 먼저 만든다
                 no, cname, _ = self.naver_cat(pid)
+                if not no and self.naver_cats_sync():          # 번호를 모르는 카테고리면(네이버에서 직접 만든 것 등) 목록을 읽어 온다
+                    no, cname, _ = self.naver_cat(pid)
                 wurl, _n = self.naver_write_url(pid)
                 blocks = self.naver_blocks(pid, nv, p, "", cname)   # 태그는 발행 창의 태그 칸에 넣는다(본문에 #을 늘어놓지 않음)
                 html, text = R.naver_parts(self._follow(nv), p["url"])

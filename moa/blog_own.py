@@ -29,7 +29,6 @@ class Own:
         self.b = blog
         self.fetch_img = self._fetch_img          # 시험에서 바꿔 끼운다
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_cmp(id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, what TEXT NOT NULL, shops TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL)")
-        blog.db.x("UPDATE bl_issues SET category='food' WHERE source=? AND link LIKE 'own:compare:%' AND category='consumer'", (SOURCE,))      # v6.24에 올린 글감을 맛집 갈래로
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_memo(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
 
     # ---------- 내 메모(v6.23): 직접 겪은 일을 짧게 적어 두면 그것을 뼈대로 글을 쓴다 ----------
@@ -75,6 +74,7 @@ class Own:
         return {"ok": True}
 
     def compares(self):
+        self.b.db.x("UPDATE bl_issues SET category='food' WHERE source=? AND link LIKE 'own:compare:%' AND category='consumer'", (SOURCE,))      # v6.24에 올린 글감을 맛집 갈래로
         out = []
         for r in self.b.db.q("SELECT * FROM bl_cmp ORDER BY id"):
             names = json.loads(r["shops"] or "[]")

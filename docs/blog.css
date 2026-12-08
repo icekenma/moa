@@ -479,3 +479,20 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-use-pv.no{background:var(--bl-warn-s)}
 .bl-use-pv.no b{color:var(--bl-warn)}
 .bl-use .bl-paste{min-height:0}
+
+/* v6.38 채점 */
+.bl-gr-top{display:flex;gap:16px;align-items:center}
+.bl-gr-n{flex:none;font-size:44px;line-height:1;font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--bl-ink,var(--ink))}
+.bl-gr-n small{font-size:15px;font-weight:700;margin-left:2px;letter-spacing:0}
+.bl-grade.lo .bl-gr-n{color:var(--bl-warn)}
+.bl-gr-tips{margin:0;padding-left:17px;font-size:13.5px;line-height:1.55}
+.bl-gr-more{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.bl-gr-more summary{font-size:13.5px;font-weight:700;cursor:pointer;min-height:32px;display:flex;align-items:center}
+.bl-gr-items{list-style:none;margin:8px 0 10px;padding:0;display:flex;flex-direction:column;gap:9px}
+.bl-gr-items li{display:grid;grid-template-columns:92px 1fr auto 44px;gap:8px;align-items:center;font-size:13px}
+.bl-gr-items i{display:block;height:7px;border-radius:4px;background:var(--line);position:relative;overflow:hidden}
+.bl-gr-items i::after{content:"";position:absolute;inset:0 auto 0 0;width:calc(var(--w) * 1%);border-radius:4px;background:var(--bl-go,#1d6b4f)}
+.bl-gr-items em{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
+.bl-gr-items b{text-align:right;font-variant-numeric:tabular-nums}
+.bl-gr-items b small{font-weight:400;color:var(--ink2)}
+@media(max-width:420px){.bl-gr-items li{grid-template-columns:78px 1fr 40px}.bl-gr-items em{display:none}}

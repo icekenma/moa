@@ -176,6 +176,7 @@ ARTICLE_JS = r"""(o) => {
   const meta = (...qs) => { for (const q of qs) { const m = document.querySelector(q); const v = m && (m.getAttribute('content') || '').trim(); if (v) return v; } return ''; };
   const res = { title: meta('meta[property="og:title"]', 'meta[name="title"]') || document.title, site: meta('meta[property="og:site_name"]'),
     date: meta('meta[property="article:published_time"]', 'meta[name="article:published_time"]', 'meta[property="og:article:published_time"]', 'meta[itemprop="datePublished"]'), imgs: [] };
+  let nImg = 0;
   const head = (document.body ? T(document.body) : '').slice(0, 3000);
   res.wall = /자동입력 방지|자동 입력 방지|로봇이 아닙니다|비정상적인 (접근|트래픽)|보안문자|captcha|unusual traffic|are you a robot/i.test(head);
   // 본문 칸: 널리 쓰이는 본문 칸 이름 → 없으면 문단 글자가 가장 많이 모인 칸
@@ -205,10 +206,16 @@ ARTICLE_JS = r"""(o) => {
     if (!lazy && ((w && w < 240) || (h && h < 160))) continue;
     try { const x = new URL(u); if (/pstatic\.net$/.test(x.hostname) && x.searchParams.has('type')) { x.searchParams.set('type', 'w966'); u = x.href; } } catch (e) {}
     if (seen.has(u)) continue; seen.add(u);
+    nImg++;
+    if (res.imgs.length >= (o.imgs || 8)) continue;          // 보관은 정한 장수까지만, 개수는 끝까지 센다(글 채점 기준용)
     const fig = im.closest('figure'), cap = fig && fig.querySelector('figcaption');
     res.imgs.push({ src: u, alt: ((cap ? T(cap) : '') || im.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 120) });
-    if (res.imgs.length >= (o.imgs || 8)) break;
   }
+  // 글의 짜임 숫자(v6.38, 블로그 글 채점 기준용): 그림·소제목·영상·지도·표 개수와, 화면에 보이면 공감·댓글 수
+  const num = (q) => { const el = document.querySelector(q); const m = el && T(el).replace(/,/g, '').match(/\d+/); return m ? Number(m[0]) : null; };
+  if (!loose) res.st = { img: nImg, h: box.querySelectorAll('.se-sectionTitle, .se-quotation, h2, h3').length, vid: box.querySelectorAll('.se-video, video, iframe[src*="youtube"]').length,
+    map: box.querySelectorAll('.se-placesMap, .se-map, .se-place').length, tbl: box.querySelectorAll('.se-table, table').length,
+    like: num('.u_likeit_list_count, .u_likeit_text._count, em.u_cnt._count'), cmt: num('#commentCount, ._commentCount, .btn_comment em, .comment_count') };
   if (!res.imgs.length) { const og = meta('meta[property="og:image"]'); if (og && !JUNK.test(og)) res.imgs.push({ src: abs(og), alt: '' }); }
   return res;
 }"""
@@ -606,7 +613,7 @@ class Gather:
                     it["was"] = prev["price"]
                 elif prev.get("was"):
                     it["was"] = prev["was"]
-                for keep in ("body", "imgs", "read", "tries", "site"):          # 이미 읽어 둔 본문·사진은 그대로 둔다
+                for keep in ("body", "imgs", "read", "tries", "site", "st"):          # 이미 읽어 둔 본문·사진은 그대로 둔다
                     if keep in prev:
                         it[keep] = prev[keep]
                 if prev.get("read") and prev.get("date") and not it.get("date"):
@@ -668,6 +675,8 @@ class Gather:
             else:
                 d["body"], d["read"] = text[:BODY_MAX], _now()
                 d["imgs"] = self._save_imgs(jid, row_id, res.get("imgs") or [], res.get("final") or d["link"], int(c.get("imgs", IMGS)))
+                if isinstance(res.get("st"), dict):
+                    d["st"] = {k: res["st"].get(k) for k in ("img", "h", "vid", "map", "tbl", "like", "cmt")}
                 if res.get("date") and not d.get("date"):
                     d["date"] = str(res["date"])[:10]
                 if res.get("site"):

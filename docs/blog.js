@@ -217,6 +217,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
       ${p.status === "pending" && p.expires ? `<small class="bl-eta${new Date(p.expires) - Date.now() < 4 * 3600e3 ? " soon" : ""}">${leftOnly(p.expires)} 뒤 닫혀요</small>` : ""}
       ${p.views != null ? `<small class="bl-views">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b></small>` : ""}
+      ${p.grade != null ? `<small class="bl-views">채점 <b>${p.grade}</b>점</small>` : ""}
       ${p.status === "pending" && p.flags.length ? `<ul class="bl-flags">${p.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}${p.nflags > p.flags.length ? `<li>외 ${p.nflags - p.flags.length}건</li>` : ""}</ul>` : ""}
       ${p.error && p.status !== "published" ? `<small class="bl-err">${esc(p.error)}</small>` : ""}
       ${!p.flags.length && p.bottom.length && p.status === "pending" ? `<small>${esc(p.bottom[0])}</small>` : ""}</a>`;
@@ -242,6 +243,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   }
 
   // ---------- 글 상세 ----------
+  // 채점(v6.38): 그 분야에서 잘 읽히는 글을 만점으로 놓고 견준 점수. 발행·승인에는 영향을 주지 않는다.
+  function gradeCard(g) {
+    if (!g) return "";
+    const tone = g.total >= 80 ? "hi" : g.total >= 60 ? "mid" : "lo", n = (v) => (typeof v === "number" ? v.toLocaleString("ko-KR") : v);
+    return `<section class="bl-card bl-grade ${tone}"><h2>채점 <small>'${esc(g.bench.name)}' 분야에서 잘 읽히는 글이 100점</small></h2>
+        <div class="bl-gr-top"><b class="bl-gr-n">${g.total}<small>점</small></b>
+          ${g.tips.length ? `<ul class="bl-gr-tips">${g.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : `<p class="bl-sub">기준에 거의 닿았어요.</p>`}</div>
+        <details class="bl-gr-more"><summary>항목별 점수</summary>
+          <ul class="bl-gr-items">${g.items.map((i) => `<li><span>${esc(i.name)}</span><i style="--w:${Math.round(i.pts / i.max * 100)}"></i><em>${n(i.got)} / ${n(i.want)}${esc(i.unit)}</em><b>${i.pts}<small>/${i.max}</small></b></li>`).join("")}</ul>
+          <p class="bl-sub">가운데 숫자는 내 글 / 만점 기준이에요. ${esc(g.bench.note)}</p></details></section>`;
+  }
   function detail(p) {
     const [st, sc] = STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
     const R = p.research || {}, facts = R.facts || [];
@@ -264,6 +276,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${p.views != null ? `<p class="bl-sub">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b> · <a href="#blog/stats">통계 보기</a></p>` : ""}
       </section>
       ${asks.map(askCard).join("")}
+      ${gradeCard(p.grade)}
       ${p.check.flags && p.check.flags.length ? `<section class="bl-card"><h2>검수 결과 <small>본문 ${p.check.chars.toLocaleString("ko-KR")}자</small></h2>
         <ul class="bl-flags big">${p.check.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}</ul></section>` : ""}
       ${editable ? `<section class="bl-card"><h2>제목 고르기</h2><div class="bl-titles">${titles.map((t, i) => `<label><input type="radio" name="blTitle" value="${esc(t)}" ${i === 0 ? "checked" : ""}><span>${esc(t)}<small>${t.length}자</small></span></label>`).join("")}</div>

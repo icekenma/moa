@@ -31,6 +31,7 @@ import requests
 from . import blog_prompts as PR
 from . import blog_render as R
 from .blog_own import Own
+from .blog_grade import Grade
 from .blog_stats import Stats
 from .blog_supply import Supply
 from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
@@ -311,7 +312,9 @@ class Blog:
         self.http = http or self._http
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
         self.ego = EgoLite(data_dir)
-        self.own = Own(self)                      # 내 자료 연동(v6.06)
+        self.own = Own(self)
+        self.grade = Grade(self)
+        self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
         self.supply = Supply(self)                # 글감 지키기: 모자라면 다시 모으고 기준을 단계적으로 낮춘다(v6.36)
         self._ego_checking = False
@@ -2112,7 +2115,7 @@ class Blog:
         return {"id": p["id"], "title": p["title"], "keyword": p["keyword"], "angle": p["angle"], "score": p["score"], "status": p["status"],
                 "level": p["level"], "flags": chk.get("flags", [])[:3], "nflags": len(chk.get("flags", [])), "bottom": c.get("bottom_line", [])[:3],
                 "created": p["created"], "approved": p["approved"], "published": p["published"], "url": p["url"], "target": p["target"],
-                "error": p["error"], "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn"))}), "chan": json.loads(p["chan"] or "{}")}
+                "error": p["error"], "grade": self._grades.get(int(p["id"])), "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn"))}), "chan": json.loads(p["chan"] or "{}")}
 
     def view(self):
         c = self.cfg()
@@ -2186,6 +2189,14 @@ class Blog:
                                  for i, x in enumerate(om["photos"], 1) if int(x["id"]) in have]
             out["own_ok"] = nv.get("own_ok")
         out["views"] = (self.stats.by_pid().get(p["id"]) or {}).get("views")
+        if nv:                       # 채점(v6.38): 그 분야에서 잘 읽히는 글을 만점으로 놓고 견준다(참고용)
+            cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
+            imgs = [b["img"] for b in nprev if b.get("img")]
+            own = sum(1 for f in imgs if "-own" in f)
+            cards = sum(1 for f in imgs if f.endswith(".png"))          # 직접 그린 표·카드는 png, 사진·삽화는 jpg
+            out["grade"] = self.grade.grade(nv.get("title") or p["title"], ntext, len(imgs), own, cards, len(nv.get("sections") or []), p["keyword"], cat,
+                                            tags=len(nv.get("tags") or []), faq=len(nv.get("faq") or []), place=bool(nv.get("place")))
+            self._grades[int(pid)] = out["grade"]["total"]
         out["eta"] = self.etas().get(p["id"])
         if p["status"] == "pending":
             out["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=int(self.cfg()["expire_h"])))

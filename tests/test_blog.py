@@ -891,3 +891,31 @@ def test_naver_cats_read_from_blog_are_known_and_shown(env):
     rt.db.x("INSERT INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)", (_now().strftime("%Y-%m-%d"), "1", "글", "생활 이슈", "", 3, 0, 0))
     names = {c["name"]: c for c in b.stats.view()["cats"]}
     assert names["생활 이슈"]["posts"] == 1 and names["맛집"]["posts"] == 0 and names["맛집"]["avg"] == 0
+
+
+def test_grade_uses_default_then_gathered_benchmark(env):
+    """v6.38 채점: 분야 글이 모자라면 기본 기준, 수집 글이 쌓이면 그 글들의 상위 값이 만점이 된다."""
+    rt, _ = env
+    b = rt.blog
+    text = "세종 가나동 양꼬치 세 곳을 견줍니다. " + "양꼬치 10꼬치는 15,000원이고 영업시간은 11시 30분부터입니다. 가나동 건물 2층에 있습니다. " * 30
+    g = b.grade.grade("세종 가나동 양꼬치 3곳 비교, 가격과 영업시간", text, imgs=6, own=0, cards=4, heads=6, kw="가나동 양꼬치", cat="food", tags=6, faq=3)
+    assert g["bench"]["src"] == "default" and 0 < g["total"] < 100 and len(g["items"]) == 9
+    it = {i["k"]: i for i in g["items"]}
+    assert it["own"]["pts"] == 0 and it["own"]["tip"] and it["imgs"]["want"] == 18 and it["title"]["pts"] >= 5
+    assert any("직접 찍은 사진" in t for t in g["tips"])
+    better = b.grade.grade("세종 가나동 양꼬치 3곳 비교, 가격과 영업시간", text, imgs=20, own=6, cards=4, heads=6, kw="가나동 양꼬치", cat="food", tags=6, faq=3, place=True)
+    assert better["total"] > g["total"]
+    # 정보 글은 직접 만든 표·카드를 본다
+    info = b.grade.grade("2027년 자동차세 연납 신청 기간", text, imgs=8, own=0, cards=3, heads=6, kw="자동차세 연납", cat="tax", tags=6, faq=3)
+    assert {i["k"]: i for i in info["items"]}["own"]["pts"] == 10 and info["bench"]["name"] == "지원금·생활 정보"
+    # 수집 글이 쌓이면 그 글들이 기준
+    rt.db.x("CREATE TABLE IF NOT EXISTS ga_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, cfg TEXT NOT NULL, sched TEXT NOT NULL, on_ INTEGER NOT NULL DEFAULT 1, cols TEXT, created TEXT NOT NULL, last_auto TEXT)")
+    rt.db.x("CREATE TABLE IF NOT EXISTS ga_rows(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, first_run INTEGER NOT NULL, last_run INTEGER NOT NULL, first_ts TEXT NOT NULL, last_ts TEXT NOT NULL, UNIQUE(job_id, key))")
+    jid = rt.db.x("INSERT INTO ga_jobs(name, kind, cfg, sched, created) VALUES('맛집', 'auto', ?, '{}', '2026-12-08')", (json.dumps({"sector": "food"}),))
+    for i in range(20):
+        d = {"title": f"가나동 맛집 {i} 솔직 후기", "link": f"https://blog.naver.com/a/{i}", "store": "가나", "body": ("가나 식당은 9,000원이고 12시에 엽니다. 맛있게 먹었어요. " * (20 + i * 4)),
+             "imgs": [], "st": {"img": 10 + i, "h": 3, "like": i, "cmt": 0}}
+        rt.db.x("INSERT INTO ga_rows(job_id, key, data, first_run, last_run, first_ts, last_ts) VALUES(?,?,?,1,1,'t','t')", (jid, str(i), json.dumps(d, ensure_ascii=False)))
+    b.grade._bench.clear()
+    g2 = b.grade.grade("세종 가나동 양꼬치 3곳 비교, 가격과 영업시간", text, imgs=6, own=0, cards=4, heads=6, kw="가나동 양꼬치", cat="food")
+    assert g2["bench"]["src"] == "gathered" and "상위" in g2["bench"]["note"] and {i["k"]: i for i in g2["items"]}["imgs"]["want"] >= 24

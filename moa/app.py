@@ -1756,6 +1756,20 @@ def create_app(rt, updater=None):
     def blog_memo_del(mid):
         return _blog(rt.blog.own.memo_del, mid)
 
+    @app.post("/api/blog/usage")
+    def blog_usage_add():
+        d = body()
+        return _blog(rt.blog.own.usage.add, d.get("name"), d.get("kind"), d.get("words"), d.get("months"), d.get("good"), d.get("bad"), bool(d.get("amounts")))
+
+    @app.post("/api/blog/usage/preview")
+    def blog_usage_preview():
+        d = body()
+        return _blog(rt.blog.own.usage.preview, d.get("words"), d.get("months"))
+
+    @app.delete("/api/blog/usage/<int:uid>")
+    def blog_usage_del(uid):
+        return _blog(rt.blog.own.usage.delete, uid)
+
     @app.post("/api/blog/cmp")
     def blog_cmp_add():
         d = body()

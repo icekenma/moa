@@ -98,7 +98,7 @@ DEFAULTS = {
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
     "own_day": 2,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
     "own_score": 88,            # 내 자료 글감 점수(높을수록 그날 먼저 쓴다)
-    "own_recipe": True, "own_diary": True, "own_gear": True, "own_memo": True, "own_compare": True,
+    "own_recipe": True, "own_diary": True, "own_gear": True, "own_memo": True, "own_compare": True, "own_usage": True,
     "follow_text": "", "follow_url": "",      # 글 끝에 붙는 한 줄(다른 채널로 이어지는 통로, v6.23). 비어 있으면 안 붙는다
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
@@ -361,7 +361,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -1339,6 +1339,7 @@ class Blog:
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
+        chart = (self.own.meta(p["issue_id"]) or {}).get("chart")         # 내 기록 사용기의 그래프 자료(글감을 올릴 때 셈한 값)
         table = safe("표", lambda: BC.table(pre + "-table.png", "한눈에 보기", rows or []))      # 원본 글의 핵심 표(출처 대조를 거친 값)
         if not table:                            # 표 카드가 있으면 체크리스트는 글로 둔다(검색에 잡히는 글자를 남기고, 같은 모양 카드가 겹치지 않게)
             check = safe("체크리스트", lambda: BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or []))
@@ -1346,7 +1347,8 @@ class Blog:
         extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
-                 "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or ""))}
+                 "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or "")),
+                 "chart": safe("내 기록 그래프", lambda: BC.bars(pre + "-usage.png", **chart)) if chart else None}
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 
     def art_files(self, pid):
@@ -1601,7 +1603,7 @@ class Blog:
         if self.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],)):
             return False
         om = self.own.meta(p["issue_id"])
-        return not (om and (om["photos"] or om["kind"] == "compare"))      # 실제 가게 이름이 나오는 비교 정리 글은 사람이 보고 승인한다
+        return not (om and (om["photos"] or om["kind"] in ("compare", "usage")))      # 실제 가게 이름이 나오는 비교 정리 글, 내 소비 기록이 든 사용기 글은 사람이 보고 승인한다
 
     def approve_bulk(self):
         """승인 대기 가운데 검수를 통과한 글을 한 번에 승인한다(사람이 누른 것). 걸린 점이 있는 글은 남긴다."""

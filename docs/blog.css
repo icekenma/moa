@@ -470,3 +470,12 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-qlist{display:flex;flex-direction:column;gap:10px}
 .bl-tools{display:flex;gap:8px;flex-wrap:wrap;padding:2px 0 6px}
 .bl-btn.soft{background:transparent;border-color:var(--line);color:var(--ink);min-height:40px;font-size:13px}
+
+/* v6.37 내 기록 사용기 */
+.bl-use-row{display:grid;grid-template-columns:1fr 96px;gap:8px}
+.bl-use .bl-btn{align-self:flex-start}
+.bl-use-pv{display:flex;gap:8px;align-items:baseline;margin:0;padding:9px 12px;border-radius:12px;background:var(--bl-teal-s);font-size:12.5px;line-height:1.45}
+.bl-use-pv b{flex:none;color:var(--bl-teal);font-weight:800}
+.bl-use-pv.no{background:var(--bl-warn-s)}
+.bl-use-pv.no b{color:var(--bl-warn)}
+.bl-use .bl-paste{min-height:0}

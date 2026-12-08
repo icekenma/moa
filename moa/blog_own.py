@@ -17,9 +17,11 @@ import os
 import re
 import urllib.request
 
+from .blog_usage import KINDS as USAGE_KINDS, Usage
+
 SOURCE = "내 자료"
-KINDS = ("memo", "compare", "diary", "recipe", "gear")
-KIND_NAME = {"memo": "내 메모", "compare": "비교 정리", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+KINDS = ("memo", "usage", "compare", "diary", "recipe", "gear")
+KIND_NAME = {"memo": "내 메모", "usage": "내 기록 사용기", "compare": "비교 정리", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
 PERSON = re.compile(r"사람|인물|얼굴|셀카|친구|가족|아이|아기|여자|남자|커플|우리|일행|부모|엄마|아빠|동료|손님")   # 사진 메모·제목에 이런 말이 있으면 기본으로 뺀다
 GENERIC_SRC = "많이 해 먹는 집밥"                 # 처음부터 들어 있던 일반 레시피(직접 넣은 것보다 뒤에 쓴다)
 
@@ -28,6 +30,7 @@ class Own:
     def __init__(self, blog):
         self.b = blog
         self.fetch_img = self._fetch_img          # 시험에서 바꿔 끼운다
+        self.usage = Usage(blog)                  # 내 기록으로 쓰는 사용기(v6.37)
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_cmp(id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, what TEXT NOT NULL, shops TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL)")
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_memo(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
 
@@ -179,7 +182,7 @@ class Own:
         return out
 
     def candidates(self, kind):
-        return {"memo": self.memos, "compare": self.compares, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
+        return {"memo": self.memos, "usage": self.usage.candidates, "compare": self.compares, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
 
     # ---------- 글감 넣기 ----------
     def _used(self):
@@ -206,7 +209,7 @@ class Own:
         added = []
         for i in range(want):
             rest = ["recipe", "gear"] if (total + i) % 2 == 0 else ["gear", "recipe"]      # 새 사진 일기가 있으면 그것부터, 나머지는 번갈아
-            order = [x for x in ["memo", "compare", "diary"] + rest if x in kinds]      # 직접 적은 메모·비교 글감이 가장 먼저
+            order = [x for x in ["memo", "usage", "compare", "diary"] + rest if x in kinds]      # 직접 적은 메모·비교 글감이 가장 먼저
             k = next((x for x in order if pool.get(x)), None)
             if not k:
                 break
@@ -215,7 +218,7 @@ class Own:
                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (SOURCE, x["title"], "own:" + x["key"], x["material"][:6000], "", "[]", norm_key(x["title"]), None, _iso(), "accepted",
                          KIND_NAME[x["kind"]], x["category"], x["angle"], x["keyword"], x["title"], int(c["own_score"]),
-                         json.dumps({"own": {"kind": x["kind"], "photos": x["photos"]}}, ensure_ascii=False)))
+                         json.dumps({"own": {"kind": x["kind"], "photos": x["photos"], "chart": x.get("chart")}}, ensure_ascii=False)))
             added.append(x["title"])
         left = {k: len(v) for k, v in pool.items()}
         st = {"at": _iso(), "left": left, "added": added, "errors": errs}
@@ -227,7 +230,7 @@ class Own:
         rows = self.b.db.q("SELECT id, title, reason, status, fetched FROM bl_issues WHERE source=? ORDER BY id DESC LIMIT 6", (SOURCE,))
         st = self.b.db.get_setting("blog_own_stat") or {}
         return {"on": bool(c["own_on"]), "day": c["own_day"], "kinds": {k: bool(c["own_" + k]) for k in KINDS}, "left": st.get("left") or {}, "at": st.get("at"),
-                "errors": st.get("errors") or [], "memos": self.memo_list(), "cmps": self.cmp_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
+                "errors": st.get("errors") or [], "memos": self.memo_list(), "usages": self.usage.list(self._used()), "usage_kinds": list(USAGE_KINDS.items()), "cmps": self.cmp_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
 
     # ---------- 글에 붙는 것 ----------
     def meta(self, issue_id):
@@ -239,7 +242,7 @@ class Own:
             o = (json.loads(r["triage"] or "{}") or {}).get("own") or {}
         except ValueError:
             o = {}
-        return {"kind": o.get("kind") or "recipe", "photos": o.get("photos") or [], "material": r["summary"] or ""}
+        return {"kind": o.get("kind") or "recipe", "photos": o.get("photos") or [], "material": r["summary"] or "", "chart": o.get("chart")}
 
     def dropped(self, nv, photos):
         """글에 넣지 않을 사진 번호. 사람이 확정했으면 그 선택, 아니면 메모에 사람을 가리키는 말이 있는 사진."""

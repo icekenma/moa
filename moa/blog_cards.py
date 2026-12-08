@@ -206,6 +206,42 @@ def key3(path, title, items):
     return path
 
 
+def bars(path, title, labels, values, unit=""):
+    """내 기록 그래프 카드(v6.37): 달마다 막대. 값은 가계부를 달마다 합친 것이고, 막대 위에 값을 적는다."""
+    F = _fonts()
+    pairs = [(str(a), max(0, float(b or 0))) for a, b in zip(labels or [], values or [])][:12]
+    if not F or len(pairs) < 2 or not any(v for _, v in pairs):
+        return None
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (W, H), CARD["paper"])
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, W, 108], fill=CARD["head"])
+    d.text((PAD, 30), _plain(title)[:28], font=F(44, True), fill=INK)
+    top, base = 170, H - 92
+    n, gap = len(pairs), 18
+    bw = (W - PAD * 2 - gap * (n - 1)) / n
+    mx = max(v for _, v in pairs)
+    fv, fl = F(24 if n > 8 else 28, True), F(26)
+    d.line([PAD - 8, base, W - PAD + 8, base], fill="#9FB8B4", width=3)
+
+    def val(v):
+        if unit == "원":
+            return (f"{v / 10000:.2f}".rstrip("0").rstrip(".") + "만") if v >= 10000 else f"{int(v):,}"
+        return f"{int(v)}{unit}"
+    for i, (lab, v) in enumerate(pairs):
+        x = PAD + i * (bw + gap)
+        h = 0 if not mx else (base - top - 40) * v / mx
+        if v:
+            d.rounded_rectangle([x, base - h, x + bw, base], radius=min(14, int(bw / 3)), fill=CARD["head"] if v == mx else CARD["acc"])
+            t = val(v)
+            tw = d.textlength(t, font=fv)
+            d.text((x + (bw - tw) / 2, base - h - 36), t, font=fv, fill="#0E3B43")
+        lw = d.textlength(lab, font=fl)
+        d.text((x + (bw - lw) / 2, base + 16), lab, font=fl, fill="#17313A")
+    im.save(path, "PNG", optimize=True)
+    return path
+
+
 def oneline(path, text):
     """핵심 한 줄 정리 카드."""
     F = _fonts()

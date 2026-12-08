@@ -216,6 +216,8 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])] + [_NV_GAP], [plain(x) for x in n.get("intro", [])])
     if table:
         out.append({"img": table})
+    if extra.get("chart"):                       # 내 기록 사용기: 가계부를 달마다 합친 그래프(사진 대신 증거)
+        out.append({"img": extra["chart"]})
     secs = hl_sections(n)
     mid = {1: extra.get("key3"), 2: extra.get("compare")}        # 첫 구역 뒤에 핵심 3가지, 둘째 구역 뒤에 비교 표
     if extra.get("flow") and len(secs) > 1:      # 흐름도는 셋째 구역 뒤(구역이 적으면 마지막 구역 앞, 비어 있는 자리)

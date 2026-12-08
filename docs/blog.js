@@ -470,6 +470,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const egoSt = (k.ego || {}).ready ? ["준비됨", "done"] : (k.ego || {}).ready == null ? ["확인 중", "wait"] : ["꺼져 있음", "bad"];
     const items = [
       { k: "memo", tab: "write", g: "글감 넣기", title: "내 메모", sum: wait(o.memos) ? `글감 대기 ${wait(o.memos)}건` : "직접 해 본 일을 적으면 글이 돼요", st: wait(o.memos) ? [`${wait(o.memos)}`, "go"] : null, html: memoBox(v) },
+      { k: "usage", tab: "write", g: "글감 넣기", title: "내 기록 사용기", sum: wait(o.usages) ? `글감 대기 ${wait(o.usages)}건` : "가계부 숫자로 쓰는 실사용기, 사진이 필요 없어요", st: wait(o.usages) ? [`${wait(o.usages)}`, "go"] : null, html: usageBox(v) },
       { k: "cmp", tab: "write", g: "글감 넣기", title: "비교 정리 글감", sum: wait(o.cmps) ? `글감 대기 ${wait(o.cmps)}건` : "지역·업종으로 가게를 견주는 글", st: wait(o.cmps) ? [`${wait(o.cmps)}`, "go"] : null, html: cmpBox(v) },
       { k: "own", tab: "write", g: "글감 넣기", title: "레시피·사진 글감", sum: c.own_on ? `하루 ${c.own_day}건${left ? ` · 남은 글감 ${left}` : ""}` : "쉬는 중", st: c.own_on ? ["켜짐", "done"] : ["꺼짐", "wait"], html: ownSet(v) },
       { k: "auto", tab: "write", g: "자동화와 기준", title: "자동 글쓰기", sum: `매일 ${a.times} · 오늘 글 ${a.wrote}/${a.posts}`, st: a.on ? ["켜짐", "done"] : ["쉼", "wait"], html: autoCard(v) },
@@ -539,6 +540,30 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         </div>
         <label class="bl-sw"><input type="checkbox" data-cfg="own_memo" ${c.own_memo ? "checked" : ""}><span>메모를 글감으로 올리기</span></label></section>`;
   }
+  // ---------- 내 기록 사용기(v6.37): 가계부 숫자가 '실제로 써 봤다'는 근거, 그래프가 사진을 대신한다 ----------
+  function usageBox(v) {
+    const us = v.own.usages || [], c = v.cfg, K = v.own.usage_kinds || [], pv = B.usagePv;
+    return `<section class="bl-card bl-own"><h2>내 기록 사용기</h2>
+        <div class="bl-memo bl-use"><p class="bl-sub">카드·통신·구독·생활비처럼 가계부에 기록이 쌓인 것은 그 숫자가 '써 봤다'는 근거예요. 달마다 합친 그래프가 사진 대신 들어가요.</p>
+          <div class="bl-cmp-row">
+            <input class="bl-in" id="blUseN" maxlength="40" placeholder="이름 (예: 알뜰폰 요금제)" aria-label="사용기 대상 이름">
+            <select class="bl-in" id="blUseK" aria-label="갈래">${K.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("")}</select>
+          </div>
+          <div class="bl-use-row">
+            <input class="bl-in" id="blUseW" maxlength="100" placeholder="가계부에서 찾을 낱말, 쉼표로 (예: 통신비, 요금)" aria-label="가계부에서 찾을 낱말">
+            <select class="bl-in" id="blUseM" aria-label="기간"><option value="3">3개월</option><option value="6" selected>6개월</option><option value="12">12개월</option></select>
+          </div>
+          <button type="button" class="bl-btn" data-usepv>가계부에서 찾아보기</button>
+          ${pv ? `<p class="bl-use-pv${pv.ok ? "" : " no"}"><b>${pv.ok ? "찾았어요" : "모자라요"}</b><span>${esc(pv.msg)}</span></p>` : ""}
+          <textarea class="bl-paste" id="blUseG" rows="2" maxlength="400" placeholder="써 보고 좋았던 점 (한두 줄, 적은 것만 글에 써요)" aria-label="좋았던 점"></textarea>
+          <textarea class="bl-paste" id="blUseB" rows="2" maxlength="400" placeholder="써 보고 아쉬웠던 점 (선택)" aria-label="아쉬웠던 점"></textarea>
+          <label class="bl-sw"><input type="checkbox" id="blUseA"><span>금액도 공개하기 <small>끄면 이용 횟수와 늘고 준 비율만 써요. 그래프도 횟수로 그려요</small></span></label>
+          <button type="button" class="bl-btn main" data-useadd>사용기 글감 저장</button>
+          <p class="bl-sub">글에는 달마다 합친 숫자만 나가요. 낱낱의 내역·가게 이름·메모·날짜는 나가지 않아요. 지난달까지 2개월·3건 이상 기록이 있어야 하고, 이 글은 자동 승인되지 않아요.</p>
+          ${us.length ? `<ul class="bl-own-list">${us.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.name)} · ${esc(m.kind_name)} · ${m.months}개월${m.amounts ? " · 금액 공개" : ""}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-usedel="${m.id}" aria-label="사용기 글감 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
+        </div>
+        <label class="bl-sw"><input type="checkbox" data-cfg="own_usage" ${c.own_usage ? "checked" : ""}><span>사용기 글감을 올리기</span></label></section>`;
+  }
   function cmpBox(v) {
     const cmps = v.own.cmps || [], c = v.cfg;
     return `<section class="bl-card bl-own"><h2>비교 정리 글감</h2>
@@ -556,7 +581,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <label class="bl-sw"><input type="checkbox" data-cfg="own_compare" ${c.own_compare ? "checked" : ""}><span>비교 글감을 올리기</span></label></section>`;
   }
   function ownSet(v) {
-    const o = v.own, c = v.cfg, names = { memo: "내 메모", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const o = v.own, c = v.cfg, names = { memo: "내 메모", usage: "내 기록 사용기", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
     const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
     const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
     const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
@@ -805,6 +830,21 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (r) toast(r.state === "login" ? "네이버 로그인이 필요해요. 노트북 Ego Lite에서 로그인한 뒤 다시 눌러 주세요" : `카테고리 ${(r.nos || []).length}개의 번호를 읽었어요`, r.state === "login");
       return;
     }
+    if ((b = t("[data-usepv]"))) {
+      B.usagePv = await run(() => api("POST", "/api/blog/usage/preview", { words: $("#blUseW").value, months: $("#blUseM").value })).catch(() => null);
+      const keep = { n: $("#blUseN").value, k: $("#blUseK").value, w: $("#blUseW").value, m: $("#blUseM").value, g: $("#blUseG").value, b: $("#blUseB").value, a: $("#blUseA").checked };
+      await draw();
+      [["#blUseN", keep.n], ["#blUseK", keep.k], ["#blUseW", keep.w], ["#blUseM", keep.m], ["#blUseG", keep.g], ["#blUseB", keep.b]].forEach(([q, val]) => { const el = $(q); if (el) el.value = val; });
+      if ($("#blUseA")) $("#blUseA").checked = keep.a;
+      return;
+    }
+    if ((b = t("[data-useadd]"))) {
+      const r = await act(() => api("POST", "/api/blog/usage", { name: $("#blUseN").value, kind: $("#blUseK").value, words: $("#blUseW").value, months: $("#blUseM").value,
+        good: $("#blUseG").value, bad: $("#blUseB").value, amounts: $("#blUseA").checked }), null, true).catch(() => null);
+      if (r) { B.usagePv = null; toast(r.msg); }
+      return;
+    }
+    if ((b = t("[data-usedel]"))) { if (confirm("이 사용기 글감을 지울까요?")) await act(() => api("DELETE", `/api/blog/usage/${b.dataset.usedel}`), "지웠어요", true).catch(() => {}); return; }
     if ((b = t("[data-cmpadd]"))) {
       const r = await act(() => api("POST", "/api/blog/cmp", { area: $("#blCmpA").value, what: $("#blCmpW").value, shops: $("#blCmpS").value, note: $("#blCmpN").value }), null, true).catch(() => null);
       if (r) toast(r.msg);

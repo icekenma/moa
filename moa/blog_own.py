@@ -54,6 +54,7 @@ class Own:
 
     # ---------- 비교 정리 글감(v6.24): 지역 + 업종(+ 가게 이름). 방문 후기가 아니라 공개 정보를 모아 견주는 글 ----------
     def cmp_list(self):
+        self.b.db.x("UPDATE bl_issues SET category='food' WHERE source=? AND link LIKE 'own:compare:%' AND category='consumer'", (SOURCE,))      # v6.24에 올린 글감을 맛집 갈래로
         used = self._used()
         return [dict(r, shops=json.loads(r["shops"] or "[]"), used=f"own:compare:{r['id']}" in used) for r in self.b.db.q("SELECT * FROM bl_cmp ORDER BY id DESC LIMIT 60")]
 
@@ -74,7 +75,6 @@ class Own:
         return {"ok": True}
 
     def compares(self):
-        self.b.db.x("UPDATE bl_issues SET category='food' WHERE source=? AND link LIKE 'own:compare:%' AND category='consumer'", (SOURCE,))      # v6.24에 올린 글감을 맛집 갈래로
         out = []
         for r in self.b.db.q("SELECT * FROM bl_cmp ORDER BY id"):
             names = json.loads(r["shops"] or "[]")

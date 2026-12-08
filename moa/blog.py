@@ -32,6 +32,7 @@ from . import blog_prompts as PR
 from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
+from .blog_log import Log
 from .blog_stats import Stats
 from .blog_supply import Supply
 from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
@@ -95,6 +96,8 @@ DEFAULTS = {
     "naver_first": True,        # 승인하면 네이버에 먼저 올리고, 블로그스팟은 그 뒤에(v6.22, 사용자 결정: 네이버 글이 원본)
     "blog_after_min": 180,      # 네이버에 올라간 뒤 이만큼 지나서 블로그스팟에 올린다
     "auto_approve": False,      # 검수를 통과한 글을 사람 승인 없이 승인한다(v6.19, 사용자 요청으로 넣은 선택 기능. 기본 꺼짐)
+    "grade_gate": True,            # 채점이 믿을 만해지면(글 20편·상관 0.4) 기준 아래 글을 한 번에·자동 승인에서 빼고 보강을 요청한다. 그 전에는 아무 영향 없음
+    "grade_min": 60,               # 그 기준 점수
     "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
     "own_day": 2,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
@@ -104,7 +107,7 @@ DEFAULTS = {
     "chat_url": "",             # 요청문을 붙여 넣을 고정 대화방 주소(비우면 새 대화). 개인 주소라 서버 DB에만
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
-CAPS = {"pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 20), "gap_min": (20, 240), "expire_h": (6, 72),
+CAPS = {"grade_min": (30, 90), "pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 20), "gap_min": (20, 240), "expire_h": (6, 72),
         "naver_cap": (1, 20), "naver_gap_min": (20, 240),
         "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3),
         "own_day": (0, 3), "own_score": (50, 99), "blog_after_min": (0, 2880)}
@@ -316,6 +319,7 @@ class Blog:
         self.grade = Grade(self)
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
+        self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
         self.supply = Supply(self)                # 글감 지키기: 모자라면 다시 모으고 기준을 단계적으로 낮춘다(v6.36)
         self._ego_checking = False
         db = self.db
@@ -333,6 +337,26 @@ class Blog:
         self._last_tick = 0.0
 
     # ---------- 설정·비밀값 ----------
+    def grade_bg(self):
+        import threading
+        if getattr(self, "_grade_t", None) and self._grade_t.is_alive():
+            return False
+
+        def run():
+            for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' AND naver IS NOT NULL AND id NOT IN (SELECT pid FROM bl_grade) ORDER BY id DESC LIMIT 2"):
+                try:
+                    self.detail(r["id"])
+                except Exception:
+                    continue
+            if self.db.one("SELECT day FROM bl_nstat LIMIT 1"):
+                self.grade.daily()
+        if not self.db.one("SELECT id FROM bl_posts WHERE status='pending' AND naver IS NOT NULL AND id NOT IN (SELECT pid FROM bl_grade) LIMIT 1") \
+                and str((self.db.get_setting("blog_grade_model") or {}).get("at") or "")[:10] == _now().strftime("%Y-%m-%d"):
+            return False
+        self._grade_t = threading.Thread(target=run, daemon=True)
+        self._grade_t.start()
+        return True
+
     def stats_pull_bg(self):
         """조회수 읽기를 뒤에서 돌린다(Ego Lite를 쓸 수 있어 화면이 기다리지 않게)."""
         def work():
@@ -364,7 +388,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "grade_gate", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -1605,6 +1629,8 @@ class Blog:
             return False
         if self.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],)):
             return False
+        if self.grade.gate(p["id"]) is not None:          # 채점이 믿을 만해진 뒤, 기준 점수 아래인 글은 사람이 보고 승인한다(v6.40)
+            return False
         om = self.own.meta(p["issue_id"])
         return not (om and (om["photos"] or om["kind"] in ("compare", "usage")))      # 실제 가게 이름이 나오는 비교 정리 글, 내 소비 기록이 든 사용기 글은 사람이 보고 승인한다
 
@@ -2037,6 +2063,10 @@ class Blog:
             self._nudges()
         except Exception as e:
             self.db.log("system", "error", f"블로그 미리 알림 실패: {e}", _iso())
+        try:                                          # 채점: 승인 대기 글을 미리 채점해 두고, 하루 한 번 내 글 조회수로 배점을 맞춘다
+            self.grade_bg()
+        except Exception:
+            pass
         try:
             if self.stats.due():                  # 네이버 조회수: 하루 몇 번만 읽어 적어 둔다
                 self.stats_pull_bg()
@@ -2197,6 +2227,10 @@ class Blog:
             out["grade"] = self.grade.grade(nv.get("title") or p["title"], ntext, len(imgs), own, cards, len(nv.get("sections") or []), p["keyword"], cat,
                                             tags=len(nv.get("tags") or []), faq=len(nv.get("faq") or []), place=bool(nv.get("place")))
             self._grades[int(pid)] = out["grade"]["total"]
+            self.grade.save(pid, cat, out["grade"])
+            out["grade"]["gate"] = self.grade.gate(pid)          # 믿을 만해진 뒤 기준 아래면 그 점수(한 번에·자동 승인에서 빠진다)
+            if p["status"] == "pending":
+                self.grade.fix_due(pid, out["grade"])
         out["eta"] = self.etas().get(p["id"])
         if p["status"] == "pending":
             out["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=int(self.cfg()["expire_h"])))

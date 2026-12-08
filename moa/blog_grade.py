@@ -6,12 +6,25 @@
   분야에 읽어 둔 글이 MIN_N편이 안 되면 미리 정해 둔 기본 기준(DEFAULT)을 쓴다.
 - 만점 값: 분량·그림 수·소제목 수·구체 숫자는 기준 글들의 상위 25% 값(p75), 제목 길이·문장 길이·핵심어 빈도는 가운데 값.
 - 수집 글의 본문·사진은 읽기만 하고 숫자(길이·개수)만 낸다. 문장이나 사진을 블로그 글로 옮기지 않는다.
-- AI API를 쓰지 않는다. 채점은 발행·승인에 영향을 주지 않는다(참고용).
+- AI API를 쓰지 않는다.
+- 스스로 맞추기(v6.40, 사용자 요청 "발행한 글 조회수를 보면서 채점 기준을 고치고, 믿을 만해지면 승인·발행에도 영향"):
+  · 하루 한 번, 네이버에 올린 지 AGE_D일 지난 내 글의 '올린 뒤 AGE_D일 조회수'와 항목별 점수를 견준다(순위 상관).
+  · 조회수와 같이 움직인 항목은 배점을 올리고 거꾸로 움직인 항목은 내린다(LEARN_N편부터, 글이 많을수록 크게, 합은 늘 100점).
+  · 글이 TRUST_N편 이상이고 점수와 조회수의 순위 상관이 TRUST_RHO 이상이면 '믿을 만함'. 그때부터만(설정 grade_gate가 켜져 있으면)
+    기준 점수(grade_min) 아래 글을 한 번에·자동 승인에서 빼고 글 보강을 한 번 요청한다. 사람이 직접 누르는 승인은 막지 않는다.
+  · 채점이 승인을 '더 쉽게' 만드는 길은 두지 않는다(막는 쪽으로만 쓴다).
 """
 import json
 import re
 from statistics import median
 
+AGE_D = 3                 # 올린 뒤 며칠째 조회수로 견주나
+LEARN_N = 10              # 이만큼 쌓이면 배점을 고치기 시작한다
+TRUST_N = 20              # 이만큼 쌓이고
+TRUST_RHO = 0.4           # 점수와 조회수의 순위 상관이 이만큼이면 믿을 만하다고 본다
+BASE_W = {"chars": 15, "imgs": 20, "own": 10, "facts": 15, "heads": 10, "title": 10, "kw": 10, "sent": 5, "extra": 5}
+TEXT_KEYS = ("chars", "facts", "heads", "title", "kw", "sent")      # 글을 다시 쓰면 나아질 수 있는 항목(사진은 다시 써도 안 늘어난다)
+MODEL_KEY = "blog_grade_model"
 MIN_N = 8                 # 분야에 읽어 둔 글이 이만큼은 있어야 수집 글로 기준을 잡는다
 TOP_SHARE = 0.3           # 공감·댓글 상위 몇 %를 '잘 나오는 글'로 보나
 SECT_OF = {"tax": "money", "welfare": "money", "policy": "money", "finance": "money", "telecom": "money", "housing": "estate", "tech": "tech", "consumer": "tech",
@@ -35,6 +48,29 @@ def _p(vals, q):
     return v[lo] + (v[hi] - v[lo]) * (i - lo)
 
 
+def spearman(xs, ys):
+    """순위 상관(-1~1). 값이 모두 같으면 0."""
+    n = len(xs)
+    if n < 3:
+        return 0.0
+
+    def rank(v):
+        order = sorted(range(n), key=lambda i: v[i])
+        r, i = [0.0] * n, 0
+        while i < n:
+            j = i
+            while j + 1 < n and v[order[j + 1]] == v[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                r[order[k]] = (i + j) / 2 + 1
+            i = j + 1
+        return r
+    rx, ry = rank(xs), rank(ys)
+    mx, my = sum(rx) / n, sum(ry) / n
+    sx, sy = sum((a - mx) ** 2 for a in rx) ** 0.5, sum((b - my) ** 2 for b in ry) ** 0.5
+    return round(sum((a - mx) * (b - my) for a, b in zip(rx, ry)) / (sx * sy), 3) if sx and sy else 0.0
+
+
 def kw_tokens(kw):
     return [t for t in re.split(r"[\s,·/]+", str(kw or "")) if len(t) >= 2][:4]
 
@@ -56,6 +92,116 @@ class Grade:
     def __init__(self, blog):
         self.b = blog
         self._bench = {}                  # 분야 → (만든 시각, 기준)
+        self._busy = False
+        blog.db.x("CREATE TABLE IF NOT EXISTS bl_grade(pid INTEGER PRIMARY KEY, at TEXT NOT NULL, cat TEXT NOT NULL DEFAULT '', total REAL NOT NULL, items TEXT NOT NULL, fixed INTEGER NOT NULL DEFAULT 0)")
+
+    # ---------- 적어 두기·스스로 맞추기 ----------
+    def save(self, pid, cat, g):
+        from .blog import _iso
+        items = json.dumps({i["k"]: [i["pts"], i["max"]] for i in g["items"]})
+        if self.b.db.one("SELECT pid FROM bl_grade WHERE pid=?", (int(pid),)):
+            self.b.db.x("UPDATE bl_grade SET at=?, cat=?, total=?, items=? WHERE pid=?", (_iso(), cat, g["total"], items, int(pid)))
+        else:
+            self.b.db.x("INSERT INTO bl_grade(pid, at, cat, total, items) VALUES(?,?,?,?,?)", (int(pid), _iso(), cat, g["total"], items))
+
+    def stored(self, pid):
+        return self.b.db.one("SELECT * FROM bl_grade WHERE pid=?", (int(pid),))
+
+    def model(self):
+        m = self.b.db.get_setting(MODEL_KEY) or {}
+        return {"n": int(m.get("n") or 0), "need": TRUST_N, "rho": m.get("rho"), "trust": bool(m.get("trust")), "w": m.get("w") or dict(BASE_W),
+                "learned": int(m.get("n") or 0) >= LEARN_N, "at": m.get("at"), "young": int(m.get("young") or 0), "item": m.get("item") or {}}
+
+    def weights(self):
+        m = self.model()
+        return m["w"] if m["learned"] else dict(BASE_W)
+
+    def _samples(self):
+        """네이버에 올린 지 AGE_D일 지난 내 글: (글 번호, 항목 비율, 올린 뒤 AGE_D일 조회수). 아직 어린 글 수도 함께."""
+        from datetime import date, timedelta
+        out, young = [], 0
+        for p in self.b.db.q("SELECT id, naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'"):
+            try:
+                nv = json.loads(p["naver"] or "null") or {}
+                day0 = date.fromisoformat(str(nv.get("posted") or "")[:10])
+            except ValueError:
+                continue
+            m = re.search(r"(\d{9,})", str(nv.get("url") or ""))
+            if not m:
+                continue
+            cut = (day0 + timedelta(days=AGE_D)).isoformat()
+            r = self.b.db.one("SELECT views FROM bl_nstat WHERE log_no=? AND day>=? ORDER BY day LIMIT 1", (m.group(1), cut))
+            if not r:
+                young += 1
+                continue
+            g = self.stored(p["id"])
+            if not g:
+                continue
+            try:
+                it = json.loads(g["items"])
+            except ValueError:
+                continue
+            out.append((p["id"], {k: (v[0] / v[1] if v[1] else 0.0) for k, v in it.items()}, int(r["views"] or 0)))
+        return out, young
+
+    def calibrate(self):
+        """내 글의 조회수로 배점을 고치고, 믿을 만한지 적어 둔다."""
+        from .blog import _iso
+        rows, young = self._samples()
+        n, views = len(rows), [v for _, _, v in rows]
+        item = {k: spearman([r.get(k, 0.0) for _, r, _ in rows], views) for k in BASE_W} if n >= 3 else {}
+        w = dict(BASE_W)
+        if n >= LEARN_N:
+            conf = min(1.0, n / 40)
+            raw = {k: BASE_W[k] * (1 + conf * max(-0.6, min(0.6, item.get(k, 0.0)))) for k in BASE_W}
+            tot = sum(raw.values())
+            w = {k: round(v * 100 / tot, 1) for k, v in raw.items()}
+        total = [sum(r.get(k, 0.0) * w[k] for k in w) for _, r, _ in rows]
+        rho = spearman(total, views) if n >= 3 else None
+        m = {"at": _iso(), "n": n, "young": young, "rho": rho, "item": item, "w": w, "trust": bool(n >= TRUST_N and rho is not None and rho >= TRUST_RHO)}
+        self.b.db.set_setting(MODEL_KEY, m)
+        return m
+
+    def daily(self):
+        """하루 한 번: 채점이 없는 발행 글을 몇 편 채점해 두고(글 화면을 만드는 것과 같은 길) 배점을 다시 맞춘다."""
+        from .blog import _now
+        if self._busy or str((self.b.db.get_setting(MODEL_KEY) or {}).get("at") or "")[:10] == _now().strftime("%Y-%m-%d"):
+            return False
+        self._busy = True
+        try:
+            todo = [p["id"] for p in self.b.db.q("SELECT id FROM bl_posts WHERE naver LIKE '%\"posted\"%' AND id NOT IN (SELECT pid FROM bl_grade) ORDER BY id DESC LIMIT 8")]
+            for pid in todo:
+                try:
+                    self.b.detail(pid)
+                except Exception:
+                    continue
+            self.calibrate()
+        finally:
+            self._busy = False
+        return True
+
+    def gate(self, pid):
+        """믿을 만해진 뒤, 기준 점수 아래인 글이면 그 점수를 돌려준다(한 번에·자동 승인에서 빼는 데 쓴다). 아니면 None."""
+        c = self.b.cfg()
+        if not c.get("grade_gate") or not self.model()["trust"]:
+            return None
+        g = self.stored(pid)
+        return g["total"] if g and g["total"] < int(c.get("grade_min") or 60) else None
+
+    def fix_due(self, pid, g):
+        """기준 아래인 승인 대기 글에 글 보강을 한 번 요청한다(다시 쓰면 나아질 항목이 모자랄 때만)."""
+        if self.gate(pid) is None:
+            return False
+        row = self.stored(pid)
+        tips = [i["tip"] for i in g["items"] if i["k"] in TEXT_KEYS and i["tip"]]
+        if not row or row["fixed"] or not tips:
+            return False
+        self.b.db.x("UPDATE bl_grade SET fixed=1 WHERE pid=?", (int(pid),))
+        try:
+            self.b.request_naver(pid, feedback="채점에서 모자란 점: " + " / ".join(tips[:4]))
+        except ValueError:
+            return False
+        return True
 
     # ---------- 만점 기준 ----------
     def _gathered(self, sect):
@@ -130,7 +276,10 @@ class Grade:
         review = bn["kind"] == "review"
         items = []
 
+        W = self.weights()
+
         def add(k, name, got, want, mx, ratio, tip, unit=""):
+            mx = W.get(k, mx)                    # 배점은 내 글 조회수로 맞춘 값(글이 모자라면 처음 값)
             pts = round(mx * max(0.0, min(1.0, ratio)), 1)
             items.append({"k": k, "name": name, "got": got, "want": want, "unit": unit, "pts": pts, "max": mx, "tip": tip if pts < mx * 0.8 else ""})
 
@@ -155,4 +304,6 @@ class Grade:
             "태그 5개 이상" + (", 가게 지도(장소)" if review and not place else "") + (", 자주 묻는 것" if not faq else "") + "을 채워 보세요", "점")
         total = round(sum(i["pts"] for i in items))
         tips = [i["tip"] for i in sorted(items, key=lambda i: i["pts"] - i["max"]) if i["tip"]][:3]
-        return {"total": total, "items": items, "tips": tips, "bench": {k: bn[k] for k in ("name", "src", "n", "note")}}
+        m = self.model()
+        return {"total": total, "items": items, "tips": tips, "bench": {k: bn[k] for k in ("name", "src", "n", "note")},
+                "model": {k: m[k] for k in ("n", "need", "rho", "trust", "learned", "young")}}

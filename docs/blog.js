@@ -8,13 +8,14 @@
     chan: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8"/>',
     guide: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6"/>',
     stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    log: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1.2"/><circle cx="4" cy="12" r="1.2"/><circle cx="4" cy="18" r="1.2"/>',
   };
   const svg = (p, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 
   addApp({
     id: "blog", name: "블로그", desc: "이슈 글 쓰기·발행", home: "#blog", secs: ["blog"],
     icon: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
-    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/stats", "통계", IC.stats]],
+    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/log", "로그", IC.log], ["blog/stats", "통계", IC.stats]],
     skin: { meta: "#0B2B30", vars: { "--deep": "#0B2B30", "--deep2": "#12404A", "--bg": "#E9EFEB", "--hl": "#D4F25C", "--solid": "#0B2B30",
       "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(155deg,#12404A 0%,#0B2B30 70%)", ink: "#FFFFFF", sub: "#BFD6D1", accent: "#D4F25C" },
@@ -247,12 +248,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   function gradeCard(g) {
     if (!g) return "";
     const tone = g.total >= 80 ? "hi" : g.total >= 60 ? "mid" : "lo", n = (v) => (typeof v === "number" ? v.toLocaleString("ko-KR") : v);
+    const m = g.model || { n: 0, need: 20 };
+    const trust = m.trust ? `내 글 ${m.n}편의 조회수와 점수가 같이 움직여요(맞는 정도 ${m.rho}). 기준 아래 글은 승인 전에 걸러요.`
+      : `네이버에 올린 지 3일 지난 내 글 ${m.n}/${m.need}편${m.young ? `(아직 3일 안 된 글 ${m.young}편)` : ""}${m.rho != null ? ` · 점수와 조회수가 맞는 정도 ${m.rho}` : ""}. ${m.learned ? "배점을 내 조회수에 맞춰 고치고 있어요. " : "10편부터 배점을 고쳐요. "}아직 승인에는 영향을 주지 않아요.`;
     return `<section class="bl-card bl-grade ${tone}"><h2>채점 <small>'${esc(g.bench.name)}' 분야에서 잘 읽히는 글이 100점</small></h2>
         <div class="bl-gr-top"><b class="bl-gr-n">${g.total}<small>점</small></b>
           ${g.tips.length ? `<ul class="bl-gr-tips">${g.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : `<p class="bl-sub">기준에 거의 닿았어요.</p>`}</div>
         <details class="bl-gr-more"><summary>항목별 점수</summary>
           <ul class="bl-gr-items">${g.items.map((i) => `<li><span>${esc(i.name)}</span><i style="--w:${Math.round(i.pts / i.max * 100)}"></i><em>${n(i.got)} / ${n(i.want)}${esc(i.unit)}</em><b>${i.pts}<small>/${i.max}</small></b></li>`).join("")}</ul>
-          <p class="bl-sub">가운데 숫자는 내 글 / 만점 기준이에요. ${esc(g.bench.note)}</p></details></section>`;
+          <p class="bl-sub">가운데 숫자는 내 글 / 만점 기준이에요. ${esc(g.bench.note)}</p></details>
+        <p class="bl-gr-trust ${m.trust ? "on" : ""}"><b>${m.trust ? "믿을 만함" : "기준을 맞추는 중"}</b> ${trust}</p>
+        ${g.gate != null ? `<p class="bl-err">기준 점수 아래라 한 번에·자동 승인에서 빠져요. 직접 승인은 할 수 있어요.</p>` : ""}</section>`;
   }
   function detail(p) {
     const [st, sc] = STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
@@ -464,12 +470,14 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>최소 점수(30~90)</span><input class="bl-in" name="min_score" type="number" min="30" max="90" value="${c.min_score}"></label>
           <label><span>블로그스팟 하루 발행 상한(1~20)</span><input class="bl-in" name="publish_cap" type="number" min="1" max="20" value="${c.publish_cap}"></label>
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="grade_gate" ${c.grade_gate ? "checked" : ""}><span>채점을 승인에 쓰기 <small>믿을 만해진 뒤에만. 기준 점수 아래 글은 한 번에·자동 승인에서 빼고 보강을 요청해요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="naver_first" ${c.naver_first ? "checked" : ""}><span>네이버에 먼저 올리기 <small>블로그스팟은 그 뒤에</small></span></label>
           <label><span>네이버 뒤 블로그스팟까지(분)</span><input class="bl-in" name="blog_after_min" type="number" min="0" max="2880" value="${c.blog_after_min}"></label>
           <label class="wide"><span>글 끝 안내 한 줄 <small>다른 채널로 이어지는 통로. 비우면 안 붙어요</small></span><input class="bl-in" name="follow_text" maxlength="80" placeholder="예: 새 글 소식은 쓰레드에서 받아 보세요" value="${esc(c.follow_text || "")}"></label>
           <label class="wide"><span>그 주소</span><input class="bl-in" name="follow_url" type="url" inputmode="url" placeholder="https://…" value="${esc(c.follow_url || "")}" autocomplete="off"></label>
           <label><span>네이버 하루 발행 상한(1~20)</span><input class="bl-in" name="naver_cap" type="number" min="1" max="20" value="${c.naver_cap}"></label>
           <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="20" max="240" value="${c.naver_gap_min}"></label>
+          <label><span>채점 기준 점수(30~90)</span><input class="bl-in" name="grade_min" type="number" min="30" max="90" value="${c.grade_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
           <label class="bl-sw"><input type="checkbox" name="verify_urls" ${c.verify_urls ? "checked" : ""}><span>출처 주소를 열어 값 확인</span></label>
           <label class="wide"><span>고정 대화방 주소 <small>요청문을 붙여 넣을 Claude 대화방. 비우면 새 대화</small></span>
@@ -616,6 +624,30 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   }
 
   // ---------- 통계(v6.10~): 요약 · 글 · 유입 · 방문자 ----------
+  // ---------- 로그(v6.40): 앱이 한 일을 날짜별로. 직접·자동을 나눠 보고, 줄을 누르면 세부가 열린다 ----------
+  const logGet = (before) => { const f = B.lf || {}; return GET(`/api/blog/log?who=${f.who || ""}&kind=${f.kind || ""}&q=${encodeURIComponent(f.q || "")}${before ? `&before=${before}` : ""}`); };
+  function logs() {
+    const L = B.lg || { rows: [], today: {}, kinds: {} }, f = B.lf || {}, T = L.today || {};
+    const WHO = { me: ["직접", "me"], auto: ["자동", "auto"], task: ["예약 작업", "task"] };
+    const val = (v) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v, null, 1).replace(/[{}\[\]"]/g, "").replace(/\n\s*\n/g, "\n").trim() : String(v));
+    const days = [];
+    for (const r of L.rows) { const d = r.ts.slice(0, 10); if (!days.length || days[days.length - 1][0] !== d) days.push([d, []]); days[days.length - 1][1].push(r); }
+    const row = (r) => `<li class="bl-lg ${r.ok ? "" : "bad"}"><details><summary><time>${r.ts.slice(11, 16)}</time><span class="bl-lg-who ${WHO[r.who][1]}">${WHO[r.who][0]}</span>
+        <span class="bl-lg-t"><b>${esc(r.title)}</b><small>${esc(L.kinds[r.kind] || r.kind)}${r.post ? ` · ${esc(r.post)}` : ""}</small></span></summary>
+        <dl class="bl-lg-d"><dt>한 일</dt><dd>${esc(r.act)}${r.ok ? "" : " (안 됨)"}</dd><dt>누가</dt><dd>${r.who === "me" ? "화면에서 직접 누름" : r.who === "task" ? "자동 글쓰기 예약 작업" : "앱이 알아서(주기 작업)"}</dd>
+          <dt>시각</dt><dd>${esc(r.ts.replace("T", " "))}${r.ms >= 1000 ? ` · ${(r.ms / 1000).toFixed(1)}초 걸림` : ""}</dd>
+          ${r.pid ? `<dt>글</dt><dd><a href="#blog/post?id=${r.pid}">${esc(r.post || `${r.pid}번 글`)}</a></dd>` : ""}
+          ${Object.entries(r.detail || {}).map(([k, v]) => (val(v) ? `<dt>${esc(k)}</dt><dd><pre>${esc(val(v))}</pre></dd>` : "")).join("")}</dl></details></li>`;
+    const chip = (attr, v, label, cur) => `<button type="button" ${attr}="${v}" aria-pressed="${(cur || "") === v}">${label}</button>`;
+    return `<section class="bl-lg-sum" aria-label="오늘 한 일"><div><small>오늘 직접</small><b>${T.me || 0}</b></div><div><small>오늘 자동</small><b>${T.auto || 0}</b>${T.task ? `<i>예약 작업 ${T.task}</i>` : ""}</div><div class="${T.fail ? "bad" : ""}"><small>안 된 일</small><b>${T.fail || 0}</b></div></section>
+      <div class="bl-seg" role="group" aria-label="누가 했는지">${chip("data-lgwho", "", "전체", f.who)}${chip("data-lgwho", "me", "직접", f.who)}${chip("data-lgwho", "auto", "자동", f.who)}</div>
+      <div class="bl-lg-kinds" role="group" aria-label="갈래">${chip("data-lgkind", "", "모두", f.kind)}${Object.entries(L.kinds).map(([k, n]) => chip("data-lgkind", k, n, f.kind)).join("")}</div>
+      <input class="bl-in" id="blLgQ" type="search" value="${esc(f.q || "")}" placeholder="기록에서 찾기 (글 제목, 한 일)" aria-label="기록에서 찾기">
+      ${days.length ? days.map(([d, rs]) => `<section class="bl-lg-day"><h2>${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 <small>${rs.length}건</small></h2><ul>${rs.map(row).join("")}</ul></section>`).join("")
+        : `<p class="bl-empty">아직 적힌 기록이 없어요. 이 버전부터 앱이 한 일이 여기에 쌓여요.</p>`}
+      ${L.more ? `<button type="button" class="bl-btn wide" data-lgmore="${L.rows[L.rows.length - 1].id}">더 보기</button>` : ""}
+      <p class="bl-sub">줄을 누르면 세부가 열려요. 예약 작업이 도는 동안(최대 45분) 화면에서 직접 누른 것도 '예약 작업'으로 적힐 수 있어요. 기록은 60일 동안 둬요.${L.task_on ? " 지금 예약 작업이 도는 중이에요." : ""}</p>`;
+  }
   function stats() {
     const s = B.st || {}, T = s.total, nf = (x) => Number(x || 0).toLocaleString("ko-KR"), last = s.last || {}, nd = s.nd || [];
     const tab = B.stab || "sum", per = B.stp || 7;
@@ -729,7 +761,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null && (!B.sheet || B.sheet === "ego")) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
     if (B.sub === "issues") { host.innerHTML = await issues(); return; }
-    host.innerHTML = ({ today, posts, chan, guide, stats }[B.sub] || today)(B.v);
+    host.innerHTML = ({ today, posts, chan, guide, stats, log: logs }[B.sub] || today)(B.v);
     nvImgs();
     if (B.sheet) { if (B.sub === "chan") showSheet(); else closeSheet(); }
   }
@@ -738,6 +770,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (full) B.picks = null;
     if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);
     if (B.sub === "stats") B.st = await GET("/api/blog/stats");
+    if (B.sub === "log") B.lg = await logGet();
     await draw();
   }
   const act = async (fn, ok, full) => { const r = await run(fn, ok); await reload(full); return r; };
@@ -833,6 +866,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       return;
     }
     if ((b = t("[data-chtab]"))) { B.chTab = b.dataset.chtab; return draw(); }
+    if ((b = t("[data-lgwho]"))) { B.lf = { ...(B.lf || {}), who: b.dataset.lgwho }; B.lg = await logGet(); return draw(); }
+    if ((b = t("[data-lgkind]"))) { B.lf = { ...(B.lf || {}), kind: b.dataset.lgkind }; B.lg = await logGet(); return draw(); }
+    if ((b = t("[data-lgmore]"))) { const m = await logGet(b.dataset.lgmore); B.lg = { ...m, rows: [...B.lg.rows, ...m.rows] }; return draw(); }
     if ((b = t("[data-sheet]"))) { B.sheet = b.dataset.sheet; return showSheet(true); }
     if ((b = t("[data-nvmenu]")) && !b.disabled) {
       const id = ($("#blNvId").value || "").trim();
@@ -945,6 +981,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   async function onChange(e) {
     const x = e.target;
     if (x.id === "blFind") { B.pq = x.value; return draw(); }
+    if (x.id === "blLgQ") { B.lf = { ...(B.lf || {}), q: x.value.trim() }; B.lg = await logGet(); return draw(); }
     if (x.dataset.pick) { const id = Number(x.dataset.pick); x.checked ? B.picks.add(id) : B.picks.delete(id); const btn = $("[data-articles]"); if (btn) btn.textContent = `고른 ${B.picks.size}개 지금 글 요청 만들기`; return; }
     if (x.dataset.check) { B.v.checks = await run(() => api("PUT", "/api/blog/check", { key: x.dataset.check, done: x.checked })); return draw(); }
     if (x.dataset.cfg) { await act(() => api("PUT", "/api/blog/config", { [x.dataset.cfg]: x.checked }), x.checked ? "켰어요" : "껐어요").catch(() => {}); return; }
@@ -961,12 +998,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       return void await act(() => api("PUT", "/api/blog/config", { auto_posts: n("auto_posts"), auto_morning: n("auto_morning"), auto_art: n("auto_art"), auto_art_morning: n("auto_art_morning") }), "자동 글쓰기 설정을 저장했어요. 다음 실행부터 적용돼요", true).catch(() => {});
     }
     await act(() => api("PUT", "/api/blog/config", { daily_time: f.elements.daily_time.value, pick: n("pick"), min_score: n("min_score"), publish_cap: n("publish_cap"),
-      gap_min: n("gap_min"), follow_text: f.elements.follow_text.value, follow_url: f.elements.follow_url.value, blog_after_min: n("blog_after_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
+      gap_min: n("gap_min"), follow_text: f.elements.follow_text.value, follow_url: f.elements.follow_url.value, blog_after_min: n("blog_after_min"), naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), expire_h: n("expire_h"), grade_min: n("grade_min"), verify_urls: f.elements.verify_urls.checked, chat_url: f.elements.chat_url.value.trim(), links: parseLinks(f.elements.links.value) }), "기준을 저장했어요", true).catch(() => {});
   }
 
   pages.blog = {
     async mount(h) {
-      B.sub = ["today", "posts", "chan", "guide", "stats", "post", "issues"].includes(h.sub) ? h.sub : "today";
+      B.sub = ["today", "posts", "chan", "guide", "stats", "log", "post", "issues"].includes(h.sub) ? h.sub : "today";
       const back = B.sub === "post" ? "#blog/posts" : B.sub === "issues" ? "#blog/posts" : null;
       setTop(B.sub === "post" ? "글 보기" : B.sub === "issues" ? "모은 이슈" : "블로그", back ? { back } : {});
       view.innerHTML = `<div class="bl-app" id="blApp"><p class="bl-sub">불러오는 중…</p></div>`;

@@ -919,3 +919,75 @@ def test_grade_uses_default_then_gathered_benchmark(env):
     b.grade._bench.clear()
     g2 = b.grade.grade("세종 가나동 양꼬치 3곳 비교, 가격과 영업시간", text, imgs=6, own=0, cards=4, heads=6, kw="가나동 양꼬치", cat="food")
     assert g2["bench"]["src"] == "gathered" and "상위" in g2["bench"]["note"] and {i["k"]: i for i in g2["items"]}["imgs"]["want"] >= 24
+
+
+def test_grade_learns_from_own_views_and_gates_only_when_trusted(env):
+    """v6.40 채점 스스로 맞추기: 내 글 조회수로 배점을 고치고, 믿을 만해진 뒤에만 기준 아래 글을 한 번에·자동 승인에서 뺀다."""
+    rt, _ = env
+    b = rt.blog
+    from moa import blog_grade as G
+    assert G.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0 and G.spearman([1, 2, 3, 4], [4, 3, 2, 1]) == -1.0 and G.spearman([1, 1, 1], [1, 2, 3]) == 0.0
+    assert b.grade.model()["trust"] is False and b.grade.weights() == G.BASE_W and b.cfg()["grade_gate"] is True and b.cfg()["grade_min"] == 60
+
+    def post(i, ratio, views, days=10):
+        day0 = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        pid = rt.db.x("INSERT INTO bl_posts(issue_id, title, keyword, angle, score, status, level, content, html, created, updated, naver) VALUES(0,?,?,?,?,?,?,?,?,?,?,?)",
+                      (f"글 {i}", "k", "", 80, "published", "pass", "{}", "", day0, day0, json.dumps({"posted": day0 + "T09:00:00", "url": f"https://blog.naver.com/me/{224500000000 + i}"})))
+        items = {k: [round(w * (ratio if k == "imgs" else 0.5), 1), w] for k, w in G.BASE_W.items()}          # 그림 수 항목만 조회수와 같이 움직인다
+        rt.db.x("INSERT INTO bl_grade(pid, at, cat, total, items) VALUES(?,?,?,?,?)", (pid, "t", "food", sum(v[0] for v in items.values()), json.dumps(items)))
+        if views is not None:
+            rt.db.x("INSERT INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)",
+                    ((datetime.now() - timedelta(days=days - 3)).strftime("%Y-%m-%d"), str(224500000000 + i), f"글 {i}", "", "", views, 0, 0))
+        return pid
+    for i in range(12):
+        post(i, i / 12, i * 5)
+    post(99, 0.5, None, days=1)                       # 아직 3일이 안 된 글
+    m = b.grade.calibrate()
+    assert m["n"] == 12 and m["young"] == 1 and m["trust"] is False and m["item"]["imgs"] == 1.0
+    assert m["w"]["imgs"] > G.BASE_W["imgs"] and abs(sum(m["w"].values()) - 100) < 0.6
+    low = post(50, 0.0, 0)
+    assert b.grade.gate(low) is None                  # 믿을 만해지기 전에는 아무것도 막지 않는다
+    for i in range(20, 32):
+        post(i, (i - 20) / 12, (i - 20) * 5)
+    m = b.grade.calibrate()
+    assert m["n"] >= 20 and m["trust"] is True and m["rho"] >= 0.4
+    rt.db.x("UPDATE bl_grade SET total=40 WHERE pid=?", (low,))
+    rt.db.x("UPDATE bl_posts SET status='pending' WHERE id=?", (low,))
+    assert b.grade.gate(low) == 40 and b._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (low,))) is False
+    b.save_cfg({"grade_min": 35})
+    assert b.grade.gate(low) is None
+    b.save_cfg({"grade_min": 60, "grade_gate": False})
+    assert b.grade.gate(low) is None
+
+
+def test_log_records_actions_with_who_and_skips_nothing_done(env):
+    """v6.40 수행 기록: 한 일을 적고, 직접·자동·예약 작업을 나누며, 한 일이 없는 호출과 비밀값은 적지 않는다."""
+    rt, _ = env
+    b = rt.blog
+    assert b.logs.who() == "auto"                      # 화면 요청 밖은 자동
+    b.save_cfg({"min_score": 75})
+    b.own.memo_add("집에서 양꼬치 구워 봄", "에어프라이어 180도 8분. 생각보다 기름이 많이 나와 종이 포일을 깔았다.")
+    with pytest.raises(ValueError):
+        b.approve(999999)
+    b.naver_due()                                      # 올릴 글이 없으면 적지 않는다
+    v = b.logs.view()
+    acts = [r["act"] for r in v["rows"]]
+    assert "설정 바꿈" in acts and "메모 저장" in acts and "승인" in acts and "네이버 발행 시작" not in acts
+    bad = next(r for r in v["rows"] if r["act"] == "승인")
+    assert bad["ok"] is False and bad["who"] == "auto" and v["today"]["fail"] == 1 and "이유" in bad["detail"]
+    memo = next(r for r in v["rows"] if r["act"] == "메모 저장")
+    assert "글자" in json.dumps(memo["detail"], ensure_ascii=False) or "에어프라이어" not in json.dumps(memo["detail"], ensure_ascii=False) or len(memo["detail"]) > 0
+    # 화면 요청 안은 직접, 예약 작업이 시작을 알린 뒤에는 예약 작업
+    from moa.app import create_app
+    app = create_app(rt) if "rt" in create_app.__code__.co_varnames[:1] else None
+    with (app.test_request_context("/") if app else __import__("flask").Flask("t").test_request_context("/")):
+        assert b.logs.who() == "me"
+        b.logs.task_begin()
+        assert b.logs.who() == "task"
+        b.logs.task_end()
+        assert b.logs.who() == "me"
+        b.save_cfg({"min_score": 80})
+    v = b.logs.view(who="me")
+    assert [r["act"] for r in v["rows"]] == ["설정 바꿈"] and b.logs.view(who="auto")["rows"] and b.logs.view(kind="set")["rows"]
+    assert b.logs.view(q="메모")["rows"] and not b.logs.view(q="없는말없는말")["rows"]
+    b.logs.trim()

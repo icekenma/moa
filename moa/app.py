@@ -1733,11 +1733,20 @@ def create_app(rt, updater=None):
 
     @app.get("/api/blog/auto")
     def blog_auto():
+        rt.blog.logs.task_begin()                 # 자동 글쓰기 예약 작업이 시작할 때 읽는 주소: 여기부터 끝 보고까지 한 일은 '예약 작업'으로 적는다
         return _blog(rt.blog.auto_state)
 
     @app.post("/api/blog/auto/log")
     def blog_auto_log():
-        return _blog(rt.blog.auto_log, body())
+        try:
+            return _blog(rt.blog.auto_log, body())
+        finally:
+            rt.blog.logs.task_end()
+
+    @app.get("/api/blog/log")
+    def blog_log():
+        a = request.args
+        return _blog(rt.blog.logs.view, a.get("who", ""), a.get("kind", ""), a.get("q", ""), int(a.get("before") or 0))
 
     @app.get("/api/blog/stats")
     def blog_stats():

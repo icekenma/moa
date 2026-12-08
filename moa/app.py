@@ -2089,6 +2089,18 @@ def create_app(rt, updater=None):
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
 
+    @app.get("/api/si/asks/bundle")
+    def si_bundle():
+        return jsonify(rt.chat.bundle())
+
+    @app.post("/api/si/asks/bundle")
+    def si_bundle_answer():
+        try:
+            r = rt.chat.answer_bundle(body().get("text"))
+            return jsonify(dict(r, view=rt.selfimp.view()))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
     @app.post("/api/si/ask/<int:aid>/cancel")
     def si_ask_cancel(aid):
         rt.chat.cancel(aid)

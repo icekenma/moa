@@ -4341,3 +4341,11 @@ html .rp-k .rp-step>.rp-in{flex:0 0 auto;margin:0}
 .rb-tr>summary{cursor:pointer;font-size:13px;font-weight:700;padding:8px 0;min-height:36px}
 .rb-tr .rb-bt{margin-top:4px}
 .pp-wrap { display: contents; }
+/* v6.53 묶음 질의 */
+.sc-all{display:flex;flex-direction:column;gap:7px;padding:12px;margin-bottom:10px;border-radius:14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:color-mix(in srgb,currentColor 9%,transparent)}
+.sc-all .si-fine{margin:0}
+.sc-res{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.sc-res li{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;padding:9px 11px;border-radius:11px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:13px}
+.sc-res li span{justify-self:end;font-weight:700;font-size:12px}
+.sc-res li.ok span{color:#1F9D63}.sc-res li.no span{color:#D9482B}
+.sc-res li p{grid-column:1/-1;margin:0;font-size:12.5px;opacity:.85;overflow-wrap:anywhere}

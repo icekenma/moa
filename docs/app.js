@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261209.0813";
+const UI_VERSION = "261209.0815";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -3467,7 +3467,10 @@ atAttrHtml(st) {
         <button type="button" data-sivia="api" aria-pressed="${!chat}">API로 바로</button><button type="button" data-sivia="chat" aria-pressed="${chat}">대화창으로</button></span></div>
       <p class="sc-lead">${chat ? "복기할 때가 되면 앱이 <b>질의</b>를 만들어요. 질의를 복사해 Claude 대화창(구독)에 붙여 넣고, 받은 답 전체를 '답 올리기'에 붙여 넣으면 API 답과 똑같이 읽어요. API 비용은 0원이에요."
         : "복기할 때가 되면 앱이 Claude API를 바로 불러요(설정 › AI 스위치와 하루 상한을 따라요). '대화창으로'를 고르면 API 대신 직접 주고받아요."}</p>
-      ${chat ? `${C.open.length ? `<ul class="sc-list">${C.open.map((a) => `<li class="sc-q">
+      ${chat ? `${C.open.length > 1 ? `<div class="sc-all"><div class="sc-qh"><b>열린 질의 ${C.open.length}개를 한 번에</b><small>${C.open.map((a) => `Q${a.id}`).join(" · ")} · ${Math.round(C.open.reduce((n, a) => n + a.chars, 0) / 1000)}천 자</small></div>
+          <div class="sc-act"><button type="button" class="btn dark sm" data-scall="copy">모두 복사</button><button type="button" class="btn sm" data-scall="file">파일로 받기</button><button type="button" class="btn sm sc-go" data-scall="ans">답 한 번에 올리기</button></div>
+          <p class="si-fine">질의를 한 글로 묶어 한 번만 붙여 넣으면 돼요. 받은 답 전체를 올리면 앱이 질의별로 나눠 읽어요. 글이 길어 붙여 넣기가 안 되면 파일로 받아 대화창에 첨부해 주세요.</p></div>` : ""}
+        ${C.open.length ? `<ul class="sc-list">${C.open.map((a) => `<li class="sc-q">
           <div class="sc-qh"><b>Q${a.id} · ${esc(a.title)}</b><small>${esc(a.kind_label)} · ${t(a.created)} · ${Math.round(a.chars / 1000)}천 자</small></div>
           <div class="sc-act"><button type="button" class="btn dark sm" data-sccopy="${a.id}">질의 복사</button><button type="button" class="btn sm" data-scfile="${a.id}">파일로 받기</button>
             <button type="button" class="btn sm sc-go" data-scans="${a.id}">답 올리기</button><button type="button" class="sc-x" data-sccancel="${a.id}" aria-label="질의 닫기">닫기</button></div></li>`).join("")}</ul>`
@@ -3483,6 +3486,32 @@ atAttrHtml(st) {
     box.querySelectorAll("[data-sivia]").forEach((b) => (b.onclick = async () => {
       try { await api("POST", "/api/si", { via: b.dataset.sivia }); toast(b.dataset.sivia === "chat" ? "AI 복기를 대화창으로 주고받아요" : "AI 복기를 API로 바로 불러요"); } catch (e) { return toast(e.message, true); }
       reload();
+    }));
+    box.querySelectorAll("[data-scall]").forEach((b) => (b.onclick = async () => {
+      const act = b.dataset.scall;
+      if (act === "ans") return openSheet("답 한 번에 올리기", `<div class="sc-sh"><p class="si-fine">묶음 질의로 받은 답 <b>전체</b>를 붙여 넣어 주세요('===== Q번호 답 =====' 줄까지). 파일로 받았으면 파일을 골라도 돼요.</p>
+        <textarea id="scAns" class="sc-ta" rows="12" placeholder="여기에 답 전체를 붙여 넣기"></textarea>
+        <label class="btn sm sc-fl">파일 고르기<input type="file" id="scFile" accept=".md,.txt,text/plain,text/markdown" hidden></label>
+        <button type="button" class="btn dark wide" id="scGo">질의별로 나눠 올리기</button><div id="scRes"></div></div>`, () => {
+        $("#scFile").onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $("#scAns").value = String(r.result || ""); }; r.readAsText(f, "utf-8"); };
+        $("#scGo").onclick = async (e) => {
+          const btn = e.currentTarget; btn.disabled = true;
+          try { const r = await api("POST", "/api/si/asks/bundle", { text: $("#scAns").value });
+            $("#scRes").innerHTML = `<ul class="sc-res">${r.items.map((x) => `<li class="${x.ok ? "ok" : "no"}"><b>Q${x.id}</b><span>${x.ok ? "올림" : "못 올림"}</span><p>${esc(x.msg)}</p></li>`).join("")}</ul>`;
+            toast(r.result, !r.ok); btn.disabled = false; btn.textContent = r.fail ? "고쳐서 다시 올리기" : "닫기";
+            if (!r.fail) btn.onclick = () => { closeSheet(); reload(); }; else this.siV = null;
+            if (r.ok) $("#scAns").value = r.fail ? $("#scAns").value : ""; }
+          catch (err) { btn.disabled = false; toast(err.message, true); }
+        };
+      });
+      b.disabled = true;
+      let B;
+      try { B = await GET("/api/si/asks/bundle"); } catch (e) { b.disabled = false; return toast(e.message, true); }
+      b.disabled = false;
+      if (!B.n) return toast("열린 질의가 없어요", true);
+      if (act === "file") return bkSave(new Blob([B.prompt], { type: "text/markdown" }), `woosuk-Q${B.ids[0]}-Q${B.ids[B.ids.length - 1]}.md`);
+      try { await navigator.clipboard.writeText(B.prompt); toast(`질의 ${B.n}개를 한 글로 복사했어요. Claude 대화창에 붙여 넣어 주세요`); }
+      catch (e) { openSheet(`묶음 질의 ${B.n}개`, `<textarea class="sc-ta" readonly rows="12">${esc(B.prompt)}</textarea><p class="si-fine">길게 눌러 전체 선택 → 복사해 주세요.</p>`); }
     }));
     box.querySelectorAll("[data-sccopy]").forEach((b) => (b.onclick = async () => {
       const a = find(b.dataset.sccopy);

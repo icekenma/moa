@@ -3374,3 +3374,31 @@ def test_junk_drops_ex_rights():
     from moa.trading.universe import junk_reason
     assert junk_reason("kr", "005930", "삼성전자", {"state": "권리락|증거금20%"}) == "권리락"
     assert junk_reason("kr", "005930", "삼성전자", {"state": "증거금20%"}) == ""
+
+
+def test_chat_bundle_asks_once_and_splits_answers(env, monkeypatch):
+    """v6.53 묶음 질의: 열린 질의를 한 글로 모으고, 받은 답 하나를 표시 줄로 나눠 질의마다 올린다. 못 읽은 질의는 열어 둔다."""
+    rt = env.rt
+    monkeypatch.setattr(rt.ai, "configured", lambda: False)
+    rid = env.run()
+    _seed(env, rid, 12)
+    rt.selfimp.set({"via": "chat"})
+    assert rt.chat.bundle()["n"] == 0
+    a = rt.chat.create("auto", {"run_id": rid, "auto": True})
+    monkeypatch.setattr(rt.ai, "context", lambda kind, d: ("AI 추천 복기", "규칙을 써 줘", {"x": 1}))
+    b = rt.chat.create("learn", {"horizon": "day"})
+    c = rt.chat.create("learn", {"horizon": "swing"})
+    B = rt.chat.bundle()
+    assert B["n"] == 3 and B["ids"] == [a["id"], b["id"], c["id"]] and all(f"===== Q{i} 답 =====" in B["prompt"] and f"[질의 Q{i} 시작]" in B["prompt"] for i in B["ids"])
+    with pytest.raises(ValueError):
+        rt.chat.answer_bundle("표시 줄이 없는 답이에요. 그냥 길게 쓴 글.")
+    text = (f"===== Q{a['id']} 답 =====\n결론: 낮은 승률 추천이 잃었어요\n```json\n{{\"summary\":\"승률 기준 올리기\",\"changes\":[{{\"key\":\"min_win_prob\",\"to\":60,\"why\":\"60 미만 평균 손실\"}}]}}\n```\n\n"
+            f"**===== Q{b['id']} 답 =====**\n총평: 오전 돌파가 잘 통했어요\n## 규칙\n- 09:30 전 돌파는 비중을 줄여요\n\n===== Q999 답 =====\n없는 질의에 대한 답이에요. 길게 적어 둡니다.\n")
+    r = rt.chat.answer_bundle(text)
+    by = {x["id"]: x for x in r["items"]}
+    assert r["ok"] == 2 and by[a["id"]]["ok"] and "개선안 1개" in by[a["id"]]["msg"] and by[b["id"]]["ok"] and not by[999]["ok"] and not by[c["id"]]["ok"]
+    assert [x["id"] for x in rt.chat.list()["open"]] == [c["id"]] and rt.aipick.lessons("day")["ver"] == 1
+    api = create_app(rt).test_client()
+    assert api.get("/api/si/asks/bundle").get_json()["n"] == 1
+    j = api.post("/api/si/asks/bundle", json={"text": f"===== Q{c['id']} 답 =====\n총평: 스윙은 눌림목이 잘 통했어요\n## 규칙\n- 거래량이 줄면 기다려요"}).get_json()
+    assert j["ok"] == 1 and not j["view"]["chat"]["open"]

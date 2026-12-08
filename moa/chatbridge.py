@@ -14,6 +14,9 @@ KINDS = {"auto": "자동매매 복기", "learn": "추천 규칙 복기"}
 EXPIRE_D = 4
 MODEL = "chat"          # 대화창으로 받은 답(at_proposals.stats.model, lessons.model)
 DATA_MAX = 60000
+MARK = "===== Q{} 답 ====="
+import re as _re          # noqa: E402
+MARK_RE = _re.compile(r"(?m)^[ \t>*#`]*={2,}[ \t]*Q[ \t]*(\d+)[ \t]*답[ \t]*={2,}[ \t*`]*$")
 
 
 
@@ -127,6 +130,54 @@ class ChatBridge:
         if si is not None:
             si.note("review", None, None, f"대화창 답 Q{row['id']} 받음 · {row['title']}", res)
         return {"result": res, "asks": self.list()}
+
+    # ---------- 묶음(v6.53): 열린 질의를 한 글로 모아 한 번에 묻고, 받은 답 하나를 질의별로 나눠 올린다 ----------
+    def bundle(self):
+        self.expire()
+        rows = self.rt.db.q("SELECT * FROM chat_asks WHERE status='open' ORDER BY id")
+        if not rows:
+            return {"n": 0, "ids": [], "prompt": "", "chars": 0}
+        ids = [r["id"] for r in rows]
+        head = (f"# 우석World 묶음 질의 · {len(rows)}개 ({', '.join(f'Q{i}' for i in ids)})\n\n"
+                "아래에 서로 다른 질의가 차례로 들어 있어. 질의마다 따로, 그 질의의 '역할'과 '요청'대로 빠짐없이 답해 줘(답을 줄이거나 합치지 말 것).\n"
+                "답 전체를 그대로 앱의 '답 한 번에 올리기'에 붙여 넣을 거야. 앱이 질의별로 나눠 읽을 수 있게 아래 형식을 꼭 지켜 줘.\n"
+                + "".join(f"- Q{i}의 답은 한 줄에 `{MARK.format(i)}` 만 쓴 뒤 바로 아래에 써 줘.\n" for i in ids)
+                + "- 표시 줄은 글자를 바꾸지 말고, 답 밖에 인사말이나 맺음말은 쓰지 마.\n"
+                "- 요청에 ```json 코드 블록이 있으면 그 질의의 답 안에 그대로 넣어 줘.\n")
+        body = "".join(f"\n\n{'=' * 60}\n[질의 Q{r['id']} 시작]\n{'=' * 60}\n\n{r['prompt']}\n\n[질의 Q{r['id']} 끝]" for r in rows)
+        text = head + body
+        return {"n": len(rows), "ids": ids, "prompt": text, "chars": len(text)}
+
+    def answer_bundle(self, text):
+        """묶음 답을 표시 줄(===== Q번호 답 =====)로 나눠 질의마다 올린다. 못 읽은 질의는 열어 둔다. 돌려주는 것: 질의별 결과."""
+        text = str(text or "")
+        hits = list(MARK_RE.finditer(text))
+        if not hits:
+            raise ValueError("답에서 '===== Q번호 답 =====' 표시 줄을 찾지 못했어요. 묶음 질의로 받은 답 전체를 붙여 넣어 주세요")
+        parts = {}
+        for i, m in enumerate(hits):
+            seg = text[m.end():hits[i + 1].start() if i + 1 < len(hits) else len(text)].strip()
+            aid = int(m.group(1))
+            if len(seg) > len(parts.get(aid, "")):          # 같은 번호가 두 번 나오면 긴 쪽(목차처럼 표시 줄만 되풀이한 경우)
+                parts[aid] = seg
+        open_ids = [r["id"] for r in self.rt.db.q("SELECT id FROM chat_asks WHERE status='open' ORDER BY id")]
+        out = []
+        for aid in sorted(parts):
+            if aid not in open_ids:
+                out.append({"id": aid, "ok": False, "msg": "열린 질의가 아니에요(이미 답을 올렸거나 닫혔어요)"})
+                continue
+            try:
+                out.append({"id": aid, "ok": True, "msg": self.answer(aid, parts[aid])["result"]})
+            except ValueError as e:
+                out.append({"id": aid, "ok": False, "msg": str(e)})
+            except Exception as e:          # 한 질의가 잘못돼도 나머지는 올린다
+                out.append({"id": aid, "ok": False, "msg": f"읽지 못했어요: {e}"[:160]})
+        for aid in open_ids:
+            if aid not in parts:
+                out.append({"id": aid, "ok": False, "msg": "답에 이 질의의 표시 줄이 없어요. 질의를 열어 둘게요"})
+        out.sort(key=lambda x: x["id"])
+        ok = sum(1 for x in out if x["ok"])
+        return {"ok": ok, "fail": len(out) - ok, "items": out, "result": f"{ok}개 올렸어요" + (f", {len(out) - ok}개는 못 올렸어요" if len(out) - ok else "")}
 
     def _row(self, r, full=True):
         out = {k: r[k] for k in ("id", "kind", "target", "title", "status", "created", "answered", "result")}

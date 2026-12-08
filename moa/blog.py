@@ -282,6 +282,7 @@ NAVER_MENU = (
     ("지원금·세금", 33, ("tax", "welfare", "policy")),
     ("금융·생활비", 33, ("finance", "telecom", "housing")),
     ("신제품·가격", 30, ("tech", "consumer")),
+    ("맛집", 29, ("food",)),                       # v6.25: 비교 정리 글(사용자가 네이버에 직접 만든 상위 카테고리, 주제분류 29 = 맛집)
     ("생활 이슈", 14, ("transport", "weather", "travel", "recipe", "photo", "other")),
 )
 

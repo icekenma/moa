@@ -29,6 +29,7 @@ class Own:
         self.b = blog
         self.fetch_img = self._fetch_img          # 시험에서 바꿔 끼운다
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_cmp(id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, what TEXT NOT NULL, shops TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL)")
+        blog.db.x("UPDATE bl_issues SET category='food' WHERE source=? AND link LIKE 'own:compare:%' AND category='consumer'", (SOURCE,))      # v6.24에 올린 글감을 맛집 갈래로
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_memo(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
 
     # ---------- 내 메모(v6.23): 직접 겪은 일을 짧게 적어 두면 그것을 뼈대로 글을 쓴다 ----------
@@ -83,7 +84,7 @@ class Own:
             if r["note"]:
                 m.append("견줄 때 볼 점: " + r["note"])
             out.append({"key": f"compare:{r['id']}", "kind": "compare", "title": f"{r['area']} {r['what']} {n}곳 비교 정리", "keyword": f"{r['area']} {r['what']}",
-                        "category": "consumer", "angle": "비교 정리", "material": "\n".join(m), "photos": []})
+                        "category": "food", "angle": "비교 정리", "material": "\n".join(m), "photos": []})
         return out
 
     # ---------- 사진편집 프로그램에서 읽기 ----------

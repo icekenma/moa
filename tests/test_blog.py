@@ -845,7 +845,9 @@ def test_compare_topic_becomes_issue_with_disclosure_and_no_fake_visit(env, tmp_
     r = b.own.sync()
     assert r["added"][0] == "대전 가나동 양꼬치 3곳 비교 정리" and b.view()["own"]["cmps"][0]["used"] is True
     iss = rt.db.one("SELECT * FROM bl_issues WHERE link LIKE 'own:compare:%'")
-    assert iss["status"] == "accepted" and iss["reason"] == "비교 정리"
+    assert iss["status"] == "accepted" and iss["reason"] == "비교 정리" and iss["category"] == "food"
+    from moa import blog as BM
+    assert next(n for n, _, ks in BM.NAVER_MENU if "food" in ks) == "맛집" and BM.NAVER_MENU[-1][0] == "생활 이슈"
     b.request_articles([iss["id"]])
     pr = rt.db.one("SELECT prompt FROM bl_asks WHERE kind='article' AND ref=?", (iss["id"],))["prompt"]
     assert "비교 정리" in pr and PR.CMP_NOTE in pr and "가 양꼬치, 나 양꼬치" in pr and "맛 순위" in pr and "주인이 실제로 한 일" not in pr

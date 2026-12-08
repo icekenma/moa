@@ -392,3 +392,5 @@ html[data-sec="gather"] .tab:not(.on),html[data-sec="gather"] .tab svg{color:rgb
 .ga-pn .ga-btn{text-align:center;justify-content:center}
 .ga-pn [aria-disabled="true"]{opacity:.38}
 .ga-tools.ga-lg-tools{margin:-6px 16px 12px;justify-content:flex-end}
+.ga-fresh.ga-found a{display:flex;flex-direction:column;gap:3px}
+.ga-found strong{align-self:flex-start}

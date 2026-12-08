@@ -253,6 +253,11 @@ def _toks(s):
     return [t for t in re.split(r"[\s,/·]+", str(s or "").lower()) if len(t) >= 2]
 
 
+def _title(s):
+    """링크에 붙어 읽힌 안내 글자('새 창 열림' 등)를 제목에서 뗀다."""
+    return re.sub(r"\s*(새\s*창\s*(으로\s*)?열(림|기)|새창열림|바로가기)\s*$", "", str(s or "")).strip()
+
+
 def _flat(s):
     return re.sub(r"\s+", "", str(s or "").lower())
 
@@ -371,6 +376,12 @@ class Gather:
         except Exception:
             pass
         self._usage = (0.0, None)
+        for r in db.q("SELECT id, data FROM ga_rows WHERE data LIKE '%새 창 열림%' OR data LIKE '%새창열림%'"):          # 예전에 모은 줄의 제목도 고친다(v6.54)
+            d = json.loads(r["data"])
+            t = _title(d.get("title"))
+            if d.get("title") and t and t != d["title"]:
+                d["title"] = t
+                db.x("UPDATE ga_rows SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), r["id"]))
         for _name, _act in (("add", "수집 만들기"), ("save", "수집 고치기"), ("remove", "수집 지우기")):      # 수집을 만들고 고치고 지운 일도 로그에 적는다(v6.51)
             setattr(self, _name, self._logged(getattr(self, _name), _name, _act))
         self.auto = Auto(self)           # 자동수집: 분류를 골라 두면 돌아가며 모은다(gather_auto.py)
@@ -566,6 +577,8 @@ class Gather:
             if not isinstance(it, dict):
                 continue
             it = {kk: (v if isinstance(v, (int, float)) else str(v or "").strip()) for kk, v in it.items()}
+            if it.get("title"):
+                it["title"] = _title(it["title"])
             blob = _flat(" ".join(str(v) for kk, v in it.items() if kk != "link"))
             name = _flat(it.get("title") or blob)
             if skip and any(w in blob for w in skip):
@@ -873,7 +886,7 @@ class Gather:
             if not j or d.get("hide"):
                 continue
             title = str(d.get("title") or d.get("c0") or next((str(v) for k, v in d.items() if k != "link" and isinstance(v, str) and v), ""))
-            text = " ".join(str(v) for k, v in d.items() if k not in ("link", "imgs", "st", "key") and isinstance(v, (str, int)))
+            text = " ".join(str(v) for k, v in d.items() if k not in ("link", "imgs", "st", "key", "tkey", "sid", "read", "tries", "hide") and isinstance(v, str))
             i = text.lower().find(q.lower())
             if i < 0:          # 주소나 사진 정보에만 걸린 것은 뺀다
                 continue

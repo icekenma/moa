@@ -269,6 +269,27 @@ class EgoLite:
   if (D.shot) { try { out.shot = await page.screenshot({ path: D.shot }); } catch (e) { out.shot_err = String(e).slice(0, 160); } }"""
         return self.run(self.script("woosuk world peek", {"url": url, "n": n, "steps": steps or [], "shot": (shot or "").replace("\\", "/")}, body), timeout=150)
 
+    def harvest(self, pages, fn_js, name="gather"):
+        """수집(v6.31, moa/gather.py): 주소를 차례로 열어 페이지 안에서 읽기 함수(fn_js)를 돌린 결과를 돌려준다. 읽기만 한다
+        (누르기·입력 없음). 늦게 뜨는 목록을 위해 아래로 두 번 내려 본 뒤 읽는다. 사람 확인 화면은 넘기지 않고 wall로 알린다."""
+        body = "  const HARVEST = " + fn_js + ";" + r"""
+  out.pages = [];
+  for (const pg of D.pages) {
+    const r = { url: pg.url, ok: false };
+    try {
+      await page.goto(pg.url, { timeout: 30000 });
+      try { await page.waitForLoadState('load', { timeout: 12000 }); } catch (e) {}
+      await page.waitForTimeout(1500);
+      for (let i = 0; i < 2; i++) { await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(900); }
+      const got = await page.evaluate(HARVEST, pg.opt);
+      Object.assign(r, got, { ok: true, final: await page.url(), title: await page.evaluate(() => document.title.slice(0, 120)) });
+    } catch (e) { r.err = String((e && e.message) || e).slice(0, 200); }
+    out.pages.push(r);
+    await page.waitForTimeout(1200);
+  }"""
+        data = {"pages": [{"url": p["url"], "opt": p.get("opt") or {}} for p in list(pages)[:6]]}
+        return self.run(self.script(name, data, body), timeout=60 + 60 * len(data["pages"]))["pages"]
+
     def naver_stats(self, blog_id, pages=4):
         """내 블로그 글 목록(모바일)을 내 로그인으로 읽어 글마다 누적 조회수를 돌려준다(v6.10). 읽기만 한다."""
         body = r"""

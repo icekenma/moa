@@ -16,7 +16,7 @@
     <path d="M14 46l26-14 22 10 34-26" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="96" cy="16" r="5" fill="#fff"/></svg>`;
 
   // 앱 차례: 블로그가 메인(맨 위, 큰 타일). 여기 없는 앱은 뒤에 등록된 차례대로 붙는다.
-  const ORDER = ["blog", "ledger", "fire", "health", "photo"];
+  const ORDER = ["blog", "gather", "ledger", "fire", "health", "photo"];
   const rank = (a) => { const i = ORDER.indexOf(a.id); return i < 0 ? ORDER.length : i; };
   const apps = () => APPS.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
   const tiles = (live) => apps().map((a, i) => tile(a, (live || {})[a.id], i === 0)).join("");

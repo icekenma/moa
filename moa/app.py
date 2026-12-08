@@ -1476,6 +1476,10 @@ def create_app(rt, updater=None):
             out["blog"] = rt.blog.brief()
         except Exception:
             out["blog"] = None
+        try:
+            out["gather"] = rt.gather.brief()
+        except Exception:
+            out["gather"] = None
         return jsonify(apps=out, version=version())
 
     @app.get("/api/div/events")
@@ -1640,6 +1644,48 @@ def create_app(rt, updater=None):
             return jsonify(rt.fire.save(body()))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+
+    # ---------- 수집(Ego Lite로 원하는 정보 모으기, v6.31) ----------
+    def _ga(fn, *a, **kw):
+        try:
+            return jsonify(fn(*a, **kw))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.get("/api/gather")
+    def gather_view():
+        return jsonify(rt.gather.view())
+
+    @app.post("/api/gather/job")
+    def gather_add():
+        return _ga(rt.gather.add, body())
+
+    @app.put("/api/gather/job/<int:jid>")
+    def gather_save(jid):
+        return _ga(rt.gather.save, jid, body())
+
+    @app.delete("/api/gather/job/<int:jid>")
+    def gather_del(jid):
+        return _ga(rt.gather.remove, jid)
+
+    @app.post("/api/gather/job/<int:jid>/run")
+    def gather_run(jid):
+        return _ga(rt.gather.run, jid)
+
+    @app.get("/api/gather/job/<int:jid>/rows")
+    def gather_rows(jid):
+        a = request.args
+        return _ga(rt.gather.rows, jid, a.get("q", ""), a.get("new") == "1", a.get("sort", ""))
+
+    @app.post("/api/gather/job/<int:jid>/xlsx")
+    def gather_xlsx(jid):
+        d = body()
+        try:
+            data, name = rt.gather.export(jid, d.get("q", ""), bool(d.get("new")), d.get("sort", ""))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Cache-Control": "no-store", "X-File-Name": urlquote(name)})
 
     # ---------- 블로그(이슈형 반자동 블로그, v5.74) ----------
     def _blog(fn, *a):

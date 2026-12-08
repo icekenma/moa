@@ -59,7 +59,7 @@
 
 이 웹앱 하나에 직접 만든 앱들을 모은다. 첫 화면(`#world`)에 앱 타일이 있고, 앱마다 구역(주소 첫 마디)·아래 탭·겉모습을 가진다.
 
-- 앱 등록: `docs/app.js`의 `APPS`·`addApp()`. 가계부(가계부·자산·투자·설정)는 `app.js`, 블로그는 `docs/blog.js`(아래 '블로그 앱'), 건강관리는 `docs/health.js`·`docs/health.css`·`moa/health.py`(달력 `calendar()`는 레벨과 같은 `_day_xp`로 하루 경험치를 센다. 식단 hl_meal·요리책 hl_recipe, 처음 레시피는 `moa/recipes.py`(+ 집밥 `moa/recipes_home.py`, 꼬리표 맨 앞이 분류). 새 레시피 키를 더하면 다음 실행 때 자동으로 들어간다. 끼니 기록은 서버 DB에만. 기구 안내 글은 `docs/gym.js`, 기구 사진은 서버 DB). 사진편집은 `docs/photo.js`·`docs/photo.css`·`moa/photo.py`(보관·설치)·`moa/photo_engine.py`(보정 계산, numpy·OpenCV)·`moa/slideshow.py`(슬라이드쇼 영상·배경음악). 무거운 꾸러미는 `requirements.txt`에 넣지 않고 앱의 설치 버튼으로 넣는다.
+- 앱 등록: `docs/app.js`의 `APPS`·`addApp()`. 가계부(가계부·자산·투자·설정)는 `app.js`, 블로그는 `docs/blog.js`(아래 '블로그 앱'), 수집은 `docs/gather.js`(아래 '수집 앱'), 건강관리는 `docs/health.js`·`docs/health.css`·`moa/health.py`(달력 `calendar()`는 레벨과 같은 `_day_xp`로 하루 경험치를 센다. 식단 hl_meal·요리책 hl_recipe, 처음 레시피는 `moa/recipes.py`(+ 집밥 `moa/recipes_home.py`, 꼬리표 맨 앞이 분류). 새 레시피 키를 더하면 다음 실행 때 자동으로 들어간다. 끼니 기록은 서버 DB에만. 기구 안내 글은 `docs/gym.js`, 기구 사진은 서버 DB). 사진편집은 `docs/photo.js`·`docs/photo.css`·`moa/photo.py`(보관·설치)·`moa/photo_engine.py`(보정 계산, numpy·OpenCV)·`moa/slideshow.py`(슬라이드쇼 영상·배경음악). 무거운 꾸러미는 `requirements.txt`에 넣지 않고 앱의 설치 버튼으로 넣는다.
 - 사진편집은 우석World 코드가 아니다: 노트북에서 따로 도는 PhotoGrader 웹 프로그램(AWS Album, 기본 8790 포트)을 `docs/photo.js`가 틀(iframe) 안에 그대로 띄운다. 그 프로그램은 **판매용이라 이 저장소에 넣지 않는다**(코드·화면 일부라도). 고칠 일이 있으면 프로그램 파일을 고쳐 업데이트 zip으로 사용자에게 주고, 프로그램 자체의 '업데이트 → zip 올리기'로 적용한다. `moa/album.py`는 켜짐 여부·주소·사진 수만 읽는다.
 - **사진편집 프로그램 수정 요청이 오면(사용자가 따로 할 일 없이 적용)**: ① 프로그램 원본(작업본은 이 대화의 `/home/claude/album-src`, 없으면 연결된 PC의 프로그램 폴더에서 가져오거나 사용자에게 최신 zip을 받는다)을 고치고 로컬에서 켜서 확인 ② `python tools/ship_album.py /home/claude/album-src "바뀐 내용"`으로 `ship/album.bin`·`ship/album.json` 생성 ③ 커밋·푸시. 노트북이 5분 안에 받아 프로그램의 자체 업데이트(문법 검사·백업·재시작·실패 시 되돌림)로 적용한다(`moa/ship.py`, `moa/shipbox.py`). 프로그램 파일을 잠그지 않은 채로 저장소에 넣으면 안 된다. 적용 여부는 `/api/photo/app`의 `ship`에서 본다.
 - 새 앱 더하기: ① `docs/<앱>.js`에서 `addApp({id, name, desc, home, secs, tabs, skin, tile, live, art})`와 `pages.<구역>` 정의 ② `docs/<앱>.css`(구역은 `html[data-sec="<구역>"]`로 한정, 클래스는 앱 머리글자 접두사) ③ `index.html`에 두 파일 연결 ④ 서버가 필요하면 `moa/<앱>.py` + `app.py` 라우트 + `/api/world`의 한 줄 요약.
@@ -75,6 +75,16 @@
 - 네이버 블로그는 자동으로 **발행하지 않는다**(글쓰기 API 없음, 운영정책이 허락 없는 자동 게시를 제한). Ego Lite는 글쓰기 화면에 채우고 '저장'(임시저장)까지만 누른다. 발행 버튼을 누르게 바꾸지 말 것.
 - Ego Lite(`moa/egolite.py`): 노트북의 `ego-browser nodejs < 작업.mjs`를 서버가 돌리고 마지막 줄 `@@EGO@@{json}`을 읽는다. 한 번에 한 작업(잠금), 화면 요청은 `job`으로 뒤에서. 쓰는 곳은 셋: 안 열린 출처 재확인(`ego_recheck`), 네이버 임시저장(`naver_ego`), 구글 로그인 화면 띄우기(`oauth_start`). 설정 `blog.ego`를 끄거나 Ego Lite가 없으면 예전 방식(복사·붙여넣기)으로 돈다. Ego Lite API는 Playwright가 아니다 — 판이 오르면 `ego-browser skill` 출력으로 다시 확인한다. 네이버 편집기 선택자(`.se-documentTitle` 등)가 바뀌면 `naver_draft`만 고친다.
 - 비밀값(구글 OAuth 클라이언트·토큰, 쓰레드 토큰)은 서버 DB 설정 `blog_keys`에만. 화면에는 연결 여부만 나가고, 백업 내보내기에서 지운다(`backup.py`). 구글 로그인은 `/oauth/blogger`(/api 밖, 한 번 쓰는 state 15분)로 돌아온다.
+
+## 수집 앱(v6.31~, `moa/gather.py`)
+
+- 사용자 요청(2026-12-08): "에고라이트 브라우저를 활용해서 원하는 정보를 자동으로 수집하는 프로그램". 우석World 섹션으로, 갈래 넷(직접 지정 `page`·뉴스·공지 `news`·가게 후기 `reviews`·가격·시세 `price`), 실행은 버튼 + 정해진 시각, 결과는 화면 표 + 엑셀. `docs/gather.js`·`docs/gather.css`(접두사 `ga-`)·`/api/gather`.
+- **읽기만 한다.** 주소(검색 주소 포함)를 열어 보이는 글자·링크를 읽는 것까지. 누르기·입력·로그인·글쓰기·구매를 하는 수집을 만들지 않는다(`EgoLite.harvest`에는 click·type이 없다, 테스트가 본다).
+- 사람 확인 화면(자동입력 방지)이 뜨면 넘기지 않고 `wall`로 멈춘다. 넘기는 길을 만들지 않는다.
+- 상한은 풀지 않는다: 수집 하나에 주소 `MAX_URLS`(6)개, 자동 실행은 수집마다 하루 한 번(`last_auto`, 실패해도 같은 날 다시 안 돎), Ego Lite가 꺼져 있으면 `RETRY_MIN`(15분) 간격으로만 다시 본다. Claude 대화창 주소는 수집 대상에서 막는다(`BLOCK_HOSTS`).
+- Ego Lite는 블로그와 같은 것(`rt.blog.ego`)을 써서 한 번에 한 작업 잠금이 같이 지켜진다. 페이지 안에서 도는 읽기 함수는 `gather.HARVEST_JS` 한 곳(가격 칸 · 표 · 되풀이되는 글 목록 · 내가 정한 칸). 사이트 화면이 바뀌어 못 읽으면 이 함수나 검색 주소(`NEWS_URL`·`BLOG_URL`·`PRICE_SITES`)만 고친다. 고친 뒤에는 실제 브라우저로 견본 페이지를 돌려 본다(항목 하나의 칸이 옆 항목까지 번지는 실수가 있었다).
+- 가게 후기는 글 목록(제목·블로그·날짜·앞부분 160자)까지만 모은다. 본문을 통째로 가져오거나 후기 사진을 받는 길을 만들지 않는다(비교 정리 글 규칙과 같다).
+- 엑셀은 꾸러미 없이 직접 만든다(`gather.xlsx`). 모은 자료는 서버 DB(`ga_jobs`·`ga_runs`·`ga_rows`)에만 둔다.
 
 ## 파이어(일찍 은퇴) 앱(v5.61~)
 

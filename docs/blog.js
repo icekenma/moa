@@ -207,9 +207,10 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   }
 
   function postCard(p) {
-    const [st, sc] = STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
-    const when = p.status === "published" ? `${md(p.published)} ${hm(p.published)}` : p.status === "approved" ? `승인 ${hm(p.approved)}` : `${md(p.created)} ${hm(p.created)}`;
-    const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 전", "wait");
+    const nvUp = p.status === "approved" && p.naver && p.naver.posted;          // 네이버에는 올라갔고 블로그스팟만 기다리는 글
+    const [st, sc] = nvUp ? ["발행됨", "done"] : STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
+    const when = nvUp ? `${md(p.naver.posted)} ${hm(p.naver.posted)}` : p.status === "published" ? `${md(p.published)} ${hm(p.published)}` : p.status === "approved" ? `승인 ${hm(p.approved)}` : `${md(p.created)} ${hm(p.created)}`;
+    const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 안 올림", "wait");
     return `<a class="bl-post${p.thumb ? " has-th" : ""} st-${p.status}" href="#blog/post?id=${p.id}">
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
       <div class="bl-pt">${pill(st, sc)}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
@@ -227,17 +228,20 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   // ---------- 글 목록 ----------
   function posts(v) {
     const tabs = [["pending", "대기"], ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
-    if (!B.tabSet && !(v.posts[B.tab] || []).length) B.tab = (tabs.find(([k]) => v.posts[k].length) || ["pending"])[0];      // 처음 들어오면 글이 있는 탭부터
+    // 네이버에 이미 올라간 글은 블로그스팟을 기다리는 중이어도 '발행됨'에 둔다(v6.46: 네이버가 먼저라 '발행 예정'에 있으면 안 올라간 것처럼 보였다)
+    const onNv = (p) => !!(p.naver && p.naver.posted), at = (p) => (onNv(p) ? p.naver.posted : p.published) || p.published || "";
+    const P = { ...v.posts, queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
+    if (!B.tabSet && !(P[B.tab] || []).length) B.tab = (tabs.find(([k]) => P[k].length) || ["pending"])[0];      // 처음 들어오면 글이 있는 탭부터
     const q = (B.pq || "").trim().toLowerCase(), nf = B.pnv || "all";
-    let list = v.posts[B.tab] || [];
+    let list = P[B.tab] || [];
     const nvOf = (p) => (p.naver && p.naver.posted ? "done" : "wait");
     const cnt = { all: list.length, wait: list.filter((p) => nvOf(p) === "wait").length, done: list.filter((p) => nvOf(p) === "done").length };
     if (B.tab === "done" && nf !== "all") list = list.filter((p) => nvOf(p) === nf);
     if (q) list = list.filter((p) => `${p.title} ${p.keyword || ""}`.toLowerCase().includes(q));
     const total = B.tab === "done" ? list.reduce((a, p) => a + (p.views || 0), 0) : 0;
-    return `<div class="bl-seg" role="group" aria-label="글 상태">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${B.tab === k}">${l}<small>${v.posts[k].length}</small></button>`).join("")}</div>
+    return `<div class="bl-seg" role="group" aria-label="글 상태">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${B.tab === k}">${l}<small>${P[k].length}</small></button>`).join("")}</div>
       <div class="bl-find"><input class="bl-in" id="blFind" type="search" placeholder="제목으로 찾기" value="${esc(B.pq || "")}" aria-label="제목으로 찾기">
-        ${B.tab === "done" ? `<div class="bl-st-per" role="group" aria-label="네이버 상태">${[["all", "전체"], ["wait", "네이버 전"], ["done", "네이버 완료"]].map(([k, l]) => `<button type="button" data-pnv="${k}" aria-pressed="${nf === k}">${l} ${cnt[k]}</button>`).join("")}</div>` : ""}</div>
+        ${B.tab === "done" ? `<div class="bl-st-per" role="group" aria-label="네이버 상태">${[["all", "전체"], ["wait", "네이버 안 올림"], ["done", "네이버 완료"]].map(([k, l]) => `<button type="button" data-pnv="${k}" aria-pressed="${nf === k}">${l} ${cnt[k]}</button>`).join("")}</div>` : ""}</div>
       ${B.tab === "done" && total ? `<p class="bl-sub">보이는 글 ${list.length}편 · 네이버 조회 모두 ${total.toLocaleString("ko-KR")}회</p>` : ""}
       ${list.length ? list.map(postCard).join("") : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
       <a class="bl-link" href="#blog/issues">모은 이슈 전체 보기</a>`;

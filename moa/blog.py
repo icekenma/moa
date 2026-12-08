@@ -988,7 +988,10 @@ class Blog:
         except Exception as e:
             raise ValueError(f"Ego Lite 작업 실패: {e}")
         if r.get("nos"):                 # 글쓰기 때 카테고리를 고르려고 번호를 적어 둔다
-            self.db.set_setting("blog_naver", {"blog": blog_id, "cats": {x["name"]: x["no"] for x in r["nos"]}})
+            old = self.db.get_setting("blog_naver") or {}
+            subs = dict(old.get("subs") or {}) if old.get("blog") == blog_id else {}      # 만들어 둔 하위 카테고리 번호는 지키고, 이번에 읽은 것으로 고친다
+            subs.update({x["name"]: x["no"] for x in r["nos"] if x["name"] in NAVER_SUBS.values()})
+            self.db.set_setting("blog_naver", dict(old if old.get("blog") == blog_id else {}, blog=blog_id, cats={x["name"]: x["no"] for x in r["nos"]}, subs=subs))
         return r
 
     def naver_topic(self, blog_id, seq=33):
@@ -2108,6 +2111,7 @@ class Blog:
         return {"cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
+                                                                              "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
                 "conn": {"pixabay": bool(self.keys().get("pixabay")), "client": bool(self.keys().get("client_id")), "blogger": self.blogger_ready(), "blogger_exp": (_iso(datetime.fromtimestamp(self.blogger_exp())) if self.blogger_exp() else None), "blogs": self.keys().get("blogs", []),
                          "threads": self.threads_ready(), "threads_user": th.get("user_id", ""), "threads_set": th.get("set"),

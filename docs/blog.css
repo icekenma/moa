@@ -379,3 +379,23 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-cmp{margin-top:10px}
 .bl-cmp-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .bl-cmp .bl-sub{margin:0}
+
+/* v6.26 채널: 묶음 두 개 + 항목 줄, 내용은 아래에서 올라오는 창 */
+.bl-need{min-width:17px;height:17px;border-radius:9px;background:var(--bl-warn);color:#fff;opacity:1!important;display:inline-grid;place-items:center;font-size:10.5px!important;padding:0 4px;box-sizing:border-box}
+.bl-set{display:flex;flex-direction:column;gap:7px}
+.bl-set>h2{font-size:12.5px;font-weight:700;color:var(--ink2);padding-left:4px}
+.bl-set>ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.bl-set li+li{border-top:1px solid var(--line)}
+.bl-set-row{width:100%;display:flex;align-items:center;gap:9px;padding:13px 12px 13px 15px;min-height:60px;border:0;background:none;text-align:left;color:var(--ink);font:inherit}
+.bl-set-row:active{background:var(--bl-paper)}
+.bl-set-row>svg{flex:none;color:var(--ink2);opacity:.7}
+.bl-set-row .bl-pill{flex:none}
+.bl-set-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.bl-set-t b{font-size:14.5px;font-weight:800;letter-spacing:-.02em}
+.bl-set-t small{font-size:12px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl-insheet{padding:2px 0 0;gap:12px}
+.bl-insheet>.bl-card{border:0;padding:0;background:none;border-radius:0}
+.bl-insheet>.bl-card>h2{display:none}
+.bl-insheet .bl-memo{padding:0;background:none}
+.bl-insheet .bl-cmp{margin-top:0}
+.bl-insheet .bl-in,.bl-insheet .bl-paste{background:#fff}

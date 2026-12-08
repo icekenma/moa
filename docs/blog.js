@@ -375,9 +375,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <p class="bl-sub">글 작성·다시 쓰기·네이버판 요청문에 그대로 들어가요. 내가 쓴 글처럼 읽히게 하는 안내예요. 고치면 다음 요청문부터 적용돼요.</p>
         <textarea class="bl-in bl-voice" id="blVoice" rows="9" placeholder="예: 결론과 숫자부터 쓴다. 문장은 짧게, '~입니다'로 끝낸다. '알아보겠습니다' 같은 말은 쓰지 않는다.">${esc(v.voice || "")}</textarea>
         <div class="bl-row"><button type="button" class="bl-btn" data-voice>글투 저장</button></div></section>`;
-    const jumps = ["Ego Lite", "원본 블로그", "네이버 블로그", "자동 글쓰기", "내 자료로 글쓰기", "운영 기준", "내 글투", "글 사이 그림", "쓰레드"];
-    const nav = `<nav class="bl-jump" aria-label="바로 가기">${jumps.map((x) => `<button type="button" data-jump="${x}">${x.replace("로 글쓰기", "").replace(" · 블로그스팟", "")}</button>`).join("")}</nav>`;
-    return `${nav}${egoCard(v)}${voice}${pix}<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
+    const nvOn = !!(c.naver_auto && k.ego && k.ego.ready && c.ego), nvMenu = (v.naver.menu || []), nvMiss = nvMenu.filter((m) => !m.no).length;
+    const blogger = `<section class="bl-card"><h2>원본 블로그 · 블로그스팟 ${k.blogger ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
         <p class="bl-sub">글은 여기에 먼저 올라가고, 다른 채널은 이 주소로 이어져요. 구글이 공식으로 열어 둔 글쓰기 통로를 써요.</p>
         ${k.blogger_exp ? `<p class="bl-sub"><b>구글 로그인은 ${esc(k.blogger_exp.slice(5, 10).replace("-", "월 "))}일 ${esc(k.blogger_exp.slice(11, 13))}시쯤 풀려요.</b> 하루 전에 알림을 보내요. 그 전에 2단계를 다시 눌러 두면 끊기지 않아요.</p>` : ""}
         <ol class="bl-steps">
@@ -389,25 +388,28 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         </ol>
         <div class="bl-opt"><span>발행 대상</span><div class="bl-seg sm" role="group" aria-label="발행 대상">
           <button type="button" data-target="local" aria-pressed="${c.target === "local"}">테스트 저장</button><button type="button" data-target="blogger" aria-pressed="${c.target === "blogger"}" ${k.blogger ? "" : "disabled"}>블로그스팟</button></div></div>
-        ${k.blogger || k.client ? `<button type="button" class="bl-link" data-disc="blogger">원본 블로그 연결 끊기</button>` : ""}</section>
-      <section class="bl-card"><h2>쓰레드 ${k.threads ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
+        ${k.blogger || k.client ? `<button type="button" class="bl-link" data-disc="blogger">원본 블로그 연결 끊기</button>` : ""}</section>`;
+    const threads = `<section class="bl-card"><h2>쓰레드 ${k.threads ? pill("연결됨", "done") : pill("연결 전", "wait")}</h2>
         <p class="bl-sub">원본이 발행되면 요약 + 링크 하나를 올려요(500자, 링크 1개). Meta 개발자 앱에서 threads_content_publish 권한의 장기 토큰을 받아 넣어요. 토큰은 45일이 지나면 앱이 스스로 연장해요.</p>
         ${k.threads ? `<p class="bl-sub">사용자 ${esc(k.threads_user)} · ${md(k.threads_set)} 넣음</p>
           <label class="bl-sw"><input type="checkbox" data-cfg="threads_auto" ${c.threads_auto ? "checked" : ""}><span>원본 발행 뒤 자동 게시</span></label>
           <button type="button" class="bl-link" data-disc="threads">쓰레드 연결 끊기</button>`
         : `<div class="bl-row"><input class="bl-in" id="blThU" placeholder="쓰레드 사용자 ID" inputmode="numeric" autocomplete="off"><input class="bl-in" id="blThT" placeholder="장기 액세스 토큰" autocomplete="off"></div>
-          <button type="button" class="bl-btn" data-thset>쓰레드 연결</button>`}</section>
-      <section class="bl-card"><h2>네이버 블로그 ${pill(c.naver_auto && k.ego && k.ego.ready && c.ego ? "승인하면 발행" : "직접 붙여넣기", "go")}</h2>
-        <p class="bl-sub">네이버는 글쓰기 API가 없어요. 그래서 글 요청 때 제목·구성이 다른 '네이버판'을 같이 받아, ${c.naver_auto && k.ego && k.ego.ready && c.ego ? `글을 승인하면 Ego Lite가 내 로그인으로 카테고리·태그·그림까지 넣어 발행해요(하루 ${c.naver_cap}개, ${c.naver_gap_min}분 간격).` : "서식째 복사해 붙여 넣어요. Ego Lite를 켜 두면 발행까지 대신해요."}</p></section>
-      <section class="bl-card"><h2>검색 등록</h2>
+          <button type="button" class="bl-btn" data-thset>쓰레드 연결</button>`}</section>`;
+    const naver = `<section class="bl-card"><h2>네이버 블로그</h2>
+        <p class="bl-sub">네이버는 글쓰기 API가 없어요. ${nvOn ? `글을 승인하면 Ego Lite가 내 로그인으로 카테고리·태그·그림까지 넣어 발행해요(하루 ${c.naver_cap}개, ${c.naver_gap_min}분 간격).` : "서식째 복사해 붙여 넣어요. Ego Lite를 켜 두면 발행까지 대신해요."}</p>
+        <h3 class="bl-auto-h">카테고리 <small>글 갈래에 맞춰 골라 넣어요</small></h3>
+        <ul class="bl-own-list">${nvMenu.map((m) => `<li><b>${m.no ? "연결됨" : "번호 모름"}</b><span>${esc(m.name)}</span><small>${m.no ? "" : "기본 카테고리로 올라가요"}</small></li>`).join("")}</ul>
+        ${v.naver.subs.length ? `<p class="bl-sub">만든 하위 카테고리: ${esc(v.naver.subs.join(", "))}. 같은 갈래 글이 3편이 되면 하위 카테고리를 만들어요.</p>` : `<p class="bl-sub">같은 갈래 글이 3편이 되면 하위 카테고리를 만들어요.</p>`}
+        <div class="bl-row"><input class="bl-in" id="blNvId" value="${esc(v.naver.blog || "")}" placeholder="네이버 블로그 아이디" autocomplete="off" autocapitalize="off" aria-label="네이버 블로그 아이디"><button type="button" class="bl-btn ${nvMiss ? "main" : ""}" data-nvmenu>네이버 메뉴 맞추기</button></div>
+        <p class="bl-sub">없는 카테고리는 만들고, 주제분류와 상단 메뉴를 맞춘 뒤 카테고리 번호를 읽어 와요. 지우는 일은 하지 않아요. 노트북의 Ego Lite로 하고 1~3분 걸려요.</p></section>`;
+    const search = `<section class="bl-card"><h2>검색 등록</h2>
         <div class="bl-links">
           <a href="https://search.google.com/search-console" target="_blank" rel="noopener"><b>구글 서치콘솔</b><small>사이트맵 sitemap.xml 제출</small></a>
           <a href="https://searchadvisor.naver.com/" target="_blank" rel="noopener"><b>네이버 서치어드바이저</b><small>RSS(/feeds/posts/default?alt=rss)·사이트맵 제출</small></a>
           <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener"><b>Bing 웹마스터도구</b><small>서치콘솔에서 가져오기</small></a>
-        </div></section>
-      ${autoCard(v)}
-      ${ownCard(v)}
-      <section class="bl-card"><h2>운영 기준</h2>
+        </div></section>`;
+    const cfgCard = `<section class="bl-card"><h2>운영 기준</h2>
         <form class="bl-form" id="blCfg">
           <label class="bl-sw"><input type="checkbox" data-on ${v.on ? "checked" : ""}><span>매일 자동으로 이슈 모으기</span></label>
           <label><span>모으는 시각</span><input class="bl-in" name="daily_time" type="time" value="${esc(c.daily_time)}"></label>
@@ -428,8 +430,42 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label class="wide"><span>상시 페이지 <small>한 줄에 하나: 제목 | 주소 | 키워드,키워드</small></span>
             <textarea class="bl-in" name="links" rows="3" placeholder="연말정산 총정리 | https://… | 연말정산,세금">${esc((c.links || []).map((l) => `${l.title} | ${l.url} | ${(l.keywords || []).join(",")}`).join("\n"))}</textarea></label>
           <button type="submit" class="bl-btn main wide">기준 저장</button>
-        </form></section>
+        </form></section>`;
+    const a = v.auto, o = v.own, wait = (l) => (l || []).filter((x) => !x.used).length;
+    const left = ["recipe", "diary", "gear"].filter((x) => (o.left || {})[x] != null).reduce((n, x) => n + o.left[x], 0);
+    const egoSt = (k.ego || {}).ready ? ["준비됨", "done"] : (k.ego || {}).ready == null ? ["확인 중", "wait"] : ["꺼져 있음", "bad"];
+    const items = [
+      { k: "memo", tab: "write", g: "글감 넣기", title: "내 메모", sum: wait(o.memos) ? `글감 대기 ${wait(o.memos)}건` : "직접 해 본 일을 적으면 글이 돼요", st: wait(o.memos) ? [`${wait(o.memos)}`, "go"] : null, html: memoBox(v) },
+      { k: "cmp", tab: "write", g: "글감 넣기", title: "비교 정리 글감", sum: wait(o.cmps) ? `글감 대기 ${wait(o.cmps)}건` : "지역·업종으로 가게를 견주는 글", st: wait(o.cmps) ? [`${wait(o.cmps)}`, "go"] : null, html: cmpBox(v) },
+      { k: "own", tab: "write", g: "글감 넣기", title: "레시피·사진 글감", sum: c.own_on ? `하루 ${c.own_day}건${left ? ` · 남은 글감 ${left}` : ""}` : "쉬는 중", st: c.own_on ? ["켜짐", "done"] : ["꺼짐", "wait"], html: ownSet(v) },
+      { k: "auto", tab: "write", g: "자동화와 기준", title: "자동 글쓰기", sum: `매일 ${a.times} · 오늘 글 ${a.wrote}/${a.posts}`, st: a.on ? ["켜짐", "done"] : ["쉼", "wait"], html: autoCard(v) },
+      { k: "cfg", tab: "write", g: "자동화와 기준", title: "운영 기준", sum: `${c.daily_time} 이슈 모음 · 최소 ${c.min_score}점 · 네이버 하루 ${c.naver_cap}편`, st: v.on ? null : ["모으기 꺼짐", "wait"], html: cfgCard },
+      { k: "voice", tab: "write", g: "자동화와 기준", title: "내 글투", sum: v.voice ? "요청문에 들어가는 글 습관" : "넣으면 내가 쓴 글처럼 읽혀요", st: v.voice ? ["적용 중", "done"] : ["비어 있음", "wait"], html: voice },
+      { k: "naver", tab: "conn", g: "발행하는 곳", title: "네이버 블로그", sum: nvMiss ? `카테고리 ${nvMiss}개 번호 모름` : `하루 ${c.naver_cap}편 · ${c.naver_gap_min}분 간격`, st: nvMiss ? ["메뉴 맞추기", "warn"] : nvOn ? ["승인하면 발행", "done"] : ["직접 붙여넣기", "go"], html: naver },
+      { k: "blogger", tab: "conn", g: "발행하는 곳", title: "블로그스팟", sum: k.blogger_exp ? `구글 로그인 ${k.blogger_exp.slice(5, 10).replace("-", "/")}까지` : "네이버 뒤에 올라가는 원본 블로그", st: k.blogger ? ["연결됨", "done"] : ["연결 전", "wait"], html: blogger },
+      { k: "threads", tab: "conn", g: "발행하는 곳", title: "쓰레드", sum: "원본 발행 뒤 요약과 링크", st: k.threads ? ["연결됨", "done"] : ["연결 전", "wait"], html: threads },
+      { k: "ego", tab: "conn", g: "도구", title: "Ego Lite", sum: "노트북에서 네이버 발행·출처 확인", st: egoSt, html: egoCard(v) },
+      { k: "pix", tab: "conn", g: "도구", title: "글 사이 그림", sum: k.pixabay ? "카드와 무료 사진" : "Pixabay 키를 넣으면 사진도 들어가요", st: k.pixabay ? ["사진 포함", "done"] : ["카드만", "wait"], html: pix },
+      { k: "search", tab: "conn", g: "도구", title: "검색 등록", sum: "구글·네이버·Bing에 블로그 알리기", st: null, html: search },
+    ];
+    B.items = items;
+    const tab = B.chTab === "conn" ? "conn" : "write", mine = items.filter((x) => x.tab === tab), need = (t) => items.filter((x) => x.tab === t && x.st && ["warn", "bad"].includes(x.st[1])).length;
+    const groups = [...new Set(mine.map((x) => x.g))];
+    const row = (x) => `<li><button type="button" class="bl-set-row" data-sheet="${x.k}"><span class="bl-set-t"><b>${x.title}</b><small>${esc(x.sum)}</small></span>${x.st ? pill(x.st[0], x.st[1]) : ""}${svg('<path d="M9 6l6 6-6 6"/>', 16)}</button></li>`;
+    return `<div class="bl-seg" role="group" aria-label="채널 설정 묶음">${[["write", "글쓰기"], ["conn", "연결"]].map(([t, l]) => `<button type="button" data-chtab="${t}" aria-pressed="${tab === t}">${l}${need(t) ? `<small class="bl-need">${need(t)}</small>` : ""}</button>`).join("")}</div>
+      ${groups.map((g) => `<section class="bl-set"><h2>${g}</h2><ul>${mine.filter((x) => x.g === g).map(row).join("")}</ul></section>`).join("")}
       <a class="bl-link" href="#blog/guide">운영 가이드 보기</a>`;
+  }
+
+  // 채널의 항목 하나를 아래에서 올라오는 창으로 연다(v6.26). 다시 그릴 때는 내용만 바꾸고 스크롤 자리를 지킨다.
+  function showSheet(fresh) {
+    const x = (B.items || []).find((i) => i.k === B.sheet);
+    if (!x) { B.sheet = null; return; }
+    const html = `<div class="bl-app bl-insheet">${x.html}</div>`;
+    if (fresh || !sheet.open) return openSheet(x.title, html);
+    const body = $("#sheetBody"), y = body.scrollTop;
+    body.innerHTML = html;
+    body.scrollTop = y;
   }
 
   // ---------- 자동 글쓰기(예약 작업) 설정 (v6.05) ----------
@@ -453,26 +489,26 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve_naver" ${c.auto_approve_naver ? "checked" : ""} ${c.auto_approve ? "" : "disabled"}><span>자동 승인한 글을 네이버에도 올리기 <small>꺼 두면 네이버는 글마다 직접 눌러요</small></span></label>
         </div>
         <p class="bl-sub">걸린 점이 있는 글(확인 필요·검수 실패), 보강 요청이 열린 글, 내 사진이 들어가는 글은 자동 승인하지 않아요. 근거를 못 찾은 숫자가 있는 네이버판도 직접 확인해야 올라가요.${c.auto_approve_naver ? ` <b class="bl-err">네이버는 사람이 보지 않고 자동으로 올리는 글을 이용제한 사유로 볼 수 있어요.</b>` : ""}</p>
-        <p class="bl-sub">실행 시각(${esc(a.times)})은 앱에서 못 바꿔요. Claude 대화방에 "자동 글쓰기 시각을 ○시로 바꿔줘"라고 말하면 돼요. 이슈를 모으는 시각·점수 기준은 아래 '운영 기준'에 있어요.</p>
+        <p class="bl-sub">실행 시각(${esc(a.times)})은 앱에서 못 바꿔요. Claude 대화방에 "자동 글쓰기 시각을 ○시로 바꿔줘"라고 말하면 돼요. 이슈를 모으는 시각·점수 기준은 '운영 기준'에 있어요.</p>
         ${runs ? `<h3 class="bl-auto-h">최근 실행</h3><ul class="bl-auto-runs">${runs}</ul>` : `<p class="bl-sub">아직 실행 기록이 없어요.</p>`}</section>`;
   }
 
   // ---------- 내 자료 글감(레시피·사진) 연동 (v6.06) ----------
-  function ownCard(v) {
-    const o = v.own, c = v.cfg, names = { memo: "내 메모", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
-    const memos = o.memos || [], cmps = o.cmps || [];
-    const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
-    const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
-    const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
-    return `<section class="bl-card bl-own"><h2>내 자료로 글쓰기</h2>
-        <p class="bl-sub">우석World에 있는 내 자료를 날마다 글감으로 올려요. 자동 글쓰기가 그 글감부터 쓰고, 발행은 다른 글처럼 승인해야 돼요.</p>
-        <div class="bl-memo"><h3 class="bl-auto-h">내 메모 <small>직접 해 본 일을 적으면 그것을 뼈대로 글을 써요</small></h3>
+  function memoBox(v) {
+    const memos = v.own.memos || [], c = v.cfg;
+    return `<section class="bl-card bl-own"><h2>내 메모</h2>
+        <div class="bl-memo"><p class="bl-sub">직접 해 본 일을 적으면 그것을 뼈대로 글을 써요. 저장하면 다음 글감 넣기 때 가장 먼저 올라가요.</p>
           <input class="bl-in" id="blMemoT" maxlength="80" placeholder="제목 (예: 자동차세 연납 직접 신청해 봄)" aria-label="메모 제목">
           <textarea class="bl-paste" id="blMemoB" rows="5" maxlength="4000" placeholder="무엇을 했고, 어디서 막혔고, 얼마 들었고, 그래서 어떻게 정했는지 적어 주세요. 문장이 거칠어도 괜찮아요. 적은 내용만 글에 써요(지어내지 않아요)." aria-label="메모 내용"></textarea>
           <button type="button" class="bl-btn main" data-memoadd>메모 저장</button>
           ${memos.length ? `<ul class="bl-own-list">${memos.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.title)}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-memodel="${m.id}" aria-label="메모 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
         </div>
-        <div class="bl-memo bl-cmp"><h3 class="bl-auto-h">비교 정리 글감 <small>지역과 업종을 적으면 공개된 정보로 가게를 견주는 글을 써요</small></h3>
+        <label class="bl-sw"><input type="checkbox" data-cfg="own_memo" ${c.own_memo ? "checked" : ""}><span>메모를 글감으로 올리기</span></label></section>`;
+  }
+  function cmpBox(v) {
+    const cmps = v.own.cmps || [], c = v.cfg;
+    return `<section class="bl-card bl-own"><h2>비교 정리 글감</h2>
+        <div class="bl-memo bl-cmp"><p class="bl-sub">지역과 업종을 적으면 공개된 정보로 가게를 견주는 글을 써요.</p>
           <div class="bl-cmp-row">
             <input class="bl-in" id="blCmpA" maxlength="30" placeholder="지역 (예: 세종 ○○동)" aria-label="지역">
             <input class="bl-in" id="blCmpW" maxlength="30" placeholder="업종 (예: 양꼬치)" aria-label="업종">
@@ -483,10 +519,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <p class="bl-sub">직접 가 본 후기가 아니라는 문장이 글 첫머리에 들어가요. 남의 후기 문장·사진은 쓰지 않고 맛 순위도 매기지 않아요. 확인 못 한 값은 '확인 필요'로 적고, 이 글은 자동 승인되지 않아요.</p>
           ${cmps.length ? `<ul class="bl-own-list">${cmps.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.area)} ${esc(m.what)}${m.shops.length ? ` · ${esc(m.shops.join(", "))}` : ""}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-cmpdel="${m.id}" aria-label="비교 글감 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
         </div>
+        <label class="bl-sw"><input type="checkbox" data-cfg="own_compare" ${c.own_compare ? "checked" : ""}><span>비교 글감을 올리기</span></label></section>`;
+  }
+  function ownSet(v) {
+    const o = v.own, c = v.cfg, names = { memo: "내 메모", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
+    const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
+    const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
+    return `<section class="bl-card bl-own"><h2>레시피·사진 글감</h2>
+        <p class="bl-sub">우석World에 있는 내 자료를 날마다 글감으로 올려요. 자동 글쓰기가 그 글감부터 쓰고, 발행은 다른 글처럼 승인해야 돼요.</p>
         <form class="bl-form" id="blOwn">
-          <label class="bl-sw"><input type="checkbox" data-cfg="own_on" ${c.own_on ? "checked" : ""}><span>내 자료를 글감으로 올리기</span></label>
-          <label class="bl-sw"><input type="checkbox" data-cfg="own_memo" ${c.own_memo ? "checked" : ""}><span>내 메모 <small>가장 먼저 글감이 돼요</small></span></label>
-          <label class="bl-sw"><input type="checkbox" data-cfg="own_compare" ${c.own_compare ? "checked" : ""}><span>비교 정리 글감 <small>적어 둔 지역·업종</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="own_on" ${c.own_on ? "checked" : ""}><span>내 자료를 글감으로 올리기 <small>메모·비교 글감도 함께 멈춰요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_recipe" ${c.own_recipe ? "checked" : ""}><span>요리책 레시피 <small>건강 › 식단의 요리책</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_diary" ${c.own_diary ? "checked" : ""}><span>사진 일기 <small>제목·본문이 있는 날, 내 사진이 글에 들어가요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="own_gear" ${c.own_gear ? "checked" : ""}><span>카메라별 사진 <small>평가가 끝난 사진 가운데 점수 높은 것</small></span></label>
@@ -497,7 +540,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         </form>
         <p class="bl-sub">${left ? `남은 글감: ${left}${o.at ? ` (${esc(String(o.at).slice(5, 16).replace("T", " "))} 기준)` : ""}. ` : ""}얼굴이 잡힌 사진은 쓰지 않고, 촬영 위치 정보는 지워서 넣어요. 몸 기록·식단 기록·검사 수치는 블로그로 가지 않아요.</p>
         ${(o.errors || []).length ? `<p class="bl-sub bl-own-err">${esc(o.errors.join(" / "))}</p>` : ""}
-        ${rec ? `<ul class="bl-own-list">${rec}</ul>` : ""}</section>`;
+        ${rec ? `<h3 class="bl-auto-h">최근 올린 글감</h3><ul class="bl-own-list">${rec}</ul>` : ""}</section>`;
   }
 
   // ---------- 통계(v6.10~): 요약 · 글 · 유입 · 방문자 ----------
@@ -508,7 +551,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const foot = `<section class="bl-card"><div class="bl-st-foot"><p class="bl-sub">${upd}. 하루 서너 번 자동으로 읽어요.${last.error ? `<br><span class="bl-err">${esc(last.error)}</span>` : ""}${last.more ? `<br><span class="bl-err">유입·방문자: ${esc(last.more)}</span>` : ""}</p>
         <button type="button" class="bl-btn" data-stpull>지금 읽기</button></div>
         <a class="bl-link" href="#blog/guide">운영 가이드 보기</a></section>`;
-    if (!T) return `<section class="bl-card"><h2>네이버 통계</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수와 유입 경로를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 탭에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
+    if (!T) return `<section class="bl-card"><h2>네이버 통계</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수와 유입 경로를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 › 연결 › 네이버 블로그에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
     const seg = `<div class="bl-seg bl-st-seg" role="group" aria-label="통계 갈래">${[["sum", "요약"], ["posts", "글"], ["in", "유입"], ["who", "방문자"]].map(([k, l]) => `<button type="button" data-stab="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>`;
     const pick = `<div class="bl-st-per" role="group" aria-label="기간">${[[1, "오늘"], [7, "7일"], [30, "30일"]].map(([k, l]) => `<button type="button" data-stp="${k}" aria-pressed="${per === k}">${l}</button>`).join("")}</div>`;
     const days = nd.slice(-per), sum = (k) => days.reduce((a, d) => a + (d[k] || 0), 0);
@@ -612,10 +655,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (busy) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
       return;
     }
-    if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
+    if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null && (!B.sheet || B.sheet === "ego")) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
     if (B.sub === "issues") { host.innerHTML = await issues(); return; }
     host.innerHTML = ({ today, posts, chan, guide, stats }[B.sub] || today)(B.v);
     nvImgs();
+    if (B.sheet) { if (B.sub === "chan") showSheet(); else closeSheet(); }
   }
   async function reload(full) {
     B.v = await GET("/api/blog");
@@ -714,6 +758,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if ((b = t("[data-memoadd]"))) {
       const r = await act(() => api("POST", "/api/blog/memo", { title: $("#blMemoT").value, body: $("#blMemoB").value }), null, true).catch(() => null);
       if (r) toast(r.msg);
+      return;
+    }
+    if ((b = t("[data-chtab]"))) { B.chTab = b.dataset.chtab; return draw(); }
+    if ((b = t("[data-sheet]"))) { B.sheet = b.dataset.sheet; return showSheet(true); }
+    if ((b = t("[data-nvmenu]")) && !b.disabled) {
+      const id = ($("#blNvId").value || "").trim();
+      if (!id) return toast("네이버 블로그 아이디를 적어 주세요", true);
+      if (!confirm("네이버 블로그의 카테고리·주제분류·상단 메뉴를 앱 기준에 맞출까요? 없는 카테고리는 만들고, 지우는 일은 하지 않아요.")) return;
+      b.disabled = true; b.textContent = "맞추는 중… (1~3분)";
+      const r = await act(() => api("POST", "/api/blog/ego/naver_menu", { blog: id }), null, true).catch(() => null);
+      if (r) toast(r.state === "login" ? "네이버 로그인이 필요해요. 노트북 Ego Lite에서 로그인한 뒤 다시 눌러 주세요" : `카테고리 ${(r.nos || []).length}개의 번호를 읽었어요`, r.state === "login");
       return;
     }
     if ((b = t("[data-cmpadd]"))) {
@@ -833,6 +888,16 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       host.addEventListener("click", safe(onClick));
       host.addEventListener("change", safe(onChange));
       host.addEventListener("submit", safe(onSubmit));
+      if (!B.sheetOn) {                           // 채널 항목 창(공용 시트) 안에서 누른 것도 같은 처리로 보낸다
+        B.sheetOn = true;
+        const body = $("#sheetBody"), mine = (fn) => (e) => { if (B.sheet) safe(fn)(e); };
+        body.addEventListener("click", mine(onClick));
+        body.addEventListener("change", mine(onChange));
+        body.addEventListener("submit", mine(onSubmit));
+        sheet.addEventListener("close", () => { B.sheet = null; });
+        window.addEventListener("hashchange", () => { if (B.sheet) closeSheet(); });
+      }
+      B.sheet = null;
       B.post = null;
       if (B.sub === "post") B.post = await GET(`/api/blog/post/${Number(h.params.get("id"))}`);
       await reload(B.sub === "today");

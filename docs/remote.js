@@ -13,7 +13,8 @@
       <path d="M44 100h32M60 82v18" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M50 40l26 11-11 4-4 11z" fill="currentColor"/></svg>`,
   });
 
-  const R = { s: null, zoom: 1, kind: "tap", last: { x: 0.5, y: 0.5 }, url: "", busy: false, poll: 0, tick: 0, err: "", gen: 0 };
+  const R = { s: null, zoom: 1, kind: "tap", last: { x: 0.5, y: 0.5 }, url: "", busy: false, poll: 0, tick: 0, err: "", gen: 0, hold: 0, held: 0, at: null };
+  const HOLD_MS = 550, HOLD_MOVE = 10;        // 꾹 누르기: 이 시간 동안 이만큼(픽셀) 안 움직이면 오른쪽 누르기
   const ZOOMS = [[1, "맞춤"], [2, "2배"], [3, "3배"]];
   const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
   const host = () => $("#rmApp");
@@ -33,7 +34,7 @@
       <label class="rm-field">앱 비밀번호<input id="rmPw" type="password" autocomplete="current-password" enterkeyhint="go" required></label>
       <button type="submit" class="rm-btn main">켜기</button>
       <ul class="rm-notes">
-        <li>누르기·두 번 누르기·스크롤만 돼요. 글자 입력은 없어요.</li>
+        <li>누르기·두 번 누르기·꾹 누르기(오른쪽 누르기)·스크롤만 돼요. 글자 입력은 없어요.</li>
         <li>켤 때마다 알림이 가요. 본인이 켠 게 아니면 비밀번호와 접속 토큰을 바꾸세요.</li>
         <li>노트북 화면이 잠겨 있거나 꺼져 있으면 보이지 않아요.</li>
       </ul></form>`;
@@ -49,7 +50,7 @@
         <button type="button" class="rm-btn off" data-a="stop">끄기</button>
       </div>
       <div class="rm-screen" id="rmScreen"><img id="rmImg" alt="노트북 화면" draggable="false"><i class="rm-dot" id="rmDot" hidden></i><p class="rm-wait" id="rmWait">화면을 받는 중…</p></div>
-      <p class="rm-foot" id="rmFoot">화면을 누르면 노트북에서 그 자리가 눌려요. 스크롤은 마지막으로 누른 자리에서 굴려요.</p>`;
+      <p class="rm-foot" id="rmFoot">화면을 누르면 노트북에서 그 자리가 눌려요. 꾹 누르면 오른쪽 누르기(메뉴), 스크롤은 마지막으로 누른 자리에서 굴려요.</p>`;
     applyZoom();
     stopTimers();
     let left = s.left;
@@ -95,23 +96,50 @@
   function note(msg) {
     const f = $("#rmFoot"); if (!f || R.err === msg) return;
     R.err = msg; f.classList.toggle("bad", !!msg);
-    f.textContent = msg || "화면을 누르면 노트북에서 그 자리가 눌려요. 스크롤은 마지막으로 누른 자리에서 굴려요.";
+    f.textContent = msg || "화면을 누르면 노트북에서 그 자리가 눌려요. 꾹 누르면 오른쪽 누르기(메뉴), 스크롤은 마지막으로 누른 자리에서 굴려요.";
   }
 
-  function mark(x, y) {
+  function mark(x, y, alt) {
     const d = $("#rmDot"), img = $("#rmImg"); if (!d || !img) return;
+    d.classList.toggle("alt", !!alt);
     d.style.left = `${img.offsetLeft + x * img.clientWidth}px`; d.style.top = `${img.offsetTop + y * img.clientHeight}px`;
     d.hidden = false; d.classList.remove("go"); void d.offsetWidth; d.classList.add("go");
+  }
+
+  const spot = (img, e) => { const r = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
+  async function press(p, kind) {
+    R.last = p; mark(p.x, p.y, kind === "right");
+    await api("POST", "/api/remote/tap", { x: p.x, y: p.y, kind });
+    setTimeout(frame, 350); setTimeout(frame, 1100);
+  }
+  // 꾹 누르기 → 오른쪽 누르기(메뉴). 손가락이 움직이거나(화면 밀기) 일찍 떼면 그만둔다. 뗄 때 따라오는 '한 번 누르기'는 건너뛴다.
+  const holdOff = () => { clearTimeout(R.hold); R.hold = 0; R.at = null; };
+  function onDown(e) {
+    const img = e.target.closest("#rmImg");
+    holdOff();
+    if (!img || !img.clientWidth || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const p = spot(img, e);
+    R.at = { x: e.clientX, y: e.clientY };
+    R.hold = setTimeout(() => {
+      holdOff(); R.held = Date.now();
+      if (navigator.vibrate) navigator.vibrate(12);
+      press(p, "right").catch((err) => { if (!(err instanceof Locked)) toast(err.message, true); });
+    }, HOLD_MS);
+  }
+  function onMove(e) { if (R.at && Math.hypot(e.clientX - R.at.x, e.clientY - R.at.y) > HOLD_MOVE) holdOff(); }
+  function onMenu(e) {            // PC에서 마우스 오른쪽 단추, 휴대폰의 길게 누르기 메뉴
+    const img = e.target.closest("#rmImg"); if (!img) return;
+    e.preventDefault();
+    if (Date.now() - R.held < 1200) return;            // 꾹 누르기가 이미 보냈다
+    holdOff(); R.held = Date.now();
+    press(spot(img, e), "right").catch((err) => { if (!(err instanceof Locked)) toast(err.message, true); });
   }
 
   async function onClick(e) {
     const img = e.target.closest("#rmImg");
     if (img && img.clientWidth) {
-      const r = img.getBoundingClientRect(), x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
-      R.last = { x, y }; mark(x, y);
-      await api("POST", "/api/remote/tap", { x, y, kind: R.kind });
-      setTimeout(frame, 350); setTimeout(frame, 1100);
-      return;
+      if (Date.now() - R.held < 700) return;          // 꾹 누른 손을 뗄 때 생기는 누르기
+      return press(spot(img, e), R.kind);
     }
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.zoom) { R.zoom = Number(b.dataset.zoom); $$("[data-zoom]", host()).forEach((x) => x.setAttribute("aria-pressed", String(Number(x.dataset.zoom) === R.zoom))); applyZoom(); R.gen += 1; frame(); }
@@ -146,11 +174,15 @@
   pages.remote = {
     async mount() {
       setTop("화면 리모콘", {});
-      stopTimers(); dropFrame(); R.err = "";
+      stopTimers(); dropFrame(); holdOff(); R.err = "";
       view.innerHTML = `<div class="rm-app" id="rmApp"><p class="rm-wait">확인하는 중…</p></div>`;
       const safe = (fn) => (e) => { Promise.resolve(fn(e)).catch((err) => { if (!(err instanceof Locked)) toast(err.message, true); if (/꺼져 있어요/.test(err.message || "")) load(); }); };
       host().addEventListener("click", safe(async (e) => { if (e.target.closest("[data-a=retry]")) return load(); return onClick(e); }));
       host().addEventListener("submit", safe(onSubmit));
+      host().addEventListener("pointerdown", onDown);
+      host().addEventListener("pointermove", onMove);
+      ["pointerup", "pointercancel", "pointerleave"].forEach((t) => host().addEventListener(t, holdOff));
+      host().addEventListener("contextmenu", onMenu);
       await load();
     },
   };

@@ -4,7 +4,7 @@
 그래서 fish.audio 구글 로그인처럼 '버튼 한두 번'이 필요한 일을 밖에서 할 길이 없었다(2026-12-09 사용자 요청).
 
 지킬 것(풀지 않는다):
-- 누르기·두 번 누르기·스크롤만. 글자 입력(키보드)은 만들지 않는다 — 이 노트북에는 키움 로그인과 가계부가 있다.
+- 누르기·두 번 누르기·오른쪽 누르기(꾹 누르기, v6.48 사용자 요청)·스크롤만. 글자 입력(키보드)은 만들지 않는다 — 이 노트북에는 키움 로그인과 가계부가 있다.
 - 켤 때마다 앱 비밀번호를 다시 확인하고(열려 있는 세션만으로는 못 켠다), ARM_MIN분 뒤 저절로 꺼진다. 연장도 비밀번호로만.
 - 켜질 때마다 '꼭 알아야 할 것' 알림을 보낸다(끌 수 없는 갈래). 본인이 켠 게 아니면 바로 알 수 있게.
 - 화면 사진은 저장하지 않는다(메모리에서 만들어 보내고 버린다).
@@ -23,7 +23,7 @@ FRAME_GAP = 0.3              # 화면 사진은 이 간격(초)보다 잦게 새
 TAP_GAP = 0.2                # 누르기 사이 최소 간격(초)
 TAP_MAX = 300                # 한 번 켠 동안 누를 수 있는 횟수
 SCROLL_MAX = 5               # 한 번에 굴리는 칸 수
-KINDS = ("tap", "double")
+KINDS = ("tap", "double", "right")     # right = 오른쪽 누르기(휴대폰에서는 꾹 누르기 → 메뉴)
 
 
 class RemoteError(ValueError):
@@ -44,11 +44,12 @@ class _WinScreen:
         from PIL import ImageGrab
         return ImageGrab.grab()
 
-    def click(self, x, y, double=False):
+    def click(self, x, y, double=False, right=False):
         self.u.SetCursorPos(int(x), int(y))
+        down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)      # 오른쪽 / 왼쪽 누름·뗌
         for _ in range(2 if double else 1):
-            self.u.mouse_event(0x0002, 0, 0, 0, 0)      # 왼쪽 누름
-            self.u.mouse_event(0x0004, 0, 0, 0, 0)      # 왼쪽 뗌
+            self.u.mouse_event(down, 0, 0, 0, 0)
+            self.u.mouse_event(up, 0, 0, 0, 0)
             if double:
                 time.sleep(0.06)
 
@@ -187,7 +188,7 @@ class Remote:
         with self._lock:
             px, py = self._point(x, y)
             self._count()
-            self.screen.click(px, py, double=(kind == "double"))
+            self.screen.click(px, py, double=(kind == "double"), right=(kind == "right"))
             self._frame = (0.0, 0, b"")
         return {"ok": True, "taps": self._taps}
 

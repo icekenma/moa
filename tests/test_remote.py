@@ -30,8 +30,8 @@ class FakeScreen:
         from PIL import Image
         return Image.new("RGB", (self.w, self.h), (30, 60, 90))
 
-    def click(self, x, y, double=False):
-        self.did.append(("click", x, y, double))
+    def click(self, x, y, double=False, right=False):
+        self.did.append(("click", x, y, double) + (("right",) if right else ()))
 
     def wheel(self, x, y, notches):
         self.did.append(("wheel", x, y, notches))
@@ -85,15 +85,17 @@ def test_tap_scroll_and_limits(env, monkeypatch):
     assert scr.did[-1] == ("click", 1280, 360, False)
     c.post("/api/remote/tap", json={"x": 1, "y": 1, "kind": "double"})
     assert scr.did[-1] == ("click", 2559, 1439, True)                 # 화면 끝은 안쪽으로
+    c.post("/api/remote/tap", json={"x": 0.25, "y": 0.5, "kind": "right"})
+    assert scr.did[-1] == ("click", 640, 720, False, "right")         # 꾹 누르기 = 오른쪽 누르기(메뉴)
     c.post("/api/remote/scroll", json={"x": 0.5, "y": 0.5, "dy": 3})
     assert scr.did[-1] == ("wheel", 1280, 720, -3)                    # 아래로 내려 보기 = 휠을 아래로
     n = len(scr.did)
-    for bad in ({"x": 1.2, "y": 0.5}, {"x": -0.1, "y": 0.5}, {"x": "a", "y": 0.5}, {"x": 0.5, "y": 0.5, "kind": "right"}, {"x": 0.5, "y": 0.5, "kind": "type"}):
+    for bad in ({"x": 1.2, "y": 0.5}, {"x": -0.1, "y": 0.5}, {"x": "a", "y": 0.5}, {"x": 0.5, "y": 0.5, "kind": "drag"}, {"x": 0.5, "y": 0.5, "kind": "type"}):
         assert c.post("/api/remote/tap", json=bad).status_code == 400
     for bad in (0, 9, "x"):
         assert c.post("/api/remote/scroll", json={"x": 0.5, "y": 0.5, "dy": bad}).status_code == 400
     assert len(scr.did) == n
-    monkeypatch.setattr(RM, "TAP_MAX", 4)
+    monkeypatch.setattr(RM, "TAP_MAX", 5)
     assert c.post("/api/remote/tap", json={"x": 0.5, "y": 0.5}).status_code == 200
     assert c.post("/api/remote/tap", json={"x": 0.5, "y": 0.5}).status_code == 400      # 한 번 켠 동안의 횟수 상한
     monkeypatch.setattr(RM, "TAP_GAP", 60)
@@ -152,7 +154,7 @@ def test_no_keyboard_path():
     code = "\n".join(ln.split("#", 1)[0] for ln in src.split('"""', 2)[2].splitlines())
     for word in ("keybd_event", "SendInput", "VkKeyScan", "pyautogui", "keyboard", "typewrite", "WM_CHAR", "WM_KEYDOWN"):
         assert word not in code, word
-    assert RM.KINDS == ("tap", "double")
+    assert RM.KINDS == ("tap", "double", "right")
     js = open(os.path.join(root, "docs", "remote.js"), encoding="utf-8").read()
     assert set(re.findall(r'"/api/remote/([a-z]+)', js)) <= {"tap", "scroll", "stop", "start"}
     assert "/api/remote/frame" in js

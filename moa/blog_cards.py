@@ -206,6 +206,57 @@ def key3(path, title, items):
     return path
 
 
+def onepage(path, title, items, total=None):
+    """한 장 정리 카드(v6.41): 글 전체를 한 장으로. items = [{"name","big","lines":[..2줄]}] 3~6개, total = {"label","value","note"} 또는 None.
+    두 칸 격자에 번호·이름·큰 숫자·짧은 줄 두 개, 맨 아래에 합계 띠."""
+    F = _fonts()
+    items = [x for x in (items or []) if isinstance(x, dict) and x.get("name") and x.get("big")][:6]
+    if not F or len(items) < 3:
+        return None
+    from PIL import Image, ImageDraw
+    tot = total if isinstance(total, dict) and total.get("value") else None
+    rows, gap, ch = (len(items) + 1) // 2, 22, 250
+    top = 190
+    h = top + rows * ch + (rows - 1) * gap + (240 if tot else 0) + 70
+    im = Image.new("RGB", (W, h), CARD["paper"])
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, W, 150], fill=CARD["head"])
+    ft = F(58, True)
+    head = _plain(title)[:22]
+    d.text(((W - d.textlength(head, font=ft)) / 2, 42), head, font=ft, fill="#FFFFFF")
+    cw = (W - PAD * 2 - gap) // 2
+    fn, fname, fbig, fl = F(30, True), F(34, True), F(46, True), F(25)
+    for i, it in enumerate(items):
+        last_alone = i == len(items) - 1 and len(items) % 2 == 1          # 홀수면 마지막 칸은 한 줄을 다 쓴다
+        x, y = PAD + (i % 2) * (cw + gap), top + (i // 2) * (ch + gap)
+        w = W - PAD * 2 if last_alone else cw
+        d.rounded_rectangle([x, y, x + w, y + ch], radius=24, fill="#FFFFFF", outline="#C9D9D6", width=3)
+        d.rounded_rectangle([x, y, x + w, y + 70], radius=24, fill=CARD["soft"])
+        d.rectangle([x, y + 46, x + w, y + 70], fill=CARD["soft"])
+        d.ellipse([x + 20, y + 12, x + 66, y + 58], fill=CARD["head"])
+        d.text((x + 43 - d.textlength(str(i + 1), font=fn) / 2, y + 16), str(i + 1), font=fn, fill="#FFFFFF")
+        d.text((x + 82, y + 14), (_wrap(d, _plain(it["name"]), fname, w - 110, 1) or [""])[0], font=fname, fill="#0E3B43")
+        big = _plain(it["big"])
+        fb = next((f for f in (fbig, F(40, True), F(35, True), F(30, True)) if d.textlength(big, font=f) <= w - 56), None)      # 한 줄에 들어가는 가장 큰 글자로
+        d.text((x + 28, y + (88 if fb in (fbig, None) else 94)), big if fb else (_wrap(d, big, F(30, True), w - 56, 1) or [""])[0], font=fb or F(30, True), fill="#C8321E")
+        yy = y + 156
+        for ln in [str(v) for v in (it.get("lines") or [])][:2]:
+            d.text((x + 28, yy), (_wrap(d, _plain(ln), fl, w - 56, 1) or [""])[0], font=fl, fill="#33484D")
+            yy += 38
+    if tot:
+        y = top + rows * ch + (rows - 1) * gap + 34
+        d.rounded_rectangle([PAD, y, W - PAD, y + 206], radius=28, fill="#FFF6DD", outline="#5A3A12", width=4)
+        fa, fv, fz = F(30, True), F(60, True), F(24)
+        lab = _plain(tot.get("label") or "합계")[:20]
+        d.text((PAD + 36, y + 24), lab, font=fa, fill="#3A2A12")
+        val = (_wrap(d, _plain(tot["value"]), fv, W - PAD * 2 - 72, 1) or [""])[0]
+        d.text((PAD + 36, y + 62), val, font=fv, fill="#C8321E")
+        if tot.get("note"):
+            d.text((PAD + 36, y + 152), (_wrap(d, _plain(tot["note"]), fz, W - PAD * 2 - 72, 1) or [""])[0], font=fz, fill="#5A4A32")
+    im.save(path, "PNG", optimize=True)
+    return path
+
+
 def bars(path, title, labels, values, unit=""):
     """내 기록 그래프 카드(v6.37): 달마다 막대. 값은 가계부를 달마다 합친 것이고, 막대 위에 값을 적는다."""
     F = _fonts()

@@ -991,3 +991,31 @@ def test_log_records_actions_with_who_and_skips_nothing_done(env):
     assert [r["act"] for r in v["rows"]] == ["설정 바꿈"] and b.logs.view(who="auto")["rows"] and b.logs.view(kind="set")["rows"]
     assert b.logs.view(q="메모")["rows"] and not b.logs.view(q="없는말없는말")["rows"]
     b.logs.trim()
+
+
+def test_onepage_card_numbered_sections_ask_and_own_links(env, tmp_path):
+    """v6.41 한 장 정리 카드, 구역 번호, 댓글 질문, 내가 올린 관련 글 잇기."""
+    rt, _ = env
+    b = rt.blog
+    from moa import blog_cards as BC, blog_render as R, blog_prompts as PR
+    items = [{"name": f"항목 {i}", "big": f"월 {i}0만 원", "lines": ["대상 청년", "신청 고용24"]} for i in range(1, 6)]
+    f = BC.onepage(str(tmp_path / "op.png"), "지원금 5가지", items, {"label": "연 최대", "value": "1,490만 원", "note": "조건 확인"})
+    assert f and os.path.isfile(f) and BC.onepage(str(tmp_path / "x.png"), "t", items[:2]) is None
+    n = {"title": "t", "intro": ["a"], "sections": [{"heading": "청년월세 | 월 20만 원", "lines": ["x"]}, {"heading": "2. 이미 번호", "lines": ["y"]}], "ask": "어떤 것을 먼저 신청하나요?"}
+    bl = R.naver_blocks(n, "", extra={"onepage": f, "links": [("내 다른 글", "https://blog.naver.com/me/1"), ("주소 없는 글", "")]}, table=f)
+    text = "\n".join(x.get("text", "") for x in bl)
+    assert "■ 한 장 정리" in text and "■ 1. 청년월세 | 월 20만 원" in text and "■ 2. 이미 번호" in text and "■ 한눈에 보기" in text
+    assert "어떤 것을 먼저 신청하나요?" in text and "→ 내 다른 글 https://blog.naver.com/me/1" in text and "주소 없는 글" not in text
+    imgs = [x["img"] for x in bl if x.get("img")]
+    assert imgs[0] == f and len(imgs) == 2                      # 맨 위 한 장 정리, 글 끝 한눈에 보기
+    assert "onepage" in PR.ARTICLE and '"ask"' in PR.ARTICLE and "번호는 붙이지 않습니다" in PR.NAVER
+    # 관련 글: 같은 갈래이거나 낱말이 둘 이상 겹치는, 네이버에 올린 내 글만
+    i1 = rt.db.x("INSERT INTO bl_issues(title, source, link, category, status, fetched, nkey) VALUES('a','s','l1','tax','drafted','t','k1')")
+    i2 = rt.db.x("INSERT INTO bl_issues(title, source, link, category, status, fetched, nkey) VALUES('b','s','l2','food','drafted','t','k2')")
+    mk = lambda iid, title, kw, nv: rt.db.x("INSERT INTO bl_posts(issue_id, title, keyword, angle, score, status, level, content, html, created, updated, naver) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                                            (iid, title, kw, "", 80, "published", "pass", "{}", "", "t", "t", json.dumps(nv)))
+    me = mk(i1, "2027 자동차세 연납 신청 기간", "자동차세 연납", {})
+    same = mk(i1, "종부세 납부 기한", "종부세", {"posted": "2026-12-07T09:00:00", "url": "https://blog.naver.com/me/11", "title": "종부세 납부 기한"})
+    mk(i2, "양꼬치 비교", "양꼬치", {"posted": "2026-12-07T09:00:00", "url": "https://blog.naver.com/me/12"})
+    mk(i1, "아직 안 올린 글", "세금", {"want": "x"})
+    assert b.related(me) == [("종부세 납부 기한", "https://blog.naver.com/me/11")]

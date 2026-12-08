@@ -920,11 +920,20 @@ class Blog:
               "steps": [{"title": str(x.get("title"))[:20], "desc": str(x.get("desc") or "")[:60], "icon": str(x.get("icon") or "")[:12]}
                         for x in _list(fl.get("steps"), 4) if isinstance(x, dict) and x.get("title")]} if fl else None
         fl = fl if fl and fl["title"] and len(fl["steps"]) >= 3 else None
-        extra = " ".join([*(f"{x['title']} {' '.join(x['points'])}" for x in key3), *([fl["title"], fl["sub"], *(f"{x['title']} {x['desc']}" for x in fl["steps"])] if fl else []), *(" ".join(r) for r in (cmp_ or {}).get("rows", [])), str(n.get("one_line") or "")])
+        op = n.get("onepage") if isinstance(n.get("onepage"), dict) else None
+        if op:                                    # 한 장 정리 카드(v6.41)
+            tot = op.get("total") if isinstance(op.get("total"), dict) else None
+            op = {"title": str(op.get("title") or "")[:22], "items": [{"name": str(x.get("name", ""))[:18], "big": str(x.get("big", ""))[:24], "lines": [str(y)[:34] for y in _list(x.get("lines"), 2)]}
+                                                                    for x in _list(op.get("items"), 6) if isinstance(x, dict) and x.get("name") and x.get("big")],
+                  "total": {"label": str(tot.get("label") or "")[:20], "value": str(tot.get("value") or "")[:26], "note": str(tot.get("note") or "")[:50]} if tot and tot.get("value") else None}
+            op = op if len(op["items"]) >= 3 else None
+        optext = (f"{op['title']} " + " ".join(f"{x['name']} {x['big']} {' '.join(x['lines'])}" for x in op["items"]) + " " + " ".join((op["total"] or {}).values())) if op else ""
+        extra = " ".join([optext, str(n.get("ask") or ""),
+                          *(f"{x['title']} {' '.join(x['points'])}" for x in key3), *([fl["title"], fl["sub"], *(f"{x['title']} {x['desc']}" for x in fl["steps"])] if fl else []), *(" ".join(r) for r in (cmp_ or {}).get("rows", [])), str(n.get("one_line") or "")])
         full += " " + extra                       # 카드에 들어가는 숫자도 근거 검사를 받는다
         return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
-                "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 15)],
+                "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 20)], "onepage": op, "ask": str(n.get("ask") or "")[:80],
                 "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
                 "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) >= 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
@@ -1371,12 +1380,36 @@ class Blog:
         if not table:                            # 표 카드가 있으면 체크리스트는 글로 둔다(검색에 잡히는 글자를 남기고, 같은 모양 카드가 겹치지 않게)
             check = safe("체크리스트", lambda: BC.checklist(pre + "-check.png", nv.get("checklist_title") or "체크리스트", nv.get("checklist") or []))
         photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
-        extra = {"key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
+        op = nv.get("onepage") or {}
+        extra = {"onepage": safe("한 장 정리", lambda: BC.onepage(pre + "-onepage.png", op.get("title") or (p["keyword"] or "")[:14] + " 한 장 정리", op.get("items"), op.get("total"))) if op else None,
+                 "links": self.related(pid),
+                 "key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or "")),
                  "chart": safe("내 기록 그래프", lambda: BC.bars(pre + "-usage.png", **chart)) if chart else None}
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
+
+    def related(self, pid, n=3):
+        """이 글과 이어 읽을 만한, 내가 네이버에 올린 글(제목, 주소). 같은 갈래이거나 제목·키워드 낱말이 둘 이상 겹치는 글만."""
+        me = self.db.one("SELECT p.title, p.keyword, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.id=?", (int(pid),))
+        if not me:
+            return []
+        tok = lambda s: {w for w in re.split(r"[^0-9A-Za-z가-힣]+", str(s or "")) if len(w) >= 2 and not w.isdigit()}
+        mine, out = tok(me["title"]) | tok(me["keyword"]), []
+        for r in self.db.q("SELECT p.id, p.title, p.keyword, p.naver, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.id != ? AND p.naver LIKE '%\"posted\"%' ORDER BY p.id DESC LIMIT 200", (int(pid),)):
+            try:
+                nv = json.loads(r["naver"] or "null") or {}
+            except ValueError:
+                continue
+            if not nv.get("posted") or not str(nv.get("url") or "").startswith("http"):
+                continue
+            both = len(mine & (tok(r["title"]) | tok(r["keyword"])))
+            score = both + (2 if me["category"] and r["category"] == me["category"] else 0)
+            if score >= 2:
+                out.append((score, r["id"], str(nv.get("title") or r["title"]), nv["url"]))
+        out.sort(key=lambda x: (-x[0], -x[1]))
+        return [(t, u) for _, _, t, u in out[:n]]
 
     def art_files(self, pid):
         d = os.path.join(self.ego.dir, "img")

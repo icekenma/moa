@@ -174,6 +174,9 @@ def naver_parts(n, url):
     if outro:
         hs += [_NV_GAP, _nv(t(outro))]
         ts += ["", plain(outro)]
+    if n.get("ask"):                              # 읽는 사람에게 묻는 한 줄(댓글을 부르는 질문)
+        hs += [_NV_GAP, _nv("💬 " + t(n["ask"]), 17, "#1f2d3d", True)]
+        ts += ["", plain(n["ask"])]
     if url:
         hs.append(f'<p><a href="{escape(url)}">{escape(url)}</a></p>')
         ts.append(url)
@@ -214,7 +217,10 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     if cover:
         out.append({"img": cover})
     txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])] + [_NV_GAP], [plain(x) for x in n.get("intro", [])])
-    if table:
+    if extra.get("onepage"):                     # 한 장 정리(v6.41): 글 전체를 그림 한 장으로 맨 위에. 이때 '한눈에 보기' 표는 글 끝으로 보낸다
+        txt([_NV_GAP, _nv("▌ 한 장 정리", 24, "#00a86b", True)], ["", "■ 한 장 정리"])
+        out.append({"img": extra["onepage"]})
+    elif table:
         out.append({"img": table})
     if extra.get("chart"):                       # 내 기록 사용기: 가계부를 달마다 합친 그래프(사진 대신 증거)
         out.append({"img": extra["chart"]})
@@ -231,10 +237,15 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
                 photo()
         elif i and ph and (dense or i % 2 == 1 or len(secs) <= 2):      # 그 밖에는 구역 두 개마다(짧은 글·내 사진 글은 구역마다) 사진 한 장
             photo()
-        txt([_NV_GAP, _nv("▌ " + t(s.get("heading", "")), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
-            ["", "■ " + plain(s.get("heading", ""))] + [plain(x) for x in s.get("lines", [])])
+        hd = str(s.get("heading", ""))
+        hd = hd if re.match(r"\s*\d", hd) else f"{i + 1}. {hd}"          # 구역에 번호를 붙인다(v6.41). 이미 숫자로 시작하면 그대로
+        txt([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
+            ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
     while dense and ph:                          # 내 사진은 남기지 않고 모두 넣는다
         photo()
+    if extra.get("onepage") and table:
+        txt([_NV_GAP, _nv("▌ 한눈에 보기", 24, "#00a86b", True)], ["", "■ 한눈에 보기"])
+        out.append({"img": table})
     if n.get("checklist"):
         title = n.get("checklist_title") or "체크리스트"
         txt([_NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(title)])
@@ -249,9 +260,16 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     if outro:
         hs += [_NV_GAP, _nv(t(outro))]
         ts += ["", plain(outro)]
+    if n.get("ask"):                              # 읽는 사람에게 묻는 한 줄(댓글을 부르는 질문)
+        hs += [_NV_GAP, _nv("💬 " + t(n["ask"]), 17, "#1f2d3d", True)]
+        ts += ["", plain(n["ask"])]
     if url:
         hs.append(f'<p><a href="{escape(url)}">{escape(url)}</a></p>')
         ts.append(url)
+    links = [(a, b) for a, b in (extra.get("links") or []) if a and str(b).startswith("http")][:3]
+    if links:                                    # 내가 올린 관련 글로 잇는다(v6.41). 남의 글은 넣지 않는다
+        hs += [_NV_GAP, _nv("▌ 함께 보면 좋은 글", 20, "#00a86b", True)] + [f'<p>→ <a href="{escape(b)}">{escape(a)}</a></p>' for a, b in links]
+        ts += ["", "■ 함께 보면 좋은 글"] + [f"→ {a} {b}" for a, b in links]
     hs += [_NV_GAP, _nv(escape(DISCLOSURE), 13, "#8a8f98")]
     ts += ["", DISCLOSURE]
     if tags:

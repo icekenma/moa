@@ -231,11 +231,12 @@ def test_topic_reads_body_and_keeps_photos(env, tmp_path):
     from PIL import Image
     assert max(Image.open(g.img_path(jid, full["imgs"][0]["f"] + "_t")).size) <= G.THUMB_SIDE
     assert g.rows(jid, q="풀프레임")["match"] == 1                       # 본문에서도 찾는다
-    # 다시 모으기: 읽은 글은 또 열지 않고, 짧게 읽힌 글은 한 번 더만, 사람 확인이 떴던 글은 다시 본다
+    # 다시 모으기: 읽은 글은 또 열지 않고, 짧게 읽힌 글과 (네이버가 아닌 사이트의) 사람 확인 화면이 뜬 글은 한 번 더만 본다
     g.run(jid)
     assert sorted(box["read"]) == ["https://m.blog.naver.com/cam2/22", "https://news.example.com/a/1"]
+    box["read"] = None
     g.run(jid)
-    assert box["read"] == ["https://news.example.com/a/1"] and g.row(jid, a["_id"])["body"].startswith("오래된")
+    assert box["read"] is None and g.row(jid, a["_id"])["body"].startswith("오래된")
     c = create_app(rt).test_client()
     assert c.get(f"/api/gather/job/{jid}/img/{full['imgs'][0]['f']}_t").mimetype == "image/jpeg" and c.get(f"/api/gather/job/{jid}/img/zz").status_code == 404
     assert c.get(f"/api/gather/job/{jid}/row/{a['_id']}").get_json()["job"]["name"] == "캐논 5D 색감"
@@ -396,12 +397,17 @@ def test_auto_wall_holds_and_topic_sector_rotates(auto_env):
     v = g.view()["jobs"][0]
     assert v["last"]["state"] == "wall" and "12시간 쉼" in v["last"]["msg"] and v["auto"]["hold"] and a.due(job, datetime.now() + GA.timedelta(hours=11)) is False
     assert box["opened"] == [] and a.due(job, datetime.now() + GA.timedelta(hours=13)) is True          # 넘기지 않고 쉰 뒤 다시
+    lg = a.log()
+    w = lg["walls"][0]
+    assert (w["stage"], w["host"], w["day_lists"], w["day_reads"], w["cyc_lists"], w["held"]) == ("매장 찾기", "pcmap.place.naver.com", 0, 0, 0, True)
+    assert lg["summary"]["n"] == 1 and lg["days"][-1]["walls"] == 1 and lg["days"][-1]["lists"] == 1 and len(lg["days"]) == 14 and lg["caps"]["reads"] == 100
     # 주제 분야: 가게 단계 없이 세부마다 글을 찾는다. 한 바퀴에 검색 화면 6개까지
-    names = [n for n in CATS.tree()["sectors"][3]["groups"][1]["items"]] + [n for n in CATS.tree()["sectors"][3]["groups"][2]["items"]]
-    picks = [f"mirrorless/{n}" for n in CATS.tree()["sectors"][3]["groups"][1]["items"]] + [f"lens/{n}" for n in CATS.tree()["sectors"][3]["groups"][2]["items"]]
+    cam_groups = CATS.tree()["sectors"][3]["groups"]
+    picks = [f"{gr['id']}/{n}" for gr in (cam_groups[1], cam_groups[2], cam_groups[0], cam_groups[3]) for n in gr["items"]]
+    names = picks
     box["wall"] = None
     cam = g.add({"kind": "auto", "cfg": {"sector": "camera", "picks": picks, "per": 1}})["id"]
-    assert len(a.targets(g._job(cam))) == len(names) >= 8
+    assert len(a.targets(g._job(cam))) == len(names) > GA.LISTS
     box["posts"]["소니 풀프레임 미러리스"] = [_post(11, "소니 풀프레임 미러리스 입문기"), _post(12, "소니 풀프레임 미러리스 둘째 글")]
     g.run(cam)
     last = g.view()["jobs"][0]["last"]
@@ -433,7 +439,7 @@ def test_whole_province_is_one_target_and_cycle_uses_all_its_screens(auto_env):
         box["stores"][t["place_q"]] = [{"id": "5%05d" % i, "name": f"{t['region'][-3:]}집{i}"} for i in range(3)]
     g.run(many)
     st = g.view()["jobs"][0]["last"]["stat"]
-    assert st["lists"] == GA.LISTS and rt.db.one("SELECT COUNT(*) AS n FROM ga_targets WHERE job_id=? AND disc_ts IS NOT NULL", (many,))["n"] == 2      # 가게 찾기 2 + 글 찾기 4
+    assert st["lists"] == GA.LISTS and rt.db.one("SELECT COUNT(*) AS n FROM ga_targets WHERE job_id=? AND disc_ts IS NOT NULL", (many,))["n"] == 3      # 화면 12개 = 가게 찾기 3 + 글 찾기 9
 
 
 def test_permission_prompts_are_denied_up_front_and_handoff_is_explained(tmp_path):
@@ -447,3 +453,38 @@ def test_permission_prompts_are_denied_up_front_and_handoff_is_explained(tmp_pat
     ego.runner = lambda js, t: "A browser permission prompt for location access has appeared.\nThe user now controls this task space. Wait for the user to handle the prompt."
     with pytest.raises(Exception, match="위치 권한"):
         ego.harvest([{"url": "https://pcmap.place.naver.com/restaurant/list?query=x", "opt": {}}], GA.STORES_JS)
+
+
+def test_reads_stop_at_naver_wall_and_log_says_how_far_it_got(auto_env):
+    """본문을 읽다 네이버가 사람 확인 화면을 띄우면 거기서 멈추고, 그날 몇 편째·그 바퀴 몇 번째였는지 적는다. 다른 사이트의 확인 화면은 적기만 한다."""
+    rt, box = auto_env
+    g, a = rt.gather, rt.gather.auto
+    jid = g.add({"kind": "auto", "cfg": {"sector": "camera", "picks": ["mirrorless/소니 풀프레임", "lens/망원"], "per": 10}})["id"]
+    box["posts"]["소니 풀프레임 미러리스"] = [_post(i, f"소니 풀프레임 미러리스 글 {i}", host="cam.tistory.com") for i in range(20, 30)]
+    box["posts"]["망원렌즈"] = [_post(i, f"망원렌즈 후기 {i}") for i in range(40, 50)]
+    real = rt.blog.ego.runner
+    n = {"reads": 0}
+
+    def runner(js, timeout):
+        D = json.loads(js.split("const D = ", 1)[1].split(";\n", 1)[0])
+        if "urls" not in D:
+            return real(js, timeout)
+        out = []
+        for u in D["urls"]:
+            n["reads"] += 1
+            wall = n["reads"] == 4 and "tistory" in u or n["reads"] == 14                      # 4번째(다른 사이트)와 14번째(네이버)에서 사람 확인 화면
+            out.append({"url": u, "final": u, "ok": True, "wall": bool(wall), "text": "" if wall else "본문 " * 60, "imgs": []})
+        return "@@EGO@@" + json.dumps({"pages": out})
+    rt.blog.ego.runner = runner
+    g.run(jid)
+    last = g.view()["jobs"][0]["last"]
+    assert last["state"] == "wall" and last["stat"]["lists"] == 2 and last["stat"]["opened"] == 20 and n["reads"] == 20            # 10편씩 두 묶음, 둘째 묶음에서 멈춤
+    lg = a.log()
+    held = [w for w in lg["walls"] if w["held"]]
+    other = [w for w in lg["walls"] if not w["held"]]
+    assert len(other) == 1 and other[0]["host"] == "cam.tistory.com" and other[0]["cyc_reads"] == 3 and lg["summary"]["other"] == 1
+    assert len(held) == 1 and (held[0]["stage"], held[0]["day_reads"], held[0]["cyc_reads"], held[0]["day_lists"]) == ("본문 읽기", 13, 13, 2)
+    assert lg["summary"]["n"] == 1 and lg["summary"]["min_reads"] == 13 and lg["today"]["reads"] == 20 and lg["days"][-1]["reads"] == 20
+    assert g._job(jid)["cols"]["hold"] and a.due(g._job(jid), datetime.now() + GA.timedelta(hours=7)) is False
+    c = create_app(rt).test_client()
+    assert c.get("/api/gather/auto/log").get_json()["summary"]["n"] == 1

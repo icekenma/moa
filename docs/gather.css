@@ -187,6 +187,8 @@ html[data-sec="gather"] .tab:not(.on),html[data-sec="gather"] .tab svg{color:rgb
 .ga-k-auto,.ga-glyph.ga-s{background:var(--ga-ink);color:#fff}
 .ga-day,.ga-meter{display:grid;grid-template-columns:74px 1fr auto;align-items:center;gap:10px;font-size:12px;color:var(--ga-ink2);font-variant-numeric:tabular-nums}
 .ga-day{grid-template-columns:auto 1fr auto;padding:10px 13px;border-radius:12px;background:var(--ga-card);border:1px solid var(--ga-line)}
+.ga-day u{grid-column:1/-1;text-decoration:none;font-size:12px;font-weight:700;color:var(--ga-blue)}
+.ga-day u::after{content:" ›"}
 .ga-day i,.ga-meter i{height:6px;border-radius:3px;background:var(--ga-blue-s);overflow:hidden}
 .ga-day i b,.ga-meter i b{display:block;height:100%;border-radius:3px;background:var(--ga-blue)}
 .ga-day em,.ga-meter em{font-style:normal;font-weight:700;color:var(--ga-ink)}
@@ -269,6 +271,44 @@ html[data-sec="gather"] .tab:not(.on),html[data-sec="gather"] .tab svg{color:rgb
 .ga-thumbs>span{width:40px;height:40px;border-radius:7px;overflow:hidden;background:var(--ga-wash)}
 .ga-only{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 13px;border-radius:12px;background:var(--ga-blue-s);font-size:13px;font-weight:700;color:#1B2F9E}
 .ga-only a{color:var(--ga-blue)!important;text-decoration:underline!important;text-underline-offset:3px;white-space:nowrap}
+
+/* 속도·멈춤 기록 */
+.ga-day2{display:flex;flex-direction:column;gap:8px;padding:12px 13px;border-radius:14px;background:var(--ga-card);border:1px solid var(--ga-line)}
+.ga-sumbox{display:flex;flex-direction:column;gap:5px;padding:14px;border-radius:14px;background:var(--ga-blue-s);color:#1B2F9E;font-size:13.5px;line-height:1.55;font-variant-numeric:tabular-nums}
+.ga-sumbox.hit{background:#FFF4F1;color:#6B2A1B}
+.ga-sumbox b{font-weight:800}
+.ga-logchart{display:flex;flex-direction:column;gap:8px;padding:14px 12px 10px;background:var(--ga-card);border:1px solid var(--ga-line);border-radius:16px}
+.ga-logchart figcaption b{font-size:14.5px;font-weight:800;letter-spacing:-.02em}
+.ga-logchart svg{width:100%;height:auto;display:block}
+.ga-logchart text{font-size:10.5px;fill:var(--ga-ink2);font-variant-numeric:tabular-nums}
+.ga-logchart text.val{fill:var(--ga-ink);font-weight:700}
+.ga-logchart .ax{stroke:var(--ga-line);stroke-width:1}
+.ga-logchart .cap{stroke:var(--ga-ink2);stroke-width:1;stroke-dasharray:3 4;opacity:.7}
+.ga-bar{cursor:pointer;outline:0}
+.ga-bar .v{fill:var(--ga-blue);opacity:.55}
+.ga-bar .z{fill:var(--ga-line)}
+.ga-bar .w{fill:var(--ga-bad)}
+.ga-bar:hover .v,.ga-bar.on .v,.ga-bar:focus-visible .v{opacity:1}
+.ga-bar:focus-visible rect:first-of-type{stroke:var(--ga-blue);stroke-width:1.5}
+.ga-key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--ga-ink2)}
+.ga-key span{display:inline-flex;align-items:center;gap:5px}
+.ga-key i{display:inline-block}
+.ga-key .k1{width:9px;height:9px;border-radius:2px;background:var(--ga-blue)}
+.ga-key .k2{width:0;height:0;border:5px solid transparent;border-top:0;border-bottom:9px solid var(--ga-bad)}
+.ga-key .k3{width:14px;border-top:1.5px dashed var(--ga-ink2)}
+.ga-daysel{font-size:12.5px;color:var(--ga-ink2);padding:8px 10px;border-radius:10px;background:var(--ga-wash);font-variant-numeric:tabular-nums}
+.ga-daysel b{color:var(--ga-ink)}
+.ga-walls{display:flex;flex-direction:column;gap:8px}
+.ga-walls li{display:flex;flex-direction:column;gap:4px;padding:12px 14px 12px 17px;background:var(--ga-card);border:1px solid var(--ga-line);border-radius:14px;position:relative}
+.ga-walls li::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--ga-bad)}
+.ga-walls li.soft::before{background:var(--ga-line)}
+.ga-walls div{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 9px}
+.ga-walls time{font-size:12px;color:var(--ga-ink2);font-variant-numeric:tabular-nums}
+.ga-walls div b{font-size:14px;font-weight:800}
+.ga-walls div span{font-size:12px;color:var(--ga-ink2);word-break:break-all}
+.ga-walls p{font-size:13px;line-height:1.55;color:#33406B;font-variant-numeric:tabular-nums}
+.ga-walls p b{color:var(--ga-ink);font-weight:800}
+.ga-walls small{font-size:11.5px;color:var(--ga-ink2)}
 
 /* 새 수집 */
 .ga-form{display:flex;flex-direction:column;gap:12px}

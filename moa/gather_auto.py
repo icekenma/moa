@@ -6,7 +6,8 @@
 - 대상(target) = 지역 × 세부. 가게를 찾는 분야(store)는 대상마다 네이버 플레이스 목록에서 가게를 찾고(ga_stores), 가게마다 블로그 글을 찾아
   새 글을 `per`편까지 올린 뒤 본문·사진을 읽는다. 주제 분야(topic)는 대상이 곧 검색어다(가게 단계 없음, ga_stores에 kind 'topic' 한 줄).
 - 한 바퀴(cycle)의 몫과 하루 몫은 코드로 묶는다. 한 바퀴: 목록·검색 화면 `LISTS`개 + 글 `READS`편. 하루(자동수집 전체): 글 `DAY_READS`편·화면 `DAY_LISTS`개.
-  주기는 하루 1·2·4번 가운데 고른다. 이 몫을 늘리려면 사용자 확인(네이버가 사람 확인 화면을 띄우면 내 로그인에 불편이 생긴다).
+  사용자 결정(2026-12-08): "우선 속도를 올리고, 로그를 남겨 사람 확인 화면으로 어느 시점에 정지되는지 확인할 수 있게. 하루 100편 기준"
+  → 하루 100편·한 바퀴 25편으로 올리고, 멈춘 시점을 `ga_walls`에 적어 화면(자동수집 › 속도·멈춤 기록)에서 본다. 더 올리려면 다시 사용자 확인.
 - 사람 확인 화면이 뜨면 그 바퀴를 멈추고 `HOLD_H`시간 쉰다. 넘기는 길을 만들지 않는다. 읽기만 한다.
 """
 import json
@@ -17,9 +18,11 @@ from urllib.parse import quote
 
 from . import gather_cats as CATS
 
-LISTS, READS = 6, 12             # 한 바퀴에 여는 목록·검색 화면 수, 글 수
-DAY_LISTS, DAY_READS = 30, 60    # 자동수집 전체의 하루 몫
-EVERY = {24: "하루 1번", 12: "하루 2번", 6: "하루 4번"}
+LISTS, READS = 12, 25            # 한 바퀴에 여는 목록·검색 화면 수, 글 수(2026-12-08 사용자 결정으로 6·12 → 12·25)
+DAY_LISTS, DAY_READS = 50, 100   # 자동수집 전체의 하루 몫(같은 날 30·60 → 50·100, "하루에 100편 기준")
+READ_CHUNK = 10                  # 글은 이만큼씩 나눠 연다(중간에 사람 확인 화면이 뜨면 거기서 멈추고, 그때까지 읽은 것은 남는다)
+EVERY = {24: "하루 1번", 12: "하루 2번", 6: "하루 4번", 3: "3시간마다"}
+EVERY_DEFAULT = 6                # 새 자동수집의 기본 주기: 하루 4번 × 25편 = 하루 몫 100편
 PER = (1, 10, 3)                 # 가게(주제)마다 한 번에 올리는 새 글: 최소·최대·기본
 STORES = (3, 20, 8)              # 대상(지역 × 세부)마다 찾는 가게 수
 IMGS = (0, 12, 6)                # 글마다 보관하는 사진 수
@@ -116,6 +119,10 @@ class Auto:
         self.g = g
         self._cc = {}
         self.db = db = g.db
+        # 사람 확인 화면이 뜬 시점 기록: 그날 몇 편·몇 화면째였는지, 그 바퀴에서 몇 번째 요청이었는지(어느 속도까지 괜찮은지 보려는 것)
+        db.x("""CREATE TABLE IF NOT EXISTS ga_walls(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, job_id INTEGER NOT NULL, run_id INTEGER, stage TEXT NOT NULL,
+                host TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', day_reads INTEGER NOT NULL DEFAULT 0, day_lists INTEGER NOT NULL DEFAULT 0,
+                cyc_reads INTEGER NOT NULL DEFAULT 0, cyc_lists INTEGER NOT NULL DEFAULT 0, held INTEGER NOT NULL DEFAULT 1)""")
         db.x("""CREATE TABLE IF NOT EXISTS ga_targets(job_id INTEGER NOT NULL, tkey TEXT NOT NULL, disc_ts TEXT, disc_n INTEGER NOT NULL DEFAULT 0,
                 tries INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', PRIMARY KEY(job_id, tkey))""")
         db.x("""CREATE TABLE IF NOT EXISTS ga_stores(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL, tkey TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'store',
@@ -150,9 +157,9 @@ class Auto:
         if n > MAX_TARGETS:
             raise ValueError(f"지역 × 세부가 {n}개예요. 자동수집 하나에 {MAX_TARGETS}개까지라 나눠서 만들어 주세요")
         try:
-            every = int(c.get("every") or 12)
+            every = int(c.get("every") or EVERY_DEFAULT)
         except (TypeError, ValueError):
-            every = 12
+            every = EVERY_DEFAULT
         if every not in EVERY:
             raise ValueError("주기를 골라 주세요")
         skip = c.get("skip")
@@ -259,7 +266,7 @@ class Auto:
         if not job["on"] or self.hold(job, now):
             return False
         last = job.get("last_auto") or ""
-        if len(last) > 10 and last > (now - timedelta(hours=int(job["cfg"].get("every") or 12))).isoformat(timespec="seconds"):
+        if len(last) > 10 and last > (now - timedelta(hours=int(job["cfg"].get("every") or EVERY_DEFAULT))).isoformat(timespec="seconds"):
             return False
         ll, lr = self.left_today(now)
         return ll > 0 and lr > 0 and self.has_work(job, now)
@@ -271,7 +278,7 @@ class Auto:
         t = now
         last = job.get("last_auto") or ""
         if len(last) > 10:
-            t = max(t, datetime.fromisoformat(last) + timedelta(hours=int(job["cfg"].get("every") or 12)))
+            t = max(t, datetime.fromisoformat(last) + timedelta(hours=int(job["cfg"].get("every") or EVERY_DEFAULT)))
         h = self.hold(job, now)
         if h:
             t = max(t, datetime.fromisoformat(h))
@@ -294,6 +301,7 @@ class Auto:
         sec = CATS.sector(c["sector"])
         day_l, day_r = self.left_today(now)
         lists_left, reads_left = min(LISTS, day_l), min(READS, day_r)
+        used0 = self.used_today(now)               # 이 바퀴 전까지 오늘 쓴 몫(멈춘 시점을 적을 때 쓴다)
         tg = self.targets(job)
         tmap = {t["key"]: t for t in tg}
         self._sync(job, tg)
@@ -301,6 +309,11 @@ class Auto:
         rid = self.db.x("INSERT INTO ga_runs(job_id,ts,auto,state) VALUES(?,?,?,'ok')", (jid, _now(), int(auto)))
         stat = {"lists": 0, "stores": 0, "posts": 0, "opened": 0, "read": 0, "pics": 0}
         notes, wall = [], False
+
+        def hit(stage, url, lists_before, reads_before, held=True):
+            """사람 확인 화면이 뜬 시점을 적는다: 이번 바퀴에서 그 요청 앞에 연 화면·글 수, 오늘 전체로는 몇 번째였는지."""
+            self.db.x("INSERT INTO ga_walls(ts,job_id,run_id,stage,host,url,day_reads,day_lists,cyc_reads,cyc_lists,held) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                      (_now(), jid, rid, stage, GM._host(url), str(url)[:300], used0["reads"] + reads_before, used0["lists"] + lists_before, reads_before, lists_before, int(held)))
         try:
             # 1) 가게 찾기: 아직 가게를 모르는 대상부터. 이번 바퀴의 화면 몫이 글 찾기로 다 차지 않으면 그만큼 대상을 더 찾는다
             #    (v6.34: 한 바퀴에 한 대상씩만 찾아, 대상이 많으면 화면 몫이 남는데도 대상 수만큼 바퀴가 걸렸다)
@@ -312,11 +325,14 @@ class Auto:
                 take = disc[:n]
                 pages = [{"url": PLACE_URL[sec.get("place") or "place"].format(q=quote(t["place_q"])), "opt": {"max": c["stores"]}} for t in take]
                 got = g.ego.harvest(pages, STORES_JS, name=f"gather auto stores {jid}")
+                base = stat["lists"]
                 stat["lists"] += len(pages)
                 lists_left -= len(pages)
-                for t, res in zip(take, got or []):
+                for i, (t, res) in enumerate(zip(take, got or [])):
                     r = self._save_stores(jid, t, res or {}, c["stores"])
                     if r is None:
+                        if not wall:
+                            hit(f"{sec['unit']} 찾기", pages[i]["url"], base + i, 0)
                         wall = True
                     else:
                         stat["stores"] += r["new"]
@@ -337,11 +353,14 @@ class Auto:
                     todo.append(s)
                 if pages:
                     got = g.ego.harvest(pages, GM.HARVEST_JS, name=f"gather auto posts {jid}")
+                    base = stat["lists"]
                     stat["lists"] += len(pages)
                     added = {}
-                    for pg, res in zip(pages, got or []):
+                    for i, (pg, res) in enumerate(zip(pages, got or [])):
                         s, t = pg["_s"], tmap[pg["_s"]["tkey"]]
                         if res.get("wall") and not res.get("items"):
+                            if not wall:
+                                hit("글 찾기", pg["url"], base + i, 0)
                             wall = True
                             continue
                         if not res.get("ok"):
@@ -364,13 +383,24 @@ class Auto:
                             self.db.x("UPDATE ga_stores SET searched_ts=? WHERE id=?", (_now(), s["id"]))
                     stat["posts"] = sum(added.values())
             # 3) 새 글 읽기(본문·사진): 먼저 찾은 글부터
-            if not wall and reads_left > 0:
-                r = g._read_new(job, rid, limit=reads_left, oldest=True, write=False)
-                stat.update(opened=r["opened"], read=r["done"], pics=r["pics"])
-                if r["walls"] and not r["done"]:
-                    wall = True
+            #    READ_CHUNK편씩 나눠 연다. 네이버의 사람 확인 화면이 뜨면 거기서 멈춘다(남은 글은 다음 바퀴에)
+            while not wall and reads_left - stat["opened"] > 0:
+                r = g._read_new(job, rid, limit=min(READ_CHUNK, reads_left - stat["opened"]), oldest=True, write=False)
+                if not r["opened"]:
+                    break
+                for i, url in r["wall_list"]:
+                    naver = GM._host(url).endswith("naver.com")
+                    if naver and not wall:
+                        hit("본문 읽기", url, stat["lists"], stat["opened"] + i)
+                        wall = True
+                    elif not naver:
+                        hit("본문 읽기", url, stat["lists"], stat["opened"] + i, held=False)      # 그 사이트 자체의 확인 화면: 적기만 하고 쉬지는 않는다
+                stat["opened"] += r["opened"]
+                stat["read"] += r["done"]
+                stat["pics"] += r["pics"]
                 if r.get("err"):
                     notes.append(r["err"])
+                    break
         except Exception as e:
             notes.append(str(e)[:160])
             self.db.x("UPDATE ga_runs SET state='fail' WHERE id=?", (rid,))
@@ -462,7 +492,7 @@ class Auto:
             pass
         return {"sector": sec["id"], "sector_name": sec["name"], "mode": sec["mode"], "unit": sec["unit"], "targets": len(tg), "found": found if sec["mode"] == "store" else len(tg),
                 "stores": sum(1 for s in stores if s["kind"] == "store"), "searched": sum(1 for s in stores if s["searched_ts"]), "units": len(stores),
-                "posts": tot["posts"], "read": tot["read"], "pics": tot["pics"], "mb": round(size / 1048576, 1), "every": EVERY[int(c.get("every") or 12)],
+                "posts": tot["posts"], "read": tot["read"], "pics": tot["pics"], "mb": round(size / 1048576, 1), "every": EVERY[int(c.get("every") or EVERY_DEFAULT)],
                 "hold": self.hold(job), "why": self.state(job).get("why") if self.hold(job) else "", "today": {"reads": u["reads"], "cap": DAY_READS},
                 "picks": [CATS.leaf(sec, p)["name"] for p in c["picks"] if CATS.leaf(sec, p)], "regions": [CATS.region(r)["label"] for r in c.get("regions") or [] if CATS.region(r)]}
 
@@ -488,6 +518,39 @@ class Auto:
                             "stores": ss, "posts": sum(s["posts"] for s in ss), "read": sum(s["read"] for s in ss), "pics": sum(s["pics"] for s in ss)})
         return {"job": self.g._brief_job(job), "targets": targets}
 
+    def log(self, days=14):
+        """속도·멈춤 기록: 날마다 연 글·화면 수와, 사람 확인 화면이 뜬 시점들."""
+        now = datetime.now()
+        since = (now - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+        per = {}
+        for r in self.db.q("SELECT r.ts, r.stat FROM ga_runs r JOIN ga_jobs j ON j.id=r.job_id WHERE j.kind='auto' AND r.ts>=? AND r.stat IS NOT NULL", (since,)):
+            st, d = json.loads(r["stat"]), per.setdefault(r["ts"][:10], {"reads": 0, "lists": 0, "runs": 0, "walls": 0})
+            d["reads"] += int(st.get("opened") or 0)
+            d["lists"] += int(st.get("lists") or 0)
+            d["runs"] += 1
+        names = {j["id"]: j["name"] for j in self.db.q("SELECT id, name FROM ga_jobs")}
+        walls = []
+        for w in self.db.q("SELECT * FROM ga_walls ORDER BY id DESC LIMIT 60"):
+            w["job"] = names.get(w["job_id"], "지운 자동수집")
+            w["held"] = bool(w["held"])
+            walls.append(w)
+            if w["held"] and w["ts"][:10] in per:
+                per[w["ts"][:10]]["walls"] += 1
+        out_days = []
+        for i in range(days - 1, -1, -1):
+            day = (now - timedelta(days=i)).strftime("%Y-%m-%d")
+            out_days.append(dict(per.get(day) or {"reads": 0, "lists": 0, "runs": 0, "walls": 0}, day=day))
+        held = [w for w in walls if w["held"]]
+        clean = [d["reads"] for d in out_days if d["reads"] and not d["walls"]]
+        summ = {"n": len(held), "other": len(walls) - len(held), "by_stage": {}, "clean_max": max(clean) if clean else 0, "clean_days": len(clean)}
+        for w in held:
+            summ["by_stage"][w["stage"]] = summ["by_stage"].get(w["stage"], 0) + 1
+        if held:
+            summ.update(min_reads=min(w["day_reads"] for w in held), avg_reads=round(sum(w["day_reads"] for w in held) / len(held)),
+                        min_lists=min(w["day_lists"] for w in held), avg_lists=round(sum(w["day_lists"] for w in held) / len(held)), last=held[0]["ts"])
+        u = self.used_today(now)
+        return {"days": out_days, "walls": walls, "summary": summ, "today": u, "caps": {"reads": DAY_READS, "lists": DAY_LISTS, "cycle_reads": READS, "cycle_lists": LISTS, "hold_h": HOLD_H}}
+
     def limits(self):
         return {"per": list(PER), "stores": list(STORES), "imgs": list(IMGS), "every": [[k, v] for k, v in EVERY.items()], "max_targets": MAX_TARGETS,
-                "cycle": {"lists": LISTS, "reads": READS}, "day": {"lists": DAY_LISTS, "reads": DAY_READS}, "max_plans": MAX_PLANS}
+                "cycle": {"lists": LISTS, "reads": READS}, "day": {"lists": DAY_LISTS, "reads": DAY_READS}, "max_plans": MAX_PLANS, "every_default": EVERY_DEFAULT, "hold_h": HOLD_H}

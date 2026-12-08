@@ -1682,6 +1682,10 @@ def create_app(rt, updater=None):
         from .gather_cats import tree
         return jsonify(dict(tree(), limits=rt.gather.auto.limits()))
 
+    @app.get("/api/gather/auto/log")
+    def gather_auto_log():
+        return _ga(rt.gather.auto.log)
+
     @app.get("/api/gather/job/<int:jid>/auto")
     def gather_auto(jid):
         return _ga(rt.gather.auto.detail, jid)

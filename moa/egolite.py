@@ -301,7 +301,7 @@ class EgoLite:
     out.pages.push(r);
     await page.waitForTimeout(1200);
   }"""
-        data = {"pages": [{"url": p["url"], "opt": p.get("opt") or {}} for p in list(pages)[:6]]}
+        data = {"pages": [{"url": p["url"], "opt": p.get("opt") or {}} for p in list(pages)[:12]]}        # 수집 한 번의 주소 수는 부르는 쪽(gather.MAX_URLS, gather_auto.LISTS)이 정한다. 여기는 그 최댓값
         return self.run(self.script(name, data, body), timeout=60 + 60 * len(data["pages"]))["pages"]
 
     def read_articles(self, urls, fn_js, opt=None, name="gather read"):

@@ -630,9 +630,10 @@ class Gather:
     # ---------- 주제: 새 글을 열어 본문·사진 보관 ----------
     def _read_new(self, job, rid, limit=None, oldest=False, write=True):
         """아직 안 읽은 글을 최근 것부터(oldest면 먼저 찾은 것부터) limit개까지 열어 본문과 사진을 보관한다. 실패한 글은 두 번까지만 다시 본다.
-        돌려주는 값: {opened, done, pics, walls, err}. write면 그 수집 기록(ga_runs)에 결과 글을 적는다."""
+        돌려주는 값: {opened, done, pics, walls, wall_list, err}. write면 그 수집 기록(ga_runs)에 결과 글을 적는다.
+        wall_list는 사람 확인 화면이 뜬 글들 [(이번 묶음에서 몇 번째, 주소)] — 자동수집이 '어느 시점에 멈췄는지' 적는 데 쓴다."""
         jid, c = job["id"], job["cfg"]
-        out = {"opened": 0, "done": 0, "pics": 0, "walls": 0, "err": ""}
+        out = {"opened": 0, "done": 0, "pics": 0, "walls": 0, "wall_list": [], "err": ""}
         limit = min(PER_MAX, int(limit or c.get("per") or PER_RUN))
         todo = []
         for r in self.db.q(f"SELECT id, data FROM ga_rows WHERE job_id=? ORDER BY {'first_run, id' if oldest else 'first_run DESC, id'}", (jid,)):
@@ -653,11 +654,15 @@ class Gather:
                 self.db.x("UPDATE ga_runs SET msg=? WHERE id=?", (out["err"], rid))
             return out
         done = walls = pics = 0
-        for (row_id, d), res in zip(todo, got or []):
+        for i, ((row_id, d), res) in enumerate(zip(todo, got or [])):
             text = str(res.get("text") or "").strip() if res.get("ok") else ""
             if res.get("wall") and len(text) < 200:
                 walls += 1
-                continue                     # 사람 확인 화면: 시도 횟수를 올리지 않고 다음 수집 때 다시 본다
+                out["wall_list"].append((i, res.get("final") or d["link"]))
+                if not _host(res.get("final") or d["link"]).endswith("naver.com"):       # 네이버가 아닌 사이트의 자체 확인 화면: 두 번까지만 다시 본다
+                    d["tries"] = int(d.get("tries") or 0) + 1
+                    self.db.x("UPDATE ga_rows SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), row_id))
+                continue                     # 네이버의 사람 확인 화면: 시도 횟수를 올리지 않고 다음 수집 때 다시 본다
             if len(text) < 80:
                 d["tries"] = int(d.get("tries") or 0) + 1
             else:

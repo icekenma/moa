@@ -256,11 +256,12 @@
   // ================= 자동수집: 분야 → (지역) → 갈래 → 세부를 골라 두면 돌아가며 모은다 =================
   const plans = (v) => v.jobs.filter((j) => j.kind === "auto");
   const secOf = (id) => G.cats.sectors.find((s) => s.id === id);
-  const newW = () => ({ sector: null, sido: "서울", regions: [], group: null, picks: [], per: G.cats.limits.per[2], stores: G.cats.limits.stores[2], imgs: G.cats.limits.imgs[2], every: 12, edit: null });
+  const newW = () => ({ sector: null, sido: "서울", regions: [], group: null, picks: [], per: G.cats.limits.per[2], stores: G.cats.limits.stores[2], imgs: G.cats.limits.imgs[2], every: G.cats.limits.every_default || 12, edit: null });
   async function autoMount(h) {
     if (!G.cats) G.cats = await GET("/api/gather/auto/cats");
     const id = Number(h.params.get("id")) || null, edit = Number(h.params.get("edit")) || null;
     G.plan = null;
+    if (h.params.get("log")) { G.log = await GET("/api/gather/auto/log"); G.logDay = null; G.av = "log"; return; }
     if (edit) { const j = G.v.jobs.find((x) => x.id === edit && x.kind === "auto"); if (j) { const c = j.cfg, s = secOf(c.sector);
       G.w = Object.assign(newW(), { sector: c.sector, regions: (c.regions || []).slice(), sido: (c.regions && c.regions[0] && c.regions[0].sido) || "서울", picks: c.picks.slice(),
         group: c.picks[0].split("/")[0] || s.groups[0].id, per: c.per, stores: c.stores, imgs: c.imgs, every: c.every, edit, on: j.on }); G.av = "wiz"; return; } }
@@ -294,10 +295,10 @@
   function autoList(v) {
     const P = plans(v), L = G.cats.limits, used = P.length ? P[0].auto.today.reads : 0;
     return `${head("자동수집", "골라 둔 분류를 돌아가며 모아 서버에 쌓아요")}${egoStrip(v.ego)}
-      <p class="ga-day"><span>오늘 읽은 글</span><i><b style="width:${pct(used, L.day.reads)}%"></b></i><em>${used}/${L.day.reads}편</em></p>
+      <a class="ga-day" href="#gather/auto?log=1" aria-label="속도·멈춤 기록 보기"><span>오늘 읽은 글</span><i><b style="width:${pct(used, L.day.reads)}%"></b></i><em>${used}/${L.day.reads}편</em><u>속도·멈춤 기록</u></a>
       <ul class="ga-plans">${P.map(planCard).join("")}</ul>
       ${P.length < L.max_plans ? `<a class="ga-btn" href="#gather/auto?new=1">자동수집 더 만들기</a>` : ""}
-      <p class="ga-foot">한 바퀴에 목록·검색 화면 ${L.cycle.lists}개와 글 ${L.cycle.reads}편까지, 하루에는 자동수집 전체로 글 ${L.day.reads}편까지 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 12시간 쉬어요.</p>`;
+      <p class="ga-foot">한 바퀴에 목록·검색 화면 ${L.cycle.lists}개와 글 ${L.cycle.reads}편까지, 하루에는 자동수집 전체로 글 ${L.day.reads}편까지 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 ${L.hold_h}시간 쉬고, 뜬 시점은 '속도·멈춤 기록'에 남아요.</p>`;
   }
 
   // 만들기: 차례대로 고르는 한 장
@@ -356,7 +357,7 @@
       ${s.mode === "store" ? stepper("stores", `분류마다 ${s.unit}`, L.stores, w.stores, `지역 × 세부 하나에서 찾는 ${s.unit} 수`) : ""}
       ${stepper("imgs", "글마다 사진", L.imgs, w.imgs, "0이면 글만 보관")}
       <div class="ga-stepper"><div><b>주기</b><small>노트북과 Ego Lite가 켜져 있을 때 돌아요</small></div>
-        <span class="ga-every">${L.every.map(([h, t]) => `<button type="button" data-wevery="${h}" aria-pressed="${w.every === h}">${t.replace("하루 ", "")}</button>`).join("")}</span></div>
+        <span class="ga-every">${L.every.map(([h, t]) => `<button type="button" data-wevery="${h}" aria-pressed="${w.every === h}">${t.replace("하루 ", "").replace("마다", "")}</button>`).join("")}</span></div>
       <p class="ga-est ${over ? "bad" : ""}">${over ? `지역 × 세부가 ${e.T}개예요. 자동수집 하나에 ${L.max_targets}개까지라 줄이거나 나눠 주세요.` : `${e.text}.<br>처음 한 번 다 도는 데 ${L.every.map(([h, t]) => `<span class="${w.every === h ? "on" : ""}">${t} ${e.days(24 / h)}일</span>`).join(", ")}. ${e.why}.`}</p>`));
     out.ok = !over;
     return out;
@@ -391,11 +392,55 @@
       </section>
       ${regions.map((r) => `<section class="ga-sec">${r ? `<div class="ga-sh"><h2>${esc(r)}</h2></div>` : ""}${D.targets.filter((t) => t.region === r).map(one).join("")}</section>`).join("")}`;
   }
-  const autoView = (v) => (G.av === "wiz" ? wizView() : G.av === "plan" && G.plan ? planView() : autoList(v));
+
+  // 속도·멈춤 기록: 날마다 읽은 글 수와, 사람 확인 화면이 뜬 시점(그날 몇 편째·그 바퀴 몇 번째)
+  function logChart(L) {
+    const D = L.days, cap = L.caps.reads, W = 400, H = 156, pl = 30, pr = 8, pt = 20, pb = 22, n = D.length;
+    const top = Math.max(cap, ...D.map((d) => d.reads)), bw = (W - pl - pr) / n, y = (v) => pt + (1 - v / top) * (H - pt - pb), base = H - pb;
+    const best = D.reduce((m, d) => (d.reads > m.reads ? d : m), D[0]), sel = G.logDay || D[n - 1].day;
+    const bar = (d, i) => { const x = pl + i * bw + 1, w = bw - 2, h = Math.max(d.reads ? 2 : 0, base - y(d.reads)), r = Math.min(4, w / 2, h);
+      const label = `${Number(d.day.slice(5, 7))}월 ${Number(d.day.slice(8))}일: 글 ${d.reads}편, 화면 ${d.lists}개${d.walls ? `, 사람 확인 화면 ${d.walls}번` : ""}`;
+      return `<g class="ga-bar ${d.day === sel ? "on" : ""}" data-logday="${d.day}" role="button" tabindex="0" aria-label="${label}"><title>${label}</title>
+        <rect x="${(pl + i * bw).toFixed(1)}" y="${pt - 14}" width="${bw.toFixed(1)}" height="${H - pt + 14}" fill="transparent"/>
+        ${h ? `<path d="M${x.toFixed(1)},${base} v${-(h - r).toFixed(1)} q0,${-r} ${r},${-r} h${(w - 2 * r).toFixed(1)} q${r},0 ${r},${r} v${(h - r).toFixed(1)} z" class="v"/>` : `<rect x="${x.toFixed(1)}" y="${base - 1}" width="${w.toFixed(1)}" height="1" class="z"/>`}
+        ${d.walls ? `<path d="M${(x + w / 2).toFixed(1)},${(y(d.reads) - 13).toFixed(1)} l5,9 h-10 z" class="w"/>` : ""}
+        ${(d === best && d.reads) || (i === n - 1 && d.reads) ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y(d.reads) - (d.walls ? 17 : 5)).toFixed(1)}" text-anchor="middle" class="val">${d.reads}</text>` : ""}</g>`; };
+    const xl = (i, t) => `<text x="${(pl + i * bw + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${t}</text>`;
+    const md = (d) => `${Number(d.day.slice(5, 7))}.${Number(d.day.slice(8))}`;
+    const s = D.find((d) => d.day === sel) || D[n - 1];
+    return `<figure class="ga-logchart"><figcaption><b>최근 ${n}일 동안 하루에 읽은 글</b></figcaption>
+      <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="날마다 읽은 글 수 막대그래프">
+        <line x1="${pl}" x2="${W - pr}" y1="${base}" y2="${base}" class="ax"/><line x1="${pl}" x2="${W - pr}" y1="${y(cap)}" y2="${y(cap)}" class="cap"/>
+        <text x="${pl - 5}" y="${base + 3}" text-anchor="end">0</text><text x="${pl - 5}" y="${y(cap) + 3}" text-anchor="end">${cap}</text>
+        ${D.map(bar).join("")}${xl(0, md(D[0]))}${xl(Math.floor(n / 2), md(D[Math.floor(n / 2)]))}${xl(n - 1, "오늘")}</svg>
+      <p class="ga-key"><span><i class="k1"></i>읽은 글</span><span><i class="k2"></i>사람 확인 화면이 뜬 날</span><span><i class="k3"></i>하루 몫 ${cap}편</span></p>
+      <p class="ga-daysel"><b>${Number(s.day.slice(5, 7))}월 ${Number(s.day.slice(8))}일</b> 글 ${s.reads}편, 목록·검색 화면 ${s.lists}개, ${s.runs}바퀴${s.walls ? `, 사람 확인 화면 ${s.walls}번` : ""}</p>
+      <details class="ga-log"><summary>표로 보기</summary><ul>${D.slice().reverse().map((d) => `<li><time>${d.day.slice(5).replace("-", ".")}</time><span>${d.runs}바퀴</span><b class="${d.walls ? "bad" : ""}">글 ${d.reads}편, 화면 ${d.lists}개${d.walls ? `, 멈춤 ${d.walls}번` : ""}</b></li>`).join("")}</ul></details></figure>`;
+  }
+  function logView() {
+    const L = G.log, S = L.summary, C = L.caps;
+    const sum = !S.n
+      ? `<p><b>아직 네이버의 사람 확인 화면이 뜬 적이 없어요.</b></p>${S.clean_days ? `<p>멈춤 없이 가장 많이 읽은 날은 글 ${S.clean_max}편이에요.</p>` : `<p>자동수집이 돌기 시작하면 여기에 쌓여요.</p>`}`
+      : `<p><b>사람 확인 화면이 ${S.n}번 떴어요.</b> 뜬 시점은 그날 평균 글 ${S.avg_reads}편·화면 ${S.avg_lists}개째였고, 가장 빨랐을 때는 글 ${S.min_reads}편·화면 ${S.min_lists}개째였어요.</p>
+         <p>${Object.entries(S.by_stage).map(([k, v]) => `${esc(k)} 때 ${v}번`).join(", ")}.${S.clean_days ? ` 멈춤 없이 지나간 날 가운데 가장 많이 읽은 날은 ${S.clean_max}편이에요.` : ""}</p>`;
+    return `<a class="ga-back" href="#gather/auto">자동수집 목록으로</a>
+      ${head("속도·멈춤 기록", "얼마나 읽었을 때 사람 확인 화면이 뜨는지 봐요")}
+      <div class="ga-day2">${meter("오늘 글", L.today.reads, C.reads, `${L.today.reads}/${C.reads}편`)}${meter("오늘 화면", L.today.lists, C.lists, `${L.today.lists}/${C.lists}개`)}</div>
+      <section class="ga-sumbox ${S.n ? "hit" : ""}">${sum}</section>
+      ${logChart(L)}
+      <section class="ga-sec"><div class="ga-sh"><h2>멈춘 기록</h2></div>
+        ${L.walls.length ? `<ol class="ga-walls">${L.walls.map((w) => `<li class="${w.held ? "" : "soft"}"><div><time>${esc(when(w.ts))}</time><b>${esc(w.stage)}</b><span>${esc(w.host)}</span></div>
+          <p>${w.held ? `그날 글 <b>${w.day_reads}</b>편·화면 <b>${w.day_lists}</b>개를 연 뒤였고, 그 바퀴에서는 글 ${w.cyc_reads}편·화면 ${w.cyc_lists}개째였어요. ${C.hold_h}시간 쉬었어요.`
+            : `네이버가 아닌 사이트의 자체 확인 화면이에요. 그 글만 건너뛰고 계속 모았어요.`}</p><small>${esc(w.job)}</small></li>`).join("")}</ol>`
+          : `<p class="ga-note">기록이 없어요. 사람 확인 화면이 뜨면 그때까지 연 글·화면 수와 함께 여기에 남아요.</p>`}</section>
+      <p class="ga-foot">한 바퀴에 글 ${C.cycle_reads}편·화면 ${C.cycle_lists}개, 하루에 글 ${C.reads}편·화면 ${C.lists}개까지 열어요. 기록을 보고 몫을 올리거나 내리고 싶으면 대화창에서 말해 주세요.</p>`;
+  }
+  const autoView = (v) => (G.av === "wiz" ? wizView() : G.av === "plan" && G.plan ? planView() : G.av === "log" && G.log ? logView() : autoList(v));
 
   async function autoClick(e) {
     const t = (sel) => e.target.closest(sel), w = G.w;
     let x;
+    if (G.av === "log") { const b = t("[data-logday]"); if (!b) return false; G.logDay = b.dataset.logday; const y0 = window.scrollY; draw(); window.scrollTo(0, y0); return true; }
     if (G.av !== "wiz" || !w) return false;
     if ((x = t("[data-wsec]"))) { const id = x.dataset.wsec;
       if (!id) { w.pickSector = true; } else { if (id !== w.sector) { w.picks = []; w.group = secOf(id).groups[0].id; } w.sector = id; w.pickSector = false; } }
@@ -540,6 +585,7 @@
       const host = $("#gaApp"), safe = (fn) => (e) => { Promise.resolve(fn(e)).catch((err) => { if (!err.shown) toast(err.message, true); }); };
       host.addEventListener("click", safe(onClick));
       host.addEventListener("change", onChange);
+      host.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-logday]")) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); } });
       host.addEventListener("input", onInput);
       host.addEventListener("submit", safe(onSubmit));
       if (G.sub === "read") { G.art = null; G.v = G.v || { jobs: [] }; draw(); G.art = await GET(`/api/gather/job/${id}/row/${Number(h.params.get("row"))}`); window.scrollTo(0, 0); return draw(); }

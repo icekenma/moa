@@ -1480,6 +1480,10 @@ def create_app(rt, updater=None):
             out["gather"] = rt.gather.brief()
         except Exception:
             out["gather"] = None
+        try:
+            out["remote"] = rt.remote.brief()
+        except Exception:
+            out["remote"] = None
         return jsonify(apps=out, version=version())
 
     @app.get("/api/div/events")
@@ -1644,6 +1648,33 @@ def create_app(rt, updater=None):
             return jsonify(rt.fire.save(body()))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+
+    # ---------- 화면 리모콘(v6.47): 휴대폰에서 노트북 화면 보고 누르기만. 켤 때마다 앱 비밀번호 ----------
+    @app.get("/api/remote")
+    def remote_state():
+        return jsonify(rt.remote.state())
+
+    @app.post("/api/remote/start")
+    def remote_start():
+        return jsonify(rt.remote.start(body().get("password"), ua_label()))
+
+    @app.post("/api/remote/stop")
+    def remote_stop():
+        return jsonify(rt.remote.stop())
+
+    @app.get("/api/remote/frame")
+    def remote_frame():
+        return Response(rt.remote.frame(request.args.get("w")), mimetype="image/jpeg")
+
+    @app.post("/api/remote/tap")
+    def remote_tap():
+        d = body()
+        return jsonify(rt.remote.tap(d.get("x"), d.get("y"), d.get("kind") or "tap"))
+
+    @app.post("/api/remote/scroll")
+    def remote_scroll():
+        d = body()
+        return jsonify(rt.remote.scroll(d.get("x"), d.get("y"), d.get("dy")))
 
     # ---------- 수집(Ego Lite로 원하는 정보 모으기, v6.31) ----------
     def _ga(fn, *a, **kw):

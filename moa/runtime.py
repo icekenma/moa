@@ -87,6 +87,8 @@ class Runtime:
         self.health = Health(db)
         from .album import Album
         self.album = Album(db)
+        from .remote import Remote
+        self.remote = Remote(self)      # 화면 리모콘: 휴대폰에서 노트북 화면 보고 누르기만(켤 때마다 비밀번호, 10분)
         from .myview import MyView
         self.myview = MyView(self)      # 내 의견: 메모 · 제외 목록 · 추천 평가
         from .agenda import Agenda

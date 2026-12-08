@@ -446,6 +446,10 @@ class Blog:
         n = lambda k: max(0, min(99, int(d.get(k) or 0)))
         logs = [{"at": _iso(), "wrote": n("wrote"), "art": n("art"), "asks": n("asks"), "note": str(d.get("note") or "")[:300]}] + (self.db.get_setting("blog_auto_log") or [])
         self.db.set_setting("blog_auto_log", logs[:10])
+        note = logs[0]["note"]
+        if "fish" in note.lower() and "로그인" in note:      # 삽화 사이트 로그인이 풀림 → 화면 리모콘으로 바로 가게(하루 한 번)
+            self.rt.notify("fish.audio 로그인이 풀려 삽화를 못 만들었어요. 화면 리모콘으로 노트북 화면을 열어 구글 버튼을 눌러 주세요",
+                           "blog", "삽화 로그인 필요", key="blog-fish-login", link="#remote")
         return {"ok": True}
 
     def keys(self):

@@ -1,0 +1,54 @@
+/* ===== 화면 리모콘(우석World) — 관제 콘솔: 흑연색 바탕, 흰 글자, 호박색 한 색(켜짐·누른 자리) =====
+   호박색(--rm-live)은 '지금 켜져 있음'과 '방금 누른 자리'에만 쓴다. */
+html[data-sec="remote"]{background:#14171C;
+  --rm-bg:#14171C;--rm-card:#1D2128;--rm-line:#313744;--rm-ink:#E9ECF1;--rm-ink2:#9AA3B2;--rm-live:#FFB224;--rm-bad:#FF7A66}
+html[data-sec="remote"] body{background:var(--rm-bg);color:var(--rm-ink)}
+html[data-sec="remote"] .top,html[data-sec="remote"] .tabbar,html[data-sec="remote"] body::before,html[data-sec="remote"] body::after{display:none}
+html[data-sec="remote"] main{padding:0;gap:0;max-width:none}
+
+.rm-app{display:flex;flex-direction:column;gap:12px;min-height:calc(100dvh - var(--dock-full,0px));padding:calc(16px + var(--safe-t)) 12px calc(12px + var(--safe-b,0px));font-size:14px;line-height:1.55;color:var(--rm-ink)}
+.rm-app h1,.rm-app h2,.rm-app p,.rm-app ul{margin:0;padding:0}
+.rm-app button,.rm-app input{font-family:inherit;color:inherit}
+.rm-app button{cursor:pointer}
+.rm-app :focus-visible{outline:3px solid var(--rm-live);outline-offset:2px;border-radius:8px}
+
+.rm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px}
+.rm-head h1{font-size:20px;font-weight:800;letter-spacing:-.01em}
+.rm-head p{font-size:12.5px;color:var(--rm-ink2)}
+.rm-chip{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--rm-line);font-size:12.5px;font-weight:700;color:var(--rm-ink2);font-variant-numeric:tabular-nums}
+.rm-chip.on{border-color:var(--rm-live);color:var(--rm-live)}
+.rm-chip.on i{width:8px;height:8px;border-radius:50%;background:var(--rm-live);animation:rm-blink 1.6s ease-in-out infinite}
+@keyframes rm-blink{50%{opacity:.25}}
+
+.rm-card{display:flex;flex-direction:column;gap:12px;padding:18px 16px;border-radius:14px;background:var(--rm-card);border:1px solid var(--rm-line)}
+.rm-card h2{font-size:16.5px;font-weight:800}
+.rm-card p{color:var(--rm-ink2)}
+.rm-field{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:700;color:var(--rm-ink2)}
+.rm-field input{min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--rm-line);background:#12151A;font-size:16px;color:var(--rm-ink)}
+.rm-btn{min-height:46px;padding:0 16px;border-radius:10px;border:1px solid var(--rm-line);background:transparent;font-size:14.5px;font-weight:800;color:var(--rm-ink)}
+.rm-btn.main{background:var(--rm-live);border-color:var(--rm-live);color:#1A1405}
+.rm-btn.off{min-height:40px;margin-left:auto;border-color:var(--rm-bad);color:var(--rm-bad)}
+.rm-btn:disabled{opacity:.5}
+.rm-notes{list-style:none;display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:1px solid var(--rm-line);font-size:12.5px;color:var(--rm-ink2)}
+.rm-notes li{padding-left:14px;position:relative}
+.rm-notes li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--rm-line)}
+
+.rm-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rm-seg{display:inline-flex;border:1px solid var(--rm-line);border-radius:10px;overflow:hidden;background:var(--rm-card)}
+.rm-seg button{min-width:44px;min-height:40px;padding:0 11px;border:0;background:transparent;font-size:13px;font-weight:700;color:var(--rm-ink2)}
+.rm-seg button+button{border-left:1px solid var(--rm-line)}
+.rm-seg button[aria-pressed="true"]{background:#2C323D;color:var(--rm-ink)}
+
+.rm-screen{position:relative;flex:0 0 auto;min-height:160px;border-radius:12px;border:1px solid var(--rm-line);background:#0B0D10;overflow:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.rm-screen.zoomed{overflow:auto;max-height:calc(100dvh - var(--dock-full,0px) - var(--safe-t,0px) - var(--safe-b,0px) - 216px)}
+.rm-screen img{display:block;max-width:none;height:auto;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:crosshair}
+.rm-screen img:not([src]){visibility:hidden;min-height:200px}
+.rm-wait{padding:24px 16px;text-align:center;font-size:13px;color:var(--rm-ink2)}
+.rm-screen .rm-wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.rm-screen .rm-wait[hidden]{display:none}
+.rm-dot{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid var(--rm-live);pointer-events:none;opacity:0}
+.rm-dot.go{animation:rm-ping .7s ease-out}
+@keyframes rm-ping{0%{opacity:1;transform:scale(.3)}100%{opacity:0;transform:scale(1.5)}}
+.rm-foot{padding:0 4px;font-size:12px;color:var(--rm-ink2)}
+.rm-foot.bad{color:var(--rm-bad)}
+@media (prefers-reduced-motion:reduce){.rm-chip.on i,.rm-dot.go{animation:none}.rm-dot.go{opacity:1}}

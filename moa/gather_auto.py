@@ -253,7 +253,7 @@ class Auto:
 
     def _unread(self, jid):
         """아직 본문을 안 읽은 글 수(두 번 실패한 글은 뺀다). 1분마다 불리니 글 내용을 풀지 않고 센다."""
-        return (self.db.one("SELECT COUNT(*) AS n FROM ga_rows WHERE job_id=? AND data NOT LIKE '%\"read\": \"%' AND data NOT LIKE '%\"tries\": 2%'", (jid,)) or {"n": 0})["n"]
+        return (self.db.one("SELECT COUNT(*) AS n FROM ga_rows WHERE job_id=? AND data NOT LIKE '%\"read\": \"%' AND data NOT LIKE '%\"tries\": 2%' AND data NOT LIKE '%\"hide\": 1%'", (jid,)) or {"n": 0})["n"]
 
     def has_work(self, job, now=None):
         now = now or datetime.now()

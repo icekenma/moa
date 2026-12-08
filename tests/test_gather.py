@@ -512,3 +512,35 @@ def test_log_lists_runs_and_job_changes_split_by_auto(env):
     assert L["rows"][0]["act"] == "수집 지우기" and L["rows"][0]["job"] == "전기요금 인상"
     c = create_app(rt).test_client()
     assert c.get("/api/gather/log?who=me").get_json()["rows"]
+
+
+def test_polish_hide_find_copy_prevnext_and_stuck(env):
+    """v6.52 수집 다듬기: 줄 빼기·되돌리기, 전체에서 찾기, 같은 설정으로 하나 더, 걸린 시간, 잇달아 실패 수, 멈춘 수집 풀기."""
+    rt, box = env
+    g = rt.gather
+    jid = g.add({"kind": "news", "cfg": {"query": "전기요금 인상"}, "sched": {"mode": "off"}})["id"]
+    box["pages"]["search.naver.com"] = {"items": [{"title": "전기요금 인상 발표", "link": "https://news.example.com/1"}, {"title": "전기요금 인상 반응", "link": "https://news.example.com/2"}]}
+    g._do(g._job(jid), False)
+    R = g.rows(jid)
+    assert R["match"] == 2 and R["hidden"] == 0 and R["runs"][0]["ms"] is not None
+    rid = R["rows"][0]["_id"]
+    g.hide(jid, rid)
+    R = g.rows(jid)
+    assert R["match"] == 1 and R["hidden"] == 1 and all(f["row"] != rid for f in g.view()["fresh"])
+    g._do(g._job(jid), False)                                   # 다시 모아도 뺀 줄은 새 항목으로 돌아오지 않는다
+    assert g.rows(jid)["match"] == 1 and g.rows(jid)["runs"][0]["new_n"] == 0
+    F = g.find("인상")
+    assert len(F["rows"]) == 1 and F["rows"][0]["job"] == jid and "인상" in F["rows"][0]["hit"][F["rows"][0]["at"]:] and g.find("x")["rows"] == []
+    assert g.unhide(jid)["n"] == 1 and g.rows(jid)["match"] == 2 and len(g.find("인상")["rows"]) == 2
+    c = g.copy(jid)
+    j2 = g._job(c["id"])
+    assert j2["name"].endswith("복사") and j2["cfg"]["query"] == "전기요금 인상" and j2["sched"]["mode"] == "off"
+    box["pages"]["search.naver.com"] = None
+    b = next(j for j in g.view()["jobs"] if j["id"] == jid)
+    assert b["streak"] == 0 and b["since"] is None and "rows" in g.view()["usage"]
+    g.running[jid] = "2020-01-01T00:00:00"                      # 한 시간 넘게 안 끝난 수집은 풀어 주고 실패로 적는다
+    g.tick(datetime(2026, 12, 9, 3, 0))
+    assert jid not in g.running and g.rows(jid)["runs"][0]["state"] == "fail"
+    assert next(j for j in g.view()["jobs"] if j["id"] == jid)["streak"] == 1 and g.log(bad=True)["rows"][0]["state"] == "fail"
+    api = create_app(rt).test_client()
+    assert api.get("/api/gather/find?q=인상").get_json()["rows"] and api.post(f"/api/gather/job/{jid}/row/{rid}/hide", json={"on": True}).get_json()["ok"]

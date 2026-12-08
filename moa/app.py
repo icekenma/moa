@@ -1711,7 +1711,23 @@ def create_app(rt, updater=None):
     @app.get("/api/gather/log")
     def gather_log():
         a = request.args
-        return _ga(rt.gather.log, a.get("who", ""), a.get("before", ""))
+        return _ga(rt.gather.log, a.get("who", ""), a.get("before", ""), bad=a.get("bad") == "1")
+
+    @app.get("/api/gather/find")
+    def gather_find():
+        return _ga(rt.gather.find, request.args.get("q", ""))
+
+    @app.post("/api/gather/job/<int:jid>/copy")
+    def gather_copy(jid):
+        return _ga(rt.gather.copy, jid)
+
+    @app.post("/api/gather/job/<int:jid>/row/<int:rid>/hide")
+    def gather_hide(jid, rid):
+        return _ga(rt.gather.hide, jid, rid, bool(body().get("on", True)))
+
+    @app.post("/api/gather/job/<int:jid>/unhide")
+    def gather_unhide(jid):
+        return _ga(rt.gather.unhide, jid)
 
     @app.get("/api/gather/auto/cats")
     def gather_cats():

@@ -46,7 +46,7 @@
   });
 
   const G = { v: null, sub: "home", job: null, rows: null, q: "", onlyNew: false, sort: "", kind: "topic", edit: null, timer: null, ask: 0, mode: "posts", art: null,
-    cats: null, av: "list", w: null, plan: null, store: null, tkey: null };
+    cats: null, av: "list", w: null, plan: null, store: null, tkey: null, psort: "", fq: "", find: null, lf: {}, lg: null };
 
   // 보관한 사진: 접속 토큰이 있어야 받을 수 있어 img 주소로 바로 못 건다 → 보일 때 받아서 끼운다
   const picCache = new Map();
@@ -61,6 +61,8 @@
   const when = (ts) => { if (!ts) return ""; const d = ts.slice(0, 10), t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
     return d === today ? `오늘 ${hm(ts)}` : `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 ${hm(ts)}`; };
   const head = (title, sub) => `<header class="ga-head"><div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ""}</div><a class="ga-ico" href="#world" aria-label="우석World 첫 화면으로">${GLOBE}</a></header>`;
+  const span = (ms) => { const t = Math.round(ms / 1000); return t < 60 ? `${t}초` : `${Math.floor(t / 60)}분${t % 60 ? ` ${t % 60}초` : ""}`; };
+  const since = (ts) => { const m = Math.max(0, Math.floor((Date.now() - new Date(ts).getTime()) / 60000)); return m < 1 ? "방금 시작" : `${m}분째`; };
   const STATE = { ok: ["", ""], empty: ["맞는 항목 없음", "warn"], wall: ["사람 확인 필요", "bad"], fail: ["실패", "bad"] };
 
   function egoStrip(e) {
@@ -80,17 +82,18 @@
 
   function jobLine(j) {
     const L = j.last, [sl, sc] = L ? STATE[L.state] || ["", ""] : ["", ""];
-    const lastTxt = j.running ? "지금 모으는 중…" : !L ? "아직 안 모았어요" : L.state === "ok" ? `${when(L.ts)} · ${L.n}건${L.new_n ? "" : " · 새 항목 없음"}` : `${when(L.ts)} · ${sl}`;
+    const lastTxt = j.running ? `지금 모으는 중${j.since ? ` · ${since(j.since)}` : "…"}` : !L ? "아직 안 모았어요" : L.state === "ok" ? `${when(L.ts)} · ${L.n}건${L.new_n ? "" : " · 새 항목 없음"}` : `${when(L.ts)} · ${sl}`;
     return `<li class="ga-job ${j.on ? "" : "off"}" data-job="${j.id}">
       <a class="ga-jmain" href="${j.kind === "auto" ? `#gather/auto?id=${j.id}` : `#gather/rows?id=${j.id}`}">
         <span class="ga-glyph ga-k-${j.kind}">${svg(KI[j.kind], 20, 1.9)}</span>
         <span class="ga-jtxt"><b>${esc(j.name)}${L && L.state === "ok" && L.new_n && !j.running ? `<mark>새 ${L.new_n}</mark>` : ""}</b>
-          <small>${esc(j.kind_name)} · ${esc(j.sched_text)}${j.on ? "" : " · 쉬는 중"}</small>
+          <small>${esc(j.kind_name)} · ${esc(j.sched_text)}${j.on ? (j.next && j.kind !== "auto" && !j.running ? ` · 다음 ${esc(when(j.next))}` : "") : " · 쉬는 중"}</small>
           <small class="ga-last ${j.running ? "go" : sc}">${j.running ? '<i class="ga-dot"></i>' : ""}${esc(lastTxt)}</small></span>
       </a>
       <button type="button" class="ga-run" data-run="${j.id}" ${j.running ? "disabled" : ""} aria-label="${esc(j.name)} 지금 모으기">${j.running ? "모으는 중" : "지금 모으기"}</button>
       ${L && L.stat && j.kind === "price" ? range(L.stat) : ""}
-      ${L && L.msg && !j.running ? `<p class="ga-jmsg">${esc(L.msg)}</p>` : ""}
+      ${j.streak >= 2 && !j.running ? `<p class="ga-jmsg bad">${j.streak}번 잇달아 못 모았어요. ${L && L.state === "wall" ? "사람 확인 화면이 떠요. 잠시 쉬었다가 다시 해 보세요." : "주소나 검색어가 바뀌었는지 설정을 확인해 보세요."}</p>` : ""}
+      ${L && L.msg && !j.running ? `<p class="ga-jmsg ${L.state === "ok" ? "" : (STATE[L.state] || ["", ""])[1]}">${esc(L.msg)}</p>` : ""}
     </li>`;
   }
 
@@ -101,13 +104,21 @@
         <p>갈래를 고르면 넣을 칸이 열려요. 만든 뒤 '지금 모으기'를 누르거나 시각을 정해 두면 돼요.</p>
         <div class="ga-kinds">${v.kinds.map((k) => `<a class="ga-kind" href="#gather/new?kind=${k.id}"><span class="ga-glyph ga-k-${k.id}">${svg(KI[k.id], 22, 1.9)}</span><b>${esc(k.name)}</b><small>${esc(k.desc)}</small></a>`).join("")}</div>
       </section>`;
-    return `${head("수집", n ? "마지막으로 모았을 때 처음 보인 것들" : "마지막 수집에서 새로 보인 것은 없어요")}${egoStrip(v.ego)}
-      ${n ? `<ol class="ga-fresh">${v.fresh.map((f) => `<li><a class="${f.pic ? "haspic" : ""}" ${(f.kind === "topic" || f.kind === "auto") && f.read ? `href="#gather/read?id=${f.job}&row=${f.row}"` : f.link ? `href="${esc(f.link)}" target="_blank" rel="noopener"` : `href="#gather/rows?id=${f.job}"`}>
+    const F = G.find, U = v.usage || {};
+    const mark = (f) => { const a = esc(f.hit.slice(0, f.at)), b = esc(f.hit.slice(f.at, f.at + f.len)), c = esc(f.hit.slice(f.at + f.len)); return `${a}<mark>${b}</mark>${c}`; };
+    const found = G.fq && G.fq.trim().length >= 2 ? (!F || F.q !== G.fq.trim() ? `<p class="ga-note ga-fnote">찾는 중…</p>` : F.rows.length
+      ? `<p class="ga-note ga-fnote">'${esc(F.q)}' ${F.rows.length}건${F.more ? " 넘게 나왔어요. 말을 더 넣어 좁혀 보세요" : ""}</p><ol class="ga-fresh ga-found">${F.rows.map((f) => `<li><a ${(f.kind === "topic" || f.kind === "auto") && f.read ? `href="#gather/read?id=${f.job}&row=${f.row}"` : f.link ? `href="${esc(f.link)}" target="_blank" rel="noopener"` : `href="#gather/rows?id=${f.job}"`}>
+          <b>${esc(f.title || "(제목 없음)")}</b>${f.price ? `<strong>${won(f.price)}</strong>` : ""}<p>${mark(f)}</p><small>${esc(f.job_name)} <time>${esc(when(f.ts))}</time></small></a></li>`).join("")}</ol>`
+      : `<section class="ga-empty"><h2>'${esc(F.q)}'이 든 것이 없어요</h2><p>낱말을 줄이거나 다른 말로 찾아 보세요.</p></section>`) : "";
+    return `${head("수집", G.fq ? "모은 것 전체에서 찾아요" : n ? "마지막으로 모았을 때 처음 보인 것들" : "마지막 수집에서 새로 보인 것은 없어요")}${egoStrip(v.ego)}
+      <div class="ga-tools ga-all"><label class="ga-find"><span class="ga-sr">모은 것 전체에서 찾기</span><input type="search" id="gaQ" value="${esc(G.fq || "")}" placeholder="모은 것 전체에서 찾기" autocomplete="off" enterkeyhint="search"></label></div>
+      ${found}
+      ${n && !found ? `<ol class="ga-fresh">${v.fresh.map((f) => `<li><a class="${f.pic ? "haspic" : ""}" ${(f.kind === "topic" || f.kind === "auto") && f.read ? `href="#gather/read?id=${f.job}&row=${f.row}"` : f.link ? `href="${esc(f.link)}" target="_blank" rel="noopener"` : `href="#gather/rows?id=${f.job}"`}>
         <b>${esc(f.title)}</b>${f.price ? `<strong>${won(f.price)}</strong>` : f.pic ? `<span class="ga-fpic" data-pic>${pic(f.job, f.pic)}</span>` : ""}
         <small>${esc(f.job_name)}${f.src ? `, ${esc(f.src)}` : ""} <time>${esc(when(f.ts))}</time></small></a></li>`).join("")}</ol>` : ""}
       <section class="ga-sec"><div class="ga-sh"><h2>내 수집 ${v.jobs.length}개</h2><a class="ga-link" href="#gather/new">새로 만들기</a></div>
         <ul class="ga-jobs">${v.jobs.map(jobLine).join("")}</ul></section>
-      <p class="ga-foot">주소를 열어 보이는 글자와 링크만 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 멈춰요. 정해 둔 시각의 자동 실행은 수집마다 하루 한 번, 자동수집은 하루 몫 안에서 돌아요.</p>`;
+      <p class="ga-foot">주소를 열어 보이는 글자와 링크만 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 멈춰요. 정해 둔 시각의 자동 실행은 수집마다 하루 한 번, 자동수집은 하루 몫 안에서 돌아요.${U.rows ? ` 지금 ${U.rows.toLocaleString("ko-KR")}줄, 사진 ${Number(U.pics || 0).toLocaleString("ko-KR")}장(${U.mb || 0}MB)을 보관하고 있어요.` : ""}</p>`;
   }
 
   // 가격 흐름: 모을 때마다의 최저~최고 띠와 중간값 선
@@ -141,31 +152,32 @@
     const pick = `<nav class="ga-pick" aria-label="수집 고르기">${jobs.map((j) => `<a href="#gather/rows?id=${j.id}" ${R && R.job.id === j.id ? 'aria-current="true"' : ""}>${esc(j.name)}</a>`).join("")}</nav>`;
     if (!R) return `${head("결과", "")}${pick}<p class="ga-note">불러오는 중…</p>`;
     const j = R.job, L = j.last, cols = R.cols, dir = G.sort.startsWith("-"), sk = G.sort.replace(/^-/, "");
-    if (j.kind === "topic" || j.kind === "auto") return `${head("결과", "")}${pick}${jobHead(j, R)}${topicView(j, R)}${runLog(R)}`;
+    if (j.kind === "topic" || j.kind === "auto") return `${head("결과", "")}${egoStrip(v.ego)}${pick}${jobHead(j, R)}${topicView(j, R)}${hiddenNote(R)}${runLog(R)}`;
     const th = (c) => `<th scope="col" ${sk === c[0] ? `aria-sort="${dir ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${esc(c[0])}">${esc(c[1])}</button></th>`;
-    const body = R.rows.map((d) => `<tr class="${d._gone ? "gone" : ""}">${cols.map((c, i) => cellOf(d, c[0], i)).join("")}<td class="day">${esc(d._first.slice(5).replace("-", "."))}</td></tr>`).join("");
-    return `${head("결과", "")}${pick}${jobHead(j, R)}
+    const body = R.rows.map((d) => `<tr class="${d._gone ? "gone" : ""}">${cols.map((c, i) => cellOf(d, c[0], i)).join("")}<td class="day">${esc(d._first.slice(5).replace("-", "."))}</td><td class="x"><button type="button" data-hide="${d._id}" aria-label="이 줄 빼기">×</button></td></tr>`).join("");
+    return `${head("결과", "")}${egoStrip(v.ego)}${pick}${jobHead(j, R)}
       ${j.kind === "price" ? trend(R.runs) : ""}
       <div class="ga-tools"><label class="ga-find"><span class="ga-sr">결과에서 찾기</span><input type="search" id="gaQ" value="${esc(G.q)}" placeholder="결과에서 찾기" autocomplete="off" enterkeyhint="search"></label>
         <button type="button" class="ga-tog" data-new aria-pressed="${G.onlyNew}">새 항목만</button></div>
-      ${R.match ? `<div class="ga-tw" tabindex="0" role="region" aria-label="${esc(j.name)} 결과 표"><table class="ga-tbl"><thead><tr>${cols.map(th).join("")}<th scope="col" ${sk === "_first" ? `aria-sort="${dir ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="_first">처음 본 날</button></th></tr></thead><tbody>${body}</tbody></table></div>
-        <p class="ga-note">${R.match}줄${R.shown < R.match ? ` 가운데 ${R.shown}줄만 보여요. 전부는 엑셀로 받을 수 있어요` : ""}. 흐리게 보이는 줄은 마지막 수집 때 더는 안 보인 것이에요.</p>`
+      ${R.match ? `<div class="ga-tw" tabindex="0" role="region" aria-label="${esc(j.name)} 결과 표"><table class="ga-tbl"><thead><tr>${cols.map(th).join("")}<th scope="col" ${sk === "_first" ? `aria-sort="${dir ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="_first">처음 본 날</button></th><th scope="col"><span class="ga-sr">빼기</span></th></tr></thead><tbody>${body}</tbody></table></div>
+        <p class="ga-note">${R.match}줄${R.shown < R.match ? ` 가운데 ${R.shown}줄만 보여요. 전부는 엑셀로 받을 수 있어요` : ""}. 흐리게 보이는 줄은 마지막 수집 때 더는 안 보인 것이에요. 상관없는 줄은 ×로 뺄 수 있어요.</p>`
         : `<section class="ga-empty"><h2>${j.total ? "찾는 줄이 없어요" : "아직 모은 줄이 없어요"}</h2><p>${j.total ? "찾는 말이나 '새 항목만'을 풀어 보세요." : "'지금 모으기'를 누르면 노트북의 Ego Lite가 열어 보고 채워요. 한 번에 1~2분쯤 걸려요."}</p></section>`}
-      ${runLog(R)}`;
+      ${hiddenNote(R)}${runLog(R)}`;
   }
+  const hiddenNote = (R) => (R.hidden ? `<p class="ga-note ga-hid">뺀 것 ${R.hidden}개는 안 보여요. <button type="button" class="ga-link" data-unhide="${R.job.id}">모두 되돌리기</button></p>` : "");
 
   function jobHead(j, R) {
     const L = j.last;
     return `
       <section class="ga-jhead"><div class="ga-jt"><span class="ga-glyph ga-k-${j.kind}">${svg(KI[j.kind], 20, 1.9)}</span>
           <div><h2>${esc(j.name)}</h2><p>${esc(j.kind_name)} · ${esc(j.sched_text)}${L ? ` · 마지막 ${esc(when(L.ts))}` : ""}</p><p class="ga-opens">${j.opens.map(esc).join(", ")}</p></div></div>
-        <div class="ga-acts"><button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>${j.running ? '<i class="ga-dot"></i>모으는 중' : "지금 모으기"}</button>
+        <div class="ga-acts"><button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>${j.running ? `<i class="ga-dot"></i>모으는 중${j.since ? ` · ${since(j.since)}` : ""}` : "지금 모으기"}</button>
           <button type="button" class="ga-btn" data-xlsx="${j.id}" ${R.match ? "" : "disabled"}>엑셀로 받기</button>${j.kind === "auto" ? `<a class="ga-btn" href="#gather/auto?id=${j.id}">${esc(j.auto.unit)}별 보기</a>` : `<a class="ga-btn" href="#gather/new?id=${j.id}">설정</a>`}</div>
         ${L && L.state !== "ok" ? `<p class="ga-jmsg ${STATE[L.state][1]}">${esc(STATE[L.state][0])}${L.msg ? `: ${esc(L.msg)}` : ""}</p>` : L && L.msg ? `<p class="ga-jmsg">${esc(L.msg)}</p>` : ""}
       </section>`;
   }
   const runLog = (R) => `${R.runs.length ? `<details class="ga-log"><summary>모은 기록 ${R.runs.length}번</summary><ul>${R.runs.map((r) => `<li><time>${esc(when(r.ts))}</time><span>${r.auto ? "자동" : "직접"}</span>
-        <b class="${(STATE[r.state] || ["", ""])[1]}">${r.state === "ok" ? `${r.n}건${r.new_n ? `, 새 ${r.new_n}` : ""}` : esc((STATE[r.state] || [r.state])[0])}</b>${r.msg ? `<small>${esc(r.msg)}</small>` : ""}</li>`).join("")}</ul></details>` : ""}`;
+        <b class="${(STATE[r.state] || ["", ""])[1]}">${r.state === "ok" ? `${r.n}건${r.new_n ? `, 새 ${r.new_n}` : ""}` : esc((STATE[r.state] || [r.state])[0])}${r.ms ? ` · ${span(r.ms)}` : ""}</b>${r.msg ? `<small>${esc(r.msg)}</small>` : ""}</li>`).join("")}</ul></details>` : ""}`;
 
   // 주제 글·사진: 글 묶음(제목·앞부분·사진 띠) 또는 사진만 모아 보기
   function topicView(j, R) {
@@ -174,20 +186,23 @@
     const tools = `${only ? `<p class="ga-only"><span>${esc(only)} 글만 보는 중</span><a href="#gather/rows?id=${j.id}">전체 보기</a></p>` : ""}<p class="ga-sum">글 <b>${R.match}</b>편 가운데 본문 보관 <b>${T.read}</b>편, 사진 <b>${T.pics}</b>장</p>
       <div class="ga-tools"><label class="ga-find"><span class="ga-sr">제목과 본문에서 찾기</span><input type="search" id="gaQ" value="${esc(G.q)}" placeholder="제목과 본문에서 찾기" autocomplete="off" enterkeyhint="search"></label>
         <button type="button" class="ga-tog" data-new aria-pressed="${G.onlyNew}">새 글만</button></div>
-      <div class="ga-seg two" role="group" aria-label="보기 방식"><button type="button" data-mode="posts" aria-pressed="${!wall}">글</button><button type="button" data-mode="pics" aria-pressed="${wall}">사진</button></div>`;
+      <div class="ga-seg two" role="group" aria-label="보기 방식"><button type="button" data-mode="posts" aria-pressed="${!wall}">글</button><button type="button" data-mode="pics" aria-pressed="${wall}">사진</button></div>
+      ${wall ? "" : `<label class="ga-psort"><span>차례</span><select id="gaPsort" aria-label="글 차례">${[["", "새로 찾은 순"], ["pics", "사진 많은 순"], ["len", "본문 긴 순"], ["read", "본문 보관한 글 먼저"]].map(([k, l]) => `<option value="${k}" ${G.psort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`}`;
     if (!R.match) return `${tools}<section class="ga-empty"><h2>${j.total ? "찾는 글이 없어요" : "아직 모은 글이 없어요"}</h2><p>${j.total ? "찾는 말이나 '새 글만'을 풀어 보세요." : "'지금 모으기'를 누르면 노트북의 Ego Lite가 글 목록을 찾고, 새 글을 하나씩 열어 본문과 사진을 보관해요. 글 여덟 편에 2~3분쯤 걸려요."}</p></section>`;
     if (wall) {
       const all = R.rows.flatMap((d) => d._pics.map((f) => [d, f]));
       return `${tools}${all.length ? `<div class="ga-wall">${all.map(([d, f]) => `<a href="#gather/read?id=${j.id}&row=${d._id}" data-pic aria-label="${esc(d.title)}">${pic(j.id, f, d.title)}</a>`).join("")}</div>`
         : `<section class="ga-empty"><h2>보관한 사진이 아직 없어요</h2><p>본문을 읽은 글부터 사진이 쌓여요.</p></section>`}`;
     }
-    return `${tools}<ol class="ga-posts">${R.rows.map((d) => { const more = d._pics.length - 4;
+    const ord = G.psort === "pics" ? (a, b) => b._pics.length - a._pics.length : G.psort === "len" ? (a, b) => b._n - a._n : G.psort === "read" ? (a, b) => (b.read ? 1 : 0) - (a.read ? 1 : 0) : null;
+    const list = ord ? R.rows.slice().sort(ord) : R.rows;
+    return `${tools}<ol class="ga-posts">${list.map((d) => { const more = d._pics.length - 4;
       const meta = [d.store || d.target, d.type, d.site && d.type !== "블로그" ? d.site : d.src, d.date].filter(Boolean).map(esc).join(", ");
       return `<li class="${d._new ? "new" : ""}"><a href="${d.read ? `#gather/read?id=${j.id}&row=${d._id}` : esc(d.link)}" ${d.read ? "" : 'target="_blank" rel="noopener"'}>
         <b>${esc(d.title)}</b><small>${meta}</small>
         ${d._lead ? `<p>${esc(d._lead)}</p>` : ""}
         ${d._pics.length ? `<span class="ga-strip4">${d._pics.slice(0, 4).map((f, i) => `<span data-pic>${pic(j.id, f)}${i === 3 && more > 0 ? `<em>+${more}</em>` : ""}</span>`).join("")}</span>` : ""}
-        <small class="ga-state">${d.read ? `본문 ${d._n.toLocaleString("ko-KR")}자${d._pics.length ? `, 사진 ${d._pics.length}장` : ""}` : d.tries ? "본문을 읽지 못했어요. 누르면 원문이 열려요" : "본문은 다음 수집 때 읽어요. 누르면 원문이 열려요"}</small></a></li>`; }).join("")}</ol>
+        <small class="ga-state">${d.read ? `본문 ${d._n.toLocaleString("ko-KR")}자${d._pics.length ? `, 사진 ${d._pics.length}장` : ""}` : d.tries ? "본문을 읽지 못했어요. 누르면 원문이 열려요" : "본문은 다음 수집 때 읽어요. 누르면 원문이 열려요"}</small></a><button type="button" class="ga-x" data-hide="${d._id}" aria-label="${esc(d.title)} 빼기">×</button></li>`; }).join("")}</ol>
       ${R.shown < R.match ? `<p class="ga-note">${R.match}편 가운데 ${R.shown}편만 보여요. 전부는 엑셀로 받을 수 있어요.</p>` : ""}`;
   }
 
@@ -199,11 +214,12 @@
     const kept = (d.imgs || []).filter((im) => im.f), lost = (d.imgs || []).length - kept.length;
     return `<a class="ga-back" href="#gather/rows?id=${d.job.id}">${esc(d.job.name)} 목록으로</a>
       <article class="ga-read"><h1>${esc(d.title)}</h1><p class="ga-rmeta">${meta}</p>
-        <div class="ga-acts"><a class="ga-btn main" href="${esc(d.link)}" target="_blank" rel="noopener">원문 열기</a></div>
+        <div class="ga-acts"><a class="ga-btn main" href="${esc(d.link)}" target="_blank" rel="noopener">원문 열기</a><button type="button" class="ga-btn" data-copy>본문 복사</button><button type="button" class="ga-btn" data-hide="${d._id}" data-job="${d.job.id}" data-back="1">이 글 빼기</button></div>
         ${d.body ? `<div class="ga-body">${d.body.split("\n").map((p) => `<p>${esc(p)}</p>`).join("")}</div>` : `<p class="ga-note">본문은 아직 읽지 않았어요.</p>`}
         ${kept.length ? `<h2>사진 ${kept.length}장</h2><div class="ga-photos">${kept.map((im) => `<figure data-pic>${pic(d.job.id, im.f, im.alt, true)}${im.alt ? `<figcaption>${esc(im.alt)}</figcaption>` : ""}</figure>`).join("")}</div>` : ""}
         ${lost > 0 ? `<p class="ga-note">사진 ${lost}장은 받지 못해 주소만 남겼어요(엑셀의 '사진 주소' 칸).</p>` : ""}
       </article>
+      ${d._of > 1 ? `<nav class="ga-pn" aria-label="앞뒤 글">${d._prev ? `<a class="ga-btn" href="#gather/read?id=${d.job.id}&row=${d._prev}">앞 글</a>` : `<span class="ga-btn" aria-disabled="true">앞 글</span>`}<em>${d._at} / ${d._of}</em>${d._next ? `<a class="ga-btn" href="#gather/read?id=${d.job.id}&row=${d._next}">다음 글</a>` : `<span class="ga-btn" aria-disabled="true">다음 글</span>`}</nav>` : ""}
       <p class="ga-foot">${esc(d._first)}에 보관한 참고용 사본이에요. 글과 사진의 권리는 글쓴이에게 있어요.</p>`;
   }
 
@@ -248,7 +264,7 @@
             <label class="ga-f" id="gaDow" ${s.mode === "weekly" ? "" : "hidden"}><span>요일</span><select name="dow">${DOW.map((d, i) => `<option value="${i}" ${s.dow === i ? "selected" : ""}>${d}요일</option>`).join("")}</select></label></div>
           <p class="ga-note">그 시각에 노트북과 Ego Lite가 켜져 있어야 해요. 꺼져 있었다면 켠 뒤 15분 안에 그날 몫을 모아요.</p></section>
         <div class="ga-acts"><button type="submit" class="ga-btn main">${E ? "저장" : "만들고 바로 모으기"}</button>
-          ${E ? `<button type="button" class="ga-btn" data-onoff="${E.id}">${E.on ? "자동 실행 쉬기" : "자동 실행 다시 켜기"}</button><button type="button" class="ga-btn danger" data-del="${E.id}">수집 지우기</button>` : ""}</div>
+          ${E ? `<button type="button" class="ga-btn" data-onoff="${E.id}">${E.on ? "자동 실행 쉬기" : "자동 실행 다시 켜기"}</button><button type="button" class="ga-btn" data-dup="${E.id}">같은 설정으로 하나 더</button><button type="button" class="ga-btn danger" data-del="${E.id}">수집 지우기</button>` : ""}</div>
       </form>`;
   }
 
@@ -471,9 +487,9 @@
   }
 
   // ---------- 로그(v6.51): 모으기 한 번 한 번과 수집을 만들고·고치고·지운 일. 자동/직접을 나눠 본다 ----------
-  const logGet = (before) => GET(`/api/gather/log?who=${(G.lf || {}).who || ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  const logGet = (before) => GET(`/api/gather/log?who=${(G.lf || {}).who || ""}${(G.lf || {}).bad ? "&bad=1" : ""}${before ? `&before=${encodeURIComponent(before)}` : ""}`);
   const STAT_KO = { opened: "연 글", lists: "연 목록 화면", stores: "찾은 곳", posts: "새 글", read: "본문 보관", pics: "사진 보관", walls: "사람 확인 화면", min: "가장 싼 값", med: "가운데 값", max: "가장 비싼 값", n: "값 개수" };
-  function logView() {
+  function histView() {
     const L = G.lg || { rows: [], today: {} }, T = L.today || {}, f = G.lf || {};
     const ST = { ok: ["모음", ""], empty: ["맞는 항목 없음", "warn"], wall: ["사람 확인 화면에 막힘", "bad"], fail: ["실패", "bad"] };
     const days = [];
@@ -484,14 +500,16 @@
         <dl class="ga-lg-d"><dt>한 일</dt><dd>${esc(r.act)}</dd><dt>누가</dt><dd>${r.auto ? "앱이 정해 둔 시각에 알아서" : "화면에서 직접 누름"}</dd><dt>시각</dt><dd>${esc(r.ts.replace("T", " "))}</dd>
           ${r.job ? `<dt>수집</dt><dd>${r.job_id && r.type === "run" ? `<a href="#gather/rows?id=${r.job_id}">${esc(r.job)}</a>` : esc(r.job)}</dd>` : ""}
           ${r.type === "run" ? `<dt>결과</dt><dd>${esc(ST[r.state] ? ST[r.state][0] : r.state)} · 확인 ${r.n}건 · 새 항목 ${r.new}건</dd>` : ""}
+          ${r.ms ? `<dt>걸린 시간</dt><dd>${span(r.ms)}</dd>` : ""}
           ${r.msg ? `<dt>내용</dt><dd>${esc(r.msg)}</dd>` : ""}
           ${Object.entries(r.stat || {}).filter(([k, v]) => STAT_KO[k] && typeof v === "number" && v).map(([k, v]) => `<dt>${STAT_KO[k]}</dt><dd>${Number(v).toLocaleString("ko-KR")}</dd>`).join("")}</dl></details></li>`;
     const chip = (v, label) => `<button type="button" data-lgwho="${v}" aria-pressed="${(f.who || "") === v}">${label}</button>`;
     return `${head("로그", "모은 기록을 자동과 직접으로 나눠 봐요")}
       <section class="ga-lg-sum" aria-label="오늘 모은 기록"><div><small>오늘 자동</small><b>${T.auto || 0}</b></div><div><small>오늘 직접</small><b>${T.me || 0}</b></div><div><small>새 항목</small><b>${T.new || 0}</b></div><div class="${T.bad ? "bad" : ""}"><small>안 된 일</small><b>${T.bad || 0}</b></div></section>
       <div class="ga-seg two ga-lg-seg" role="group" aria-label="누가 했는지">${chip("", "전체")}${chip("auto", "자동")}${chip("me", "직접")}</div>
+      <div class="ga-tools ga-lg-tools"><button type="button" class="ga-tog" data-lgbad aria-pressed="${!!f.bad}">안 된 것만</button></div>
       ${days.length ? days.map(([d, rs]) => `<section class="ga-lg-day"><h2>${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일 <small>${rs.length}건</small></h2><ul>${rs.map(row).join("")}</ul></section>`).join("")
-        : `<section class="ga-empty"><h2>아직 기록이 없어요</h2><p>모으기를 한 번 돌리면 여기에 쌓여요.</p></section>`}
+        : `<section class="ga-empty"><h2>${f.bad || f.who ? "고른 조건에 맞는 기록이 없어요" : "아직 기록이 없어요"}</h2><p>${f.bad ? "안 된 일이 없었어요." : f.who ? "거르기를 풀어 보세요." : "모으기를 한 번 돌리면 여기에 쌓여요."}</p></section>`}
       ${L.more ? `<button type="button" class="ga-btn" data-lgmore="${esc(L.rows[L.rows.length - 1].ts)}">더 보기</button>` : ""}
       <p class="ga-note ga-lg-foot">줄을 누르면 세부가 열려요. 수집을 만들고·고치고·지운 일은 이 버전부터 적혀요.</p>`;
   }
@@ -500,7 +518,7 @@
     const host = $("#gaApp");
     if (!host || !G.v) return;
     const keep = document.activeElement && document.activeElement.id === "gaQ" ? document.activeElement.selectionStart : null;
-    host.innerHTML = ({ home, rows: rowsView, new: formView, read: readView, auto: autoView, log: logView }[G.sub] || home)(G.v);
+    host.innerHTML = ({ home, rows: rowsView, new: formView, read: readView, auto: autoView, log: histView }[G.sub] || home)(G.v);
     pics(host);
     if (keep != null && $("#gaQ")) { $("#gaQ").focus(); $("#gaQ").setSelectionRange(keep, keep); }
     const cur = $(".ga-pick [aria-current]", host), nav = $(".ga-pick", host);          // 고른 수집이 가려져 있으면 보이는 곳으로
@@ -519,7 +537,11 @@
     G.timer = setTimeout(async () => {
       if (!$("#gaApp")) return;
       try {
+        const was = G.v.jobs.filter((j) => j.running).map((j) => j.id);
         G.v = await GET("/api/gather");
+        for (const j of G.v.jobs) { if (!was.includes(j.id) || j.running || !j.last) continue;          // 방금 끝난 수집을 알려 준다
+          const L = j.last; toast(L.state === "ok" ? `${j.name}: ${L.new_n ? `새 항목 ${L.new_n}건을 모았어요` : "다 봤어요. 새 항목은 없어요"}` : `${j.name}: ${(STATE[L.state] || [L.state])[0]}`, L.state !== "ok" && L.state !== "empty"); }
+        if (G.sub === "log") G.lg = await logGet();
         if (G.sub === "rows" && !G.v.jobs.some((j) => j.id === G.job && j.running)) await loadRows();
         else if (G.sub === "rows" && G.rows) G.rows.job = G.v.jobs.find((j) => j.id === G.job) || G.rows.job;
         if (G.sub === "auto" && G.av === "plan" && G.plan) G.plan = await GET(`/api/gather/job/${G.plan.job.id}/auto`);
@@ -549,7 +571,20 @@
   async function onClick(e) {
     const t = (sel) => e.target.closest(sel);
     let x;
-    if ((x = t("[data-lgwho]"))) { G.lf = { who: x.dataset.lgwho }; G.lg = await logGet(); return draw(); }
+    if ((x = t("[data-lgwho]"))) { G.lf = { ...(G.lf || {}), who: x.dataset.lgwho }; G.lg = await logGet(); return draw(); }
+    if (t("[data-lgbad]")) { G.lf = { ...(G.lf || {}), bad: !(G.lf || {}).bad }; G.lg = await logGet(); return draw(); }
+    if ((x = t("[data-hide]"))) {
+      const jid = Number(x.dataset.job) || G.job, rid = Number(x.dataset.hide);
+      x.disabled = true;
+      await api("POST", `/api/gather/job/${jid}/row/${rid}/hide`, { on: true });
+      toast("뺐어요. 결과 아래에서 되돌릴 수 있어요");
+      if (x.dataset.back) { const nx = G.art && (G.art._next || G.art._prev); location.hash = nx ? `#gather/read?id=${jid}&row=${nx}` : `#gather/rows?id=${jid}`; return; }
+      const y = window.scrollY; await loadRows(); draw(); window.scrollTo(0, y); return;
+    }
+    if ((x = t("[data-unhide]"))) { const r = await api("POST", `/api/gather/job/${x.dataset.unhide}/unhide`, {}); toast(`${r.n}개를 되돌렸어요`); await loadRows(); return draw(); }
+    if (t("[data-copy]")) { const d = G.art; if (!d || !d.body) return toast("복사할 본문이 없어요", true);
+      try { await navigator.clipboard.writeText(`${d.title}\n${d.link}\n\n${d.body}`); toast("제목·주소·본문을 복사했어요"); } catch (err) { toast("복사하지 못했어요. 화면에서 길게 눌러 복사해 주세요", true); } return; }
+    if ((x = t("[data-dup]"))) { x.disabled = true; const r = await api("POST", `/api/gather/job/${x.dataset.dup}/copy`, {}); G.v = r.view; toast("하나 더 만들었어요. 고친 뒤 저장해 주세요"); location.hash = `#gather/new?id=${r.id}`; return; }
     if ((x = t("[data-lgmore]"))) { const m = await logGet(x.dataset.lgmore); G.lg = { ...m, rows: [...G.lg.rows, ...m.rows] }; return draw(); }
     if (G.sub === "auto" && !t("[data-del]") && await autoClick(e)) return;
     if ((x = t("[data-run]"))) {
@@ -579,6 +614,7 @@
     }
   }
   function onChange(e) {
+    if (e.target.id === "gaPsort") { G.psort = e.target.value; return draw(); }
     if (e.target.name !== "mode") return;
     const m = e.target.value;
     $("#gaWhen").hidden = m === "off"; $("#gaDow").hidden = m !== "weekly";
@@ -586,7 +622,14 @@
   let qTimer = null;
   function onInput(e) {
     if (e.target.id !== "gaQ") return;
-    G.q = e.target.value; clearTimeout(qTimer);
+    clearTimeout(qTimer);
+    if (G.sub === "home") {          // 수집함: 모은 것 전체에서 찾기
+      G.fq = e.target.value; const q = G.fq.trim();
+      if (q.length < 2) { G.find = null; return draw(); }
+      qTimer = setTimeout(() => { GET(`/api/gather/find?q=${encodeURIComponent(q)}`).then((r) => { if (G.fq.trim() === r.q) { G.find = r; draw(); } }).catch(() => {}); }, 320);
+      return draw();
+    }
+    G.q = e.target.value;
     qTimer = setTimeout(() => { loadRows().then(draw).catch(() => {}); }, 280);
   }
   async function onSubmit(e) {

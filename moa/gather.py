@@ -242,6 +242,9 @@ def _public_host(u):
     return not re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", h)
 
 
+STUCK_MIN = 60
+
+
 def _now():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -363,6 +366,11 @@ class Gather:
         db.x("CREATE INDEX IF NOT EXISTS ix_ga_rows_job ON ga_rows(job_id, last_run)")
         from .gather_auto import Auto
         db.x("CREATE TABLE IF NOT EXISTS ga_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, act TEXT NOT NULL, job_id INTEGER, job TEXT NOT NULL DEFAULT '', msg TEXT NOT NULL DEFAULT '')")
+        try:
+            db.x("ALTER TABLE ga_runs ADD COLUMN ms INTEGER")          # 걸린 시간(v6.52)
+        except Exception:
+            pass
+        self._usage = (0.0, None)
         for _name, _act in (("add", "수집 만들기"), ("save", "수집 고치기"), ("remove", "수집 지우기")):      # 수집을 만들고 고치고 지운 일도 로그에 적는다(v6.51)
             setattr(self, _name, self._logged(getattr(self, _name), _name, _act))
         self.auto = Auto(self)           # 자동수집: 분류를 골라 두면 돌아가며 모은다(gather_auto.py)
@@ -441,13 +449,16 @@ class Gather:
             if name == "save" and isinstance(d, dict) and set(d) <= {"on"}:
                 what = "자동으로 모으기 켬" if d.get("on") else "자동으로 모으기 끔"
             try:
+                if name == "add" and isinstance(r, dict) and r.get("id"):
+                    jid, job = r["id"], self._job(r["id"])["name"]
                 self.db.x("INSERT INTO ga_events(ts, auto, act, job_id, job, msg) VALUES(?,?,?,?,?,?)", (_now(), 0, what, jid, str(job or (d.get("name") if isinstance(d, dict) else "") or "")[:60], ""))
+                self.db.x("DELETE FROM ga_events WHERE id <= (SELECT MAX(id) FROM ga_events) - 2000")
             except Exception:
                 pass
             return r
         return run
 
-    def log(self, who="", before="", n=120):
+    def log(self, who="", before="", n=120, bad=False):
         """수집 로그: 새것부터. who = '' 전체 | 'me' 직접 | 'auto' 자동. before = 이 시각보다 앞의 것(더 보기)."""
         n = max(20, min(300, int(n or 120)))
         cond, args = [], []
@@ -460,14 +471,15 @@ class Gather:
             args.append(str(before)[:19])
         w = (" AND " + " AND ".join(cond)) if cond else ""
         out = []
-        for r in self.db.q(f"SELECT r.id, r.ts, r.auto, r.state, r.n, r.new_n, r.stat, r.msg, r.job_id, j.name, j.kind FROM ga_runs r LEFT JOIN ga_jobs j ON j.id=r.job_id WHERE 1=1{w.replace('auto', 'r.auto').replace('ts <', 'r.ts <')} ORDER BY r.ts DESC, r.id DESC LIMIT ?", (*args, n + 1)):
+        wr = w.replace('auto', 'r.auto').replace('ts <', 'r.ts <') + (" AND r.state IN ('fail','wall','empty')" if bad else "")
+        for r in self.db.q(f"SELECT r.id, r.ts, r.auto, r.state, r.n, r.new_n, r.stat, r.msg, r.job_id, r.ms, j.name, j.kind FROM ga_runs r LEFT JOIN ga_jobs j ON j.id=r.job_id WHERE 1=1{wr} ORDER BY r.ts DESC, r.id DESC LIMIT ?", (*args, n + 1)):
             try:
                 stat = json.loads(r["stat"]) if r["stat"] else {}
             except ValueError:
                 stat = {}
             out.append({"key": f"r{r['id']}", "ts": r["ts"], "auto": bool(r["auto"]), "type": "run", "act": "모으기", "state": r["state"], "n": r["n"], "new": r["new_n"],
-                        "job": r["name"] or "(지운 수집)", "job_id": r["job_id"] if r["name"] else None, "kind": r["kind"] or "", "msg": r["msg"] or "", "stat": stat if isinstance(stat, dict) else {}})
-        for r in self.db.q(f"SELECT * FROM ga_events WHERE 1=1{w} ORDER BY ts DESC, id DESC LIMIT ?", (*args, n + 1)):
+                        "job": r["name"] or "(지운 수집)", "job_id": r["job_id"] if r["name"] else None, "kind": r["kind"] or "", "msg": r["msg"] or "", "stat": stat if isinstance(stat, dict) else {}, "ms": r["ms"]})
+        for r in ([] if bad else self.db.q(f"SELECT * FROM ga_events WHERE 1=1{w} ORDER BY ts DESC, id DESC LIMIT ?", (*args, n + 1))):
             out.append({"key": f"e{r['id']}", "ts": r["ts"], "auto": bool(r["auto"]), "type": "event", "act": r["act"], "state": "ok", "n": 0, "new": 0, "job": r["job"], "job_id": r["job_id"], "kind": "", "msg": r["msg"], "stat": {}})
         out.sort(key=lambda x: (x["ts"], x["key"]), reverse=True)
         more = len(out) > n
@@ -613,6 +625,7 @@ class Gather:
 
     def _do(self, job, auto):
         jid = job["id"]
+        t0, start = time.time(), _now()
         try:
             if job["kind"] == "auto":
                 self.auto.cycle(job, auto)
@@ -625,6 +638,10 @@ class Gather:
         except Exception as e:
             self.db.x("INSERT INTO ga_runs(job_id,ts,auto,state,msg) VALUES(?,?,?,?,?)", (jid, _now(), int(auto), "fail", str(e)[:240]))
         finally:
+            try:          # 걸린 시간을 이번 기록에 적는다
+                self.db.x("UPDATE ga_runs SET ms=? WHERE id=(SELECT MAX(id) FROM ga_runs WHERE job_id=? AND ts>=?)", (int((time.time() - t0) * 1000), jid, start))
+            except Exception:
+                pass
             self.running.pop(jid, None)
 
     def _store(self, job, pages, got, auto):
@@ -667,7 +684,7 @@ class Gather:
                     it["was"] = prev["price"]
                 elif prev.get("was"):
                     it["was"] = prev["was"]
-                for keep in ("body", "imgs", "read", "tries", "site", "st"):          # 이미 읽어 둔 본문·사진은 그대로 둔다
+                for keep in ("body", "imgs", "read", "tries", "site", "st", "hide"):          # 이미 읽어 둔 본문·사진은 그대로 둔다
                     if keep in prev:
                         it[keep] = prev[keep]
                 if prev.get("read") and prev.get("date") and not it.get("date"):
@@ -699,7 +716,7 @@ class Gather:
         todo = []
         for r in self.db.q(f"SELECT id, data FROM ga_rows WHERE job_id=? ORDER BY {'first_run, id' if oldest else 'first_run DESC, id'}", (jid,)):
             d = json.loads(r["data"])
-            if d.get("read") or int(d.get("tries") or 0) >= 2 or not d.get("link"):
+            if d.get("read") or d.get("hide") or int(d.get("tries") or 0) >= 2 or not d.get("link"):
                 continue
             todo.append((r["id"], d))
             if len(todo) >= limit:
@@ -806,7 +823,82 @@ class Gather:
             raise ValueError("없는 글이에요")
         d = json.loads(r["data"])
         d.update(_id=r["id"], _first=r["first_ts"][:10], _last=r["last_ts"][:10], job={"id": jid, "name": job["name"]})
+        ids = [x["id"] for x in self.db.q("SELECT id FROM ga_rows WHERE job_id=? AND data LIKE '%\"read\": \"%' AND data NOT LIKE '%\"hide\": 1%' ORDER BY first_run DESC, id", (jid,))]
+        if row_id in ids:          # 목록과 같은 차례로 앞·뒤 글(본문을 보관한 글끼리)
+            i = ids.index(row_id)
+            d.update(_prev=ids[i - 1] if i else None, _next=ids[i + 1] if i + 1 < len(ids) else None, _at=i + 1, _of=len(ids))
         return d
+
+    def hide(self, jid, row_id, on=True):
+        """결과에서 빼기(되돌릴 수 있다). 줄은 남겨 두어 다음 수집 때 '새 항목'으로 다시 올라오지 않게 한다."""
+        self._job(jid)
+        r = self.db.one("SELECT id, data FROM ga_rows WHERE job_id=? AND id=?", (jid, row_id))
+        if not r:
+            raise ValueError("없는 줄이에요")
+        d = json.loads(r["data"])
+        if on:
+            d["hide"] = 1
+        else:
+            d.pop("hide", None)
+        self.db.x("UPDATE ga_rows SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), r["id"]))
+        return {"ok": True}
+
+    def unhide(self, jid):
+        self._job(jid)
+        n = 0
+        for r in self.db.q("SELECT id, data FROM ga_rows WHERE job_id=? AND data LIKE '%\"hide\": 1%'", (jid,)):
+            d = json.loads(r["data"])
+            if d.pop("hide", None):
+                self.db.x("UPDATE ga_rows SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), r["id"]))
+                n += 1
+        return {"ok": True, "n": n}
+
+    def copy(self, jid):
+        """같은 설정으로 하나 더 만든다(이름 끝에 '복사', 자동 실행은 꺼 둔다)."""
+        job = self._job(jid)
+        if job["kind"] == "auto":
+            raise ValueError("자동수집은 '자동수집 더 만들기'로 만들어 주세요")
+        return self.add({"kind": job["kind"], "name": (job["name"][:36] + " 복사"), "cfg": job["cfg"], "sched": dict(job["sched"], mode="off")})
+
+    def find(self, q, limit=60):
+        """모은 것 전체에서 찾기: 제목·본문·그 밖의 칸. 수집을 가리지 않는다."""
+        q = str(q or "").strip()[:40]
+        if len(q) < 2:
+            return {"q": q, "rows": [], "more": False}
+        names = {r["id"]: r for r in self.db.q("SELECT id, name, kind FROM ga_jobs")}
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        out = []
+        for r in self.db.q("SELECT id, job_id, data, first_ts FROM ga_rows WHERE data LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 400", (like,)):
+            d, j = json.loads(r["data"]), names.get(r["job_id"])
+            if not j or d.get("hide"):
+                continue
+            title = str(d.get("title") or d.get("c0") or next((str(v) for k, v in d.items() if k != "link" and isinstance(v, str) and v), ""))
+            text = " ".join(str(v) for k, v in d.items() if k not in ("link", "imgs", "st", "key") and isinstance(v, (str, int)))
+            i = text.lower().find(q.lower())
+            if i < 0:          # 주소나 사진 정보에만 걸린 것은 뺀다
+                continue
+            a = max(0, i - 40)
+            out.append({"job": j["id"], "job_name": j["name"], "kind": j["kind"], "row": r["id"], "title": title[:120], "hit": ("…" if a else "") + text[a:i + len(q) + 80].replace("\n", " "),
+                        "at": i - a + (1 if a else 0), "len": len(q), "link": d.get("link") or "", "read": bool(d.get("read")), "price": d.get("price"), "ts": r["first_ts"]})
+            if len(out) > limit:
+                break
+        return {"q": q, "rows": out[:limit], "more": len(out) > limit}
+
+    def usage(self):
+        """보관한 양: 줄 수, 사진 수, 사진 크기(MB). 폴더를 훑으므로 10분에 한 번만 다시 센다."""
+        at, val = self._usage
+        if val is None or time.time() - at > 600:
+            pics = size = 0
+            for root, _dirs, files in os.walk(self.img_dir):
+                for f in files:
+                    try:
+                        size += os.path.getsize(os.path.join(root, f))
+                    except OSError:
+                        continue
+                    pics += 0 if f.endswith("_t.jpg") else 1
+            val = {"pics": pics, "mb": round(size / 1048576, 1)}
+            self._usage = (time.time(), val)
+        return dict(val, rows=(self.db.one("SELECT COUNT(*) AS n FROM ga_rows") or {"n": 0})["n"])
 
     # ---------- 자동 실행(1분에 한 번 불린다) ----------
     def due(self, job, now=None):
@@ -822,6 +914,14 @@ class Gather:
 
     def tick(self, now=None):
         now = now or datetime.now()
+        for jid, ts in list(self.running.items()):          # 한 시간 넘게 안 끝난 수집은 멈춘 것으로 보고 풀어 준다(다른 수집이 계속 밀리지 않게)
+            try:
+                old = (datetime.now() - datetime.fromisoformat(ts)).total_seconds() > STUCK_MIN * 60
+            except ValueError:
+                old = True
+            if old:
+                self.running.pop(jid, None)
+                self.db.x("INSERT INTO ga_runs(job_id,ts,auto,state,msg) VALUES(?,?,?,?,?)", (jid, _now(), 1, "fail", f"{STUCK_MIN}분 넘게 끝나지 않아 멈춘 것으로 봤어요"))
         if self.running:
             return None
         ids = [r["id"] for r in self.db.q("SELECT id FROM ga_jobs WHERE on_=1 ORDER BY id")]
@@ -886,14 +986,20 @@ class Gather:
         if last and last.get("stat"):
             last["stat"] = json.loads(last["stat"])
         total = (self.db.one("SELECT COUNT(*) AS n FROM ga_rows WHERE job_id=?", (jid,)) or {"n": 0})["n"]
+        streak = 0
+        for r in self.db.q("SELECT state FROM ga_runs WHERE job_id=? ORDER BY id DESC LIMIT 10", (jid,)):          # 잇달아 안 된 횟수
+            if r["state"] not in ("fail", "wall"):
+                break
+            streak += 1
+        more = {"since": self.running.get(jid), "streak": streak}
         if job["kind"] == "auto":
             pr = self.auto.progress(job)
             return {"id": jid, "name": job["name"], "kind": "auto", "kind_name": f"자동수집 {pr['sector_name']}", "on": job["on"], "cfg": job["cfg"], "sched": job["sched"],
                     "sched_text": pr["every"], "next": self.next_at(job), "last": last, "total": total, "running": jid in self.running, "opens": ["네이버 플레이스", "블로그"] if pr["mode"] == "store" else ["블로그", "뉴스"],
-                    "auto": pr}
+                    "auto": pr, **more}
         return {"id": jid, "name": job["name"], "kind": job["kind"], "kind_name": KINDS[job["kind"]][0], "on": job["on"], "cfg": job["cfg"], "sched": job["sched"],
                 "sched_text": self._sched_text(job["sched"]), "next": self.next_at(job), "last": last, "total": total, "running": jid in self.running,
-                "opens": list(dict.fromkeys(p.get("type") if p.get("as") in ("reviews", "news") and job["kind"] == "topic" else _host(p["url"]) for p in self.pages(job)))}
+                "opens": list(dict.fromkeys(p.get("type") if p.get("as") in ("reviews", "news") and job["kind"] == "topic" else _host(p["url"]) for p in self.pages(job))), **more}
 
     def view(self):
         jobs = [self._brief_job(self._job(r["id"])) for r in self.db.q("SELECT id FROM ga_jobs ORDER BY id DESC")]
@@ -902,6 +1008,8 @@ class Gather:
         for r in self.db.q("""SELECT r.id, r.job_id, r.data, r.first_ts FROM ga_rows r JOIN (SELECT job_id, MAX(id) AS rid FROM ga_runs WHERE state='ok' GROUP BY job_id) x
                               ON x.job_id=r.job_id AND r.first_run=x.rid ORDER BY r.id DESC LIMIT 60"""):
             d, j = json.loads(r["data"]), names.get(r["job_id"])
+            if d.get("hide"):
+                continue
             if not j or sum(1 for f in fresh if f["job"] == j["id"]) >= 4:
                 continue
             fresh.append({"job": j["id"], "job_name": j["name"], "kind": j["kind"], "title": d.get("title") or d.get("c0") or next((str(v) for k, v in d.items() if k != "link" and v), ""),
@@ -910,7 +1018,7 @@ class Gather:
         st = self.ego.status() if self.ego.runner or self.ego._st else {"installed": None, "ready": None, "msg": "확인 중"}
         if st.get("ready") is None and not self.ego.runner:
             self.ego.job(lambda: self.ego.status())           # 첫 확인은 뒤에서(노드 프로세스가 떠 몇 초 걸린다)
-        return {"jobs": jobs, "fresh": fresh[:14], "ego": {"installed": st.get("installed"), "ready": st.get("ready"), "msg": st.get("msg", "")},
+        return {"jobs": jobs, "fresh": fresh[:14], "usage": self.usage(), "ego": {"installed": st.get("installed"), "ready": st.get("ready"), "msg": st.get("msg", "")},
                 "kinds": [{"id": k, "name": v[0], "desc": v[1]} for k, v in KINDS.items() if k != "auto"],
                 "price_sites": [{"id": k, "name": v[0]} for k, v in PRICE_SITES.items()], "max_urls": MAX_URLS,
                 "topic": {"from": [{"id": k, "name": v} for k, v in TOPIC_FROM.items()], "per": PER_RUN, "per_max": PER_MAX, "imgs": IMGS, "imgs_max": IMGS_MAX}}
@@ -919,12 +1027,15 @@ class Gather:
         job = self._job(jid)
         b = self._brief_job(job)
         last_ok = self.db.one("SELECT MAX(id) AS rid FROM ga_runs WHERE job_id=? AND state='ok'", (jid,))["rid"] or 0
-        out = []
+        out, hidden = [], 0
         ql = _flat(q)
         topic = job["kind"] in ("topic", "auto")
         for r in self.db.q("SELECT id, data, first_run, last_run, first_ts, last_ts FROM ga_rows WHERE job_id=? ORDER BY first_run DESC, id", (jid,)):
             d = json.loads(r["data"])
             d["_id"] = r["id"]
+            if d.get("hide"):
+                hidden += 1
+                continue
             if (store and d.get("sid") != store) or (tkey and d.get("tkey") != tkey):
                 continue
             new = bool(last_ok) and r["first_run"] == last_ok
@@ -943,13 +1054,13 @@ class Gather:
             num = key == "price"
             out.sort(key=lambda d: ((d.get(key) or 0) if num else str(d.get(key) or "")), reverse=desc)
         runs = []
-        for r in self.db.q("SELECT ts, state, n, new_n, stat, msg, auto FROM ga_runs WHERE job_id=? ORDER BY id DESC LIMIT 30", (jid,)):
+        for r in self.db.q("SELECT ts, state, n, new_n, stat, msg, auto, ms FROM ga_runs WHERE job_id=? ORDER BY id DESC LIMIT 30", (jid,)):
             r["stat"] = json.loads(r["stat"]) if r["stat"] else None
             runs.append(r)
         tot = None
         if topic and not full:
             tot = {"read": sum(1 for d in out if d.get("read")), "pics": sum(len(d["_pics"]) for d in out)}
-        return {"job": b, "cols": cols, "rows": out[:limit], "shown": min(len(out), limit), "match": len(out), "runs": runs, "tot": tot}
+        return {"job": b, "cols": cols, "rows": out[:limit], "shown": min(len(out), limit), "match": len(out), "runs": runs, "tot": tot, "hidden": hidden}
 
     def export(self, jid, q="", only_new=False, sort="", store=None, tkey=None):
         v = self.rows(jid, q, only_new, sort, limit=MAX_ROWS, full=True, store=store, tkey=tkey)

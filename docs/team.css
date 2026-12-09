@@ -9,7 +9,7 @@ html[data-sec="team"] .tabbar .in{background:rgba(22,49,58,.94);border-color:rgb
 html[data-sec="team"] .tab{--tc:var(--tm-lime);font-size:10.5px}
 html[data-sec="team"] .tab:not(.on),html[data-sec="team"] .tab svg{color:rgba(255,255,255,.8)}
 html[data-sec="team"] body::before,html[data-sec="team"] body::after{display:none}
-.tm-app{font-size:14px;line-height:1.55;color:var(--ink);max-width:560px;margin:0 auto}
+.tm-app{font-size:14px;line-height:1.55;color:var(--ink);width:100%;max-width:560px;min-width:0;margin:0 auto;align-self:stretch}
 .tm-app h1,.tm-app h2,.tm-app p{margin:0}
 .tm-app a{color:var(--tm-a)}
 .tm-app button,.tm-app input,.tm-app textarea{font:inherit;color:inherit}
@@ -122,3 +122,5 @@ html[data-sec="team"] .tabbar .tab{position:relative}
 .tm-cbars i{display:block;width:100%;background:var(--tm-deep);border-radius:4px 4px 0 0}.tm-cbars b{font-weight:600;font-size:11px}.tm-cbars span{white-space:nowrap;font-size:9.5px}
 .tm-list>div>b:last-child{flex:none;font-variant-numeric:tabular-nums}
 .tm-down{border:2px solid var(--tm-red)}.tm-down .tm-sub b{color:var(--ink)}
+.tm-pub{display:flex;flex-direction:column;gap:6px;padding:14px 0;border-top:1px solid var(--line)}.tm-pub:first-of-type{border-top:0;padding-top:4px}.tm-pub>b{font-size:15.5px;line-height:1.4}
+.tm-btn.off{color:var(--ink2)!important;background:#EEF1EF;font-weight:600}.tm-stat-a{display:contents;color:inherit!important;text-decoration:none}

@@ -394,3 +394,19 @@ def test_connection_trouble_is_said_plainly_and_retry_recovers(env):
     t._tidy_errors()
     old = rt.db.one("SELECT text FROM tm_msgs ORDER BY id DESC")["text"]
     assert "credits" not in old and "충전 잔액" in old
+
+
+def test_published_posts_screen(env):
+    """발행한 글(v6.78): 팀 글이 기본, 기존·전체로 바꿔 볼 수 있고 네이버 주소가 붙는다."""
+    rt, _ = env
+    t = ready(rt)
+    assert t.view("pub")["rows"] == [] and t.view("pub")["which"] == "team"
+    now = t.view("co")["now"]
+    for i, (origin, st) in enumerate((("team", "published"), ("solo", "published"), ("team", "approved"), ("team", "pending"))):
+        rt.db.x("INSERT INTO bl_posts(title, status, origin, created, updated, published, approved, url) VALUES(?,?,?,?,?,?,?,?)",
+                (f"글{i}", st, origin, now, now, now if st == "published" else None, now if st != "pending" else None, f"https://blog.naver.com/x/{i}" if st == "published" else None))
+    v = t.view("pub")
+    assert [r["title"] for r in v["rows"]] == ["글0"] and v["rows"][0]["url"].endswith("/0") and v["rows"][0]["origin"] == "team"
+    assert [w["title"] for w in v["wait"]] == ["글2"] and v["count"] == {"team": 1, "solo": 1}
+    assert [r["title"] for r in t.view("pub", {"which": "solo"})["rows"]] == ["글1"] and len(t.view("pub", {"which": "all"})["rows"]) == 2
+    assert t.view("pub", {"which": "x"})["which"] == "team"

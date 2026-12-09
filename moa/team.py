@@ -1048,6 +1048,21 @@ class Team:
                 "money": {"month": self.spent(None, True), "cap": c["total_cap"]}}
         if tab == "cost":
             return dict(base, cost=self.cost())
+        if tab == "pub":                            # 발행한 글: 블로그(팀) 글(기본)·기존 블로그 글·전체. 네이버에 올라간 주소로 바로 열 수 있다
+            which, views = (a.get("which") if a.get("which") in ("team", "solo", "all") else "team"), {}
+            try:
+                views = self.blog.stats.by_pid()
+            except Exception:
+                pass
+            cond = {"team": "AND origin='team'", "solo": "AND origin<>'team'", "all": ""}[which]
+            rows = []
+            for p in self.db.q(f"SELECT id, title, origin, published, url, naver FROM bl_posts WHERE status='published' {cond} ORDER BY published DESC, id DESC LIMIT 100"):
+                nv = json.loads(p["naver"] or "null") or {}
+                rows.append({"id": p["id"], "title": p["title"], "origin": "team" if p["origin"] == "team" else "solo", "published": p["published"],
+                             "url": nv.get("url") or p["url"] or "", "views": (views.get(p["id"]) or {}).get("views")})
+            wait = [dict(p) for p in self.db.q("SELECT id, title, approved FROM bl_posts WHERE origin='team' AND status IN ('approved','publishing') ORDER BY approved")]
+            n = {r["o"]: r["n"] for r in self.db.q("SELECT CASE WHEN origin='team' THEN 'team' ELSE 'solo' END AS o, COUNT(*) AS n FROM bl_posts WHERE status='published' GROUP BY o")}
+            return dict(base, which=which, rows=rows, wait=wait, count={"team": n.get("team", 0), "solo": n.get("solo", 0)}, today=day)
         if tab == "office":
             docs = self.db.q("SELECT id, no, kind, title FROM tm_docs WHERE state='open' ORDER BY id DESC")
             rep = self.db.one("SELECT day FROM tm_reports WHERE seen=0 ORDER BY day DESC")

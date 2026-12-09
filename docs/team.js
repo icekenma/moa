@@ -22,7 +22,7 @@
       <circle cx="60" cy="78" r="14" fill="currentColor"/><path d="M38 62v8M82 62v8M60 96v8" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>`,
   });
 
-  const T = { v: null, sub: "office", arg: {}, log: { day: "", team: "", fail: 0, q: "" }, days: 30, det: {} };
+  const T = { v: null, sub: "office", arg: {}, log: { day: "", team: "", fail: 0, q: "" }, days: 30, det: {}, which: "team" };
   const NAME = { A: "작성팀", B: "검수팀", C: "조사팀", S: "총무", P: "발행", boss: "사장" }, SEAL = { A: "작", B: "검", C: "조", S: "총", P: "발", boss: "나" };
   const hm = (s) => (s ? s.slice(11, 16) : ""), md = (s) => (s ? `${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : "");
   const DOW = ["일", "월", "화", "수", "목", "금", "토"], dow = (s) => DOW[new Date(s + "T12:00:00").getDay()];
@@ -58,7 +58,7 @@
     const msg = (m) => m.who === "sys" ? `<p class="tm-line"><span>${hm(m.at)} ${esc(m.text)}</span></p>`
       : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(매시 20분)" : !v.open ? "업무 중지" : why[k] ? "답하지 못함" : "답하는 중"}`).join(" · ")}` : "");
     return head("오늘의 사무실", "세 팀이 지금 무엇을 하고 있는지 봅니다.",
-      pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + pill(`오늘 발행 ${v.pub}편`, "dk") + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
+      pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + `<a class="tm-pill dk" href="#team/pub">오늘 발행 ${v.pub}편</a>` + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
       ${v.open ? "" : closed()}
       ${v.open ? v.desks.filter((d) => d.down).map((d) => downCard(d.team, d.down)).join("") : ""}
       <section class="tm-card tm-list">${h2("내가 할 일", `${todo}건`)}
@@ -80,7 +80,7 @@
   function drafts(v) {
     const c = v.count;
     return head("원고", "글 한 편이 누구 손을 거쳐 나가는지 봅니다.",
-      pill(`작성 ${c.draft + c.rewrite}`, "dk") + pill(`검수 ${c.review}`, c.review ? "lime" : "dk") + pill(`발행 대기 ${c.passed}`, "dk") + pill(`발행 ${c.published}`, "dk")) + `<div class="tm-body">
+      pill(`작성 ${c.draft + c.rewrite}`, "dk") + pill(`검수 ${c.review}`, c.review ? "lime" : "dk") + pill(`발행 대기 ${c.passed}`, "dk") + `<a class="tm-pill dk" href="#team/pub">발행 ${c.published} ›</a>`) + `<div class="tm-body">
       ${v.open ? "" : closed()}${v.b_ready && v.b_ready !== "업무 중지 중" && c.review ? `<p class="tm-warn">검수팀을 부를 수 없어요(${esc(v.b_ready)}). 검수 대기 글은 원고 화면에서 직접 통과시킬 수 있어요.</p>` : ""}
       <section class="tm-card tm-list">${v.works.length ? v.works.map((w) => `<a href="#team/draft?id=${w.id}"><span><b>${esc(w.title || "제목 없음")}</b><br><span class="tm-meta">${md(w.created)} ${hm(w.created)} 맡김${w.round ? ` · ${w.round}차` : ""}${w.published ? ` · ${hm(w.published)} 발행` : ""}</span></span>${pill(w.label, stageCls(w.stage))}</a>`).join("")
         : empty("아직 맡긴 원고가 없어요. 글감이 모이면 조사팀이 골라 작성팀에 넘깁니다.")}</section></div>`;
@@ -185,8 +185,9 @@
       <span><b>${t}</b><br><span class="tm-meta">${d}</span></span>${bad ? pill(bad, "bad") : ""}<i>›</i></a>`;
     return head("회사", "생활기준 편집부의 살림을 봅니다.") + `<div class="tm-body">
       <section class="tm-card"><div class="tm-co"><img src="mascot/other.webp" alt="" width="64" height="70"><div><div class="tm-doc-t sm">생활기준 편집부</div><span class="tm-meta">${v.since ? `${md(v.since)} 업무 시작` : "업무 시작 전"} · 사장 1, 팀장 3</span></div></div>
-        <div class="tm-stats">${stat(v.total + "편", "팀이 발행한 글")}${stat(v.notes + "개", "업무 노트")}${stat(usd(v.cost), "이번 달 경비")}</div></section>
-      <section class="tm-card tm-list">${menu("people", '<circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2 20c0-3.5 3-5.5 6-5.5s6 2 6 5.5M15 15c3 0 6 1.5 6 5"/>', "인사", "팀장 3명, 근태, 맡은 일, 사장 평가")}
+        <div class="tm-stats"><a class="tm-stat-a" href="#team/pub">${stat(v.total + "편", "팀이 발행한 글 ›")}</a>${stat(v.notes + "개", "업무 노트")}${stat(usd(v.cost), "이번 달 경비")}</div></section>
+      <section class="tm-card tm-list">${menu("pub", '<path d="M5 3h10l4 4v14H5zM15 3v4h4M8 12l3 3 5-6"/>', "발행한 글", `팀 ${v.total}편. 네이버에 올라간 글을 바로 엽니다`)}
+        ${menu("people", '<circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2 20c0-3.5 3-5.5 6-5.5s6 2 6 5.5M15 15c3 0 6 1.5 6 5"/>', "인사", "팀장 3명, 근태, 맡은 일, 사장 평가")}
         ${menu("stats", '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>', "실적", "기존 블로그와 블로그(팀)을 견줘 봅니다")}
         ${menu("report", '<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>', "일일 업무 보고", "하루를 마감하며 팀마다 올리는 보고서")}
         ${menu("cost", '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 9.500h4.500a2 2 0 0 1 0 4h-3a2 2 0 0 0 0 4H15"/>', "경비 장부", `이번 달 ${usd(v.money.month)} / 총 한도 $${v.money.cap}`)}
@@ -313,11 +314,23 @@
         <div class="tm-btns"><a class="tm-btn" href="https://platform.openai.com/usage" target="_blank" rel="noopener">OpenAI 실제 사용액</a><a class="tm-btn" href="https://aistudio.google.com/usage" target="_blank" rel="noopener">구글 실제 사용량</a></div></section></div>`;
   }
 
-  const VIEW = { office, cost: costView, drafts, draft, appr, meet, report, log: logView, co, people, stats, lib, admin, trail };
+  function pubView(v) {
+    const tab = (k, t) => `<button type="button" class="tm-pill ${v.which === k ? "lime" : "dk"}" data-act="which" data-k="${k}">${t}</button>`;
+    const row = (r) => `<div class="tm-pub"><div class="tm-row"><span class="tm-meta">${md(r.published)} ${hm(r.published)} 발행${r.published && r.published.slice(0, 10) === v.today ? " · 오늘" : ""}</span>${origin(r.origin)}</div>
+      <b>${esc(r.title)}</b><span class="tm-meta">조회 ${r.views == null ? "아직 없음" : r.views.toLocaleString() + "회"}</span>
+      <div class="tm-btns">${r.url ? `<a class="tm-btn main" href="${esc(r.url)}" target="_blank" rel="noopener">네이버에서 보기</a>` : `<span class="tm-btn off">주소를 아직 못 받음</span>`}<a class="tm-btn" href="#team/trail?post=${r.id}">이력</a></div></div>`;
+    return head("발행한 글", "네이버 블로그에 실제로 올라간 글입니다.", tab("team", `팀 ${v.count.team}`) + tab("solo", `기존 ${v.count.solo}`) + tab("all", `전체 ${v.count.team + v.count.solo}`), "발행한 글") + `<div class="tm-body">
+      ${v.wait.length ? `<section class="tm-card tm-list">${h2("발행 대기", `${v.wait.length}편`)}${v.wait.map((w) => `<div><span><b>${esc(w.title)}</b><br><span class="tm-meta">검수 통과. 발행 간격(30분 이상)에 맞춰 차례로 올라갑니다</span></span>${pill("대기", "lime")}</div>`).join("")}</section>` : ""}
+      <section class="tm-card">${h2(v.which === "team" ? "블로그(팀)이 발행한 글" : v.which === "solo" ? "기존 블로그가 발행한 글" : "발행한 글 전체", `${v.rows.length}편`)}
+        ${v.rows.length ? v.rows.map(row).join("") : empty(v.which === "team" ? "팀이 발행한 글이 아직 없어요. 검수팀이 통과시키면 여기에 올라옵니다." : "발행한 글이 아직 없어요.")}</section>
+      <p class="tm-meta tm-pad">최근 100편까지 보입니다. 두 쪽의 성적 비교는 회사 › 실적에 있어요.</p></div>`;
+  }
+
+  const VIEW = { office, cost: costView, pub: pubView, drafts, draft, appr, meet, report, log: logView, co, people, stats, lib, admin, trail };
   async function fetchView() {
     const s = T.sub;
     if (s === "trail") return Object.assign(await api("POST", "/api/team/trail", { id: Number(T.arg.post) }), { teams: {}, now: "" });
-    const q = s === "draft" ? `?id=${Number(T.arg.id)}` : s === "report" && T.arg.day ? `?day=${encodeURIComponent(T.arg.day)}` : s === "stats" ? `?days=${T.days}`
+    const q = s === "draft" ? `?id=${Number(T.arg.id)}` : s === "report" && T.arg.day ? `?day=${encodeURIComponent(T.arg.day)}` : s === "stats" ? `?days=${T.days}` : s === "pub" ? `?which=${T.which}`
       : s === "log" ? `?day=${encodeURIComponent(T.log.day)}&team=${T.log.team}${T.log.fail ? "&fail=1" : ""}&q=${encodeURIComponent(T.log.q)}` : "";
     return GET(`/api/team/${s}${q}`);
   }
@@ -352,6 +365,7 @@
     if (d.act === "logfail") { T.log.fail = T.log.fail ? 0 : 1; return draw(); }
     if (d.act === "logday") { const t = new Date((T.v.day || "") + "T12:00:00"); t.setDate(t.getDate() + Number(d.d)); T.log.day = t.toISOString().slice(0, 10); return draw(); }
     if (d.act === "days") { T.days = Number(d.n); return draw(); }
+    if (d.act === "which") { T.which = d.k; return draw(); }
     if (d.act === "help") { const h = HELP[d.k]; return openSheet(h[0], `<div class="tm-help">${h[1]}<p class="tm-help-x">사이트 화면이 바뀌면 메뉴 이름이 조금 다를 수 있습니다.</p></div>`); }
     b.disabled = true;
     try {

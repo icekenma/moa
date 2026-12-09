@@ -197,13 +197,14 @@
   function pwGet() { try { return localStorage.getItem(PW_KEY) || ""; } catch (e) { return ""; } }
   function pwSet(v) { try { v ? localStorage.setItem(PW_KEY, v) : localStorage.removeItem(PW_KEY); return true; } catch (e) { return false; } }
   function keepDraw() { const b = $("[data-a=keep]", host()); if (!b) return; b.setAttribute("aria-pressed", String(!!pwGet())); b.textContent = pwGet() ? "저장된 비밀번호 지우기" : "비밀번호 저장"; }
+  function say(msg) { R.err = null; note(msg); const f = $("#rmFoot", host()); if (f) f.classList.remove("bad"); }
   function keepToggle() {
     R.err = null;
     const pw = $("#rmPw", host());
-    if (pwGet()) { pwSet(""); if (pw) pw.value = ""; keepDraw(); return note("저장된 비밀번호를 지웠어요."); }
+    if (pwGet()) { pwSet(""); if (pw) pw.value = ""; keepDraw(); return say("저장된 비밀번호를 지웠어요."); }
     if (!pw || !pw.value) { if (pw) pw.focus(); return note("비밀번호를 먼저 넣어 주세요."); }
     if (!pwSet(pw.value)) return note("이 브라우저에서는 저장할 수 없어요.");
-    keepDraw(); note("이 기기에 저장했어요. 다음부터는 켜기만 누르면 돼요.");
+    keepDraw(); say("이 기기에 저장했어요. 다음부터는 켜기만 누르면 돼요.");
   }
 
   async function onSubmit(e) {

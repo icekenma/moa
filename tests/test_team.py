@@ -29,7 +29,7 @@ def fake(reply, calls=None):
 
 
 def draft(rt, t):
-    for a in [x for x in rt.blog.asks() if x["kind"] == "article"]:
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "article"]:
         rt.blog.answer(a["id"], article_answer(a["ref"]))
     t.track()
 
@@ -52,14 +52,18 @@ def test_pipeline_pass_marks_origin_and_logs(env):
     t.call["C"] = fake({"say": "오늘은 지원금 글을 올립니다.", "picks": [{"issue_id": ids[0], "why": "검색이 늘어남", "points": ["대상", "기간"]}]}, seen)
     t.save_cfg({"daily": 1})
     assert t.research()["picked"] == 1
-    ask = next(a for a in rt.blog.asks() if a["kind"] == "article")
+    ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "article")
     assert "조사팀 메모" in ask["prompt"] and "검색이 늘어남" in ask["prompt"]
+    assert not [a for a in rt.blog.asks() if a["kind"] == "article"]          # 기존 블로그의 요청 목록에는 안 보인다
+    d = t.desk()
+    assert d["open"] and d["asks"][0]["id"] == ask["id"] and "조사팀 메모" in d["asks"][0]["prompt"]
+    assert rt.blog.auto_state()["wrote"] == 0
     draft(rt, t)
     w = rt.db.one("SELECT * FROM tm_work")
     assert w["stage"] == "review" and w["round"] == 1
     p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))
     assert p["origin"] == "team"
-    for a in [x for x in rt.blog.asks() if x["kind"] == "naver"]:      # 자동 보강 요청이 열렸으면 닫아 둔다
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:      # 자동 보강 요청이 열렸으면 닫아 둔다
         rt.blog.cancel(a["id"])
     rt.db.x("UPDATE bl_posts SET level='pass', chk=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), p["id"]))
     t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": "표는 첫 화면 안에 둔다."})
@@ -85,12 +89,12 @@ def test_review_rewrite_then_reject_goes_to_approval(env):
     draft(rt, t)
     w = rt.db.one("SELECT * FROM tm_work")
     pid = w["post_id"]
-    for a in [x for x in rt.blog.asks() if x["kind"] == "naver"]:
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
         rt.blog.cancel(a["id"])
     bad = {"pass": False, "checks": {"rule": True, "voice": True, "title": True, "facts": False}, "comments": [{"where": "2문단", "say": "금액 출처가 없습니다"}], "summary": "출처 보강 필요"}
     t.call["B"] = fake(bad)
     assert t.review(w) == "rewrite"
-    ask = next(a for a in rt.blog.asks() if a["kind"] == "naver")
+    ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "naver")
     assert "검수팀 의견" in ask["prompt"] and "금액 출처" in ask["prompt"]
     rt.blog.cancel(ask["id"])                      # 작성팀이 고쳐 올린 것으로 친다
     t.track()
@@ -115,7 +119,7 @@ def test_old_auto_approve_skips_team_posts(env):
     t.research()
     draft(rt, t)
     pid = rt.db.one("SELECT post_id FROM tm_work")["post_id"]
-    for a in [x for x in rt.blog.asks() if x["kind"] == "naver"]:
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
         rt.blog.cancel(a["id"])
     rt.db.x("UPDATE bl_posts SET level='pass', chk=?, created='2026-01-01T00:00:00' WHERE id=?", (json.dumps({"level": "pass", "flags": []}), pid))
     rt.blog.cfg = lambda _c=rt.blog.cfg(): dict(_c, auto_approve=True)

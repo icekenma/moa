@@ -42,6 +42,8 @@ class Team:
                 "day_cap": 1.0, "month_cap": 30.0}
     LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 20), "month_cap": (1, 300)}
     RETRY_MIN = 30
+    RESEARCH_MIN = 30
+    DESK_MAX = 2            # 작성팀이 한 번 출근에 쓰는 글 수
 
     def __init__(self, rt):
         self.rt, self.db, self.blog = rt, rt.db, rt.blog
@@ -293,7 +295,8 @@ class Team:
         cands = [i for i in self.db.q("SELECT id, title, title_s, keyword, category, angle, score FROM bl_issues WHERE status='accepted' ORDER BY score DESC, id DESC LIMIT 15")
                  if not self.blog.own.meta(i["id"])]            # 내 사진·소비 기록이 드는 글감은 사장이 직접 보는 기존 블로그에 둔다
         if need <= 0 or not cands:
-            self.log("C", "work", "오늘 맡길 글감이 없음" if not cands else "오늘 몫을 이미 채움")
+            if self._once("nocand", _now().strftime("%Y-%m-%d") + ("full" if need <= 0 else "none")):      # 같은 말은 하루 한 번만 적는다
+                self.log("C", "work", "오늘 몫을 채움" if need <= 0 else "지금은 맡길 글감이 없음. 글감이 채택되면 30분 안에 다시 봅니다")
             return {"picked": 0}
         picks = []
         try:
@@ -467,6 +470,16 @@ class Team:
         self.log("S", "hold", "사장이 발행을 멈춤", post=w["post_id"])
         return {"ok": True}
 
+    def desk(self):
+        """작성팀(예약 작업)이 출근해서 읽는 일감: 블로그(팀)이 맡긴 글 요청. 답은 기존 주소(/api/blog/ask/<번호>/answer)로 올린다."""
+        if not self.cfg()["open"]:
+            return {"open": False, "asks": []}
+        rows = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT ?", (self.DESK_MAX,))
+        if rows:
+            self.log("A", "work", f"출근해서 일감 {len(rows)}건을 받음")
+        return {"open": True, "asks": [{"id": r["id"], "title": r["title"], "prompt": r["prompt"]} for r in rows],
+                "left": self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE stage='draft'")["n"]}
+
     # ---------- 결재 ----------
     def doc(self, kind, title, by, body):
         label = {"reject": "보고", "proposal": "기안", "request": "요청"}[kind]
@@ -639,7 +652,8 @@ class Team:
         self._last = time.time()
         day, hm = n.strftime("%Y-%m-%d"), n.strftime("%H:%M")
         self.track()
-        if hm >= c["c_time"] and self._once("research", day):
+        if hm >= c["c_time"] and self._today_works() < int(c["daily"]) and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:
+            self._res_at = time.time()              # 글감은 낮에 선별이 끝나야 생긴다 → 하루 몫이 찰 때까지 30분마다 다시 본다(글감이 없으면 조사팀을 부르지 않는다)
             self.research()
         for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
             if self._open_ask(w["post_id"]) or self.ready("B"):
@@ -687,10 +701,11 @@ class Team:
             docs = self.db.q("SELECT id, no, kind, title FROM tm_docs WHERE state='open' ORDER BY id DESC")
             rep = self.db.one("SELECT day FROM tm_reports WHERE seen=0 ORDER BY day DESC")
             msgs = [dict(m, tos=json.loads(m["tos"] or "[]"), acks=json.loads(m["acks"] or "{}")) for m in self.db.q("SELECT * FROM tm_msgs ORDER BY id DESC LIMIT 30")][::-1]
-            sched = [{"t": c["c_time"], "what": "조사팀 출근", "k": "research"}, {"t": c["standup"], "what": "아침 조회", "k": "standup"}, {"t": c["report"], "what": "일일 업무 보고", "k": "report"}]
+            sched = [{"t": c["c_time"], "what": "조사팀 출근", "k": "nocand"}, {"t": c["standup"], "what": "아침 조회", "k": "standup"}, {"t": c["report"], "what": "일일 업무 보고", "k": "report"}]
             done = self.db.get_setting("team_done") or {}
             for s in sched:
                 s["done"] = done.get(s["k"]) == day
+            sched[0]["done"] = bool(self.db.one("SELECT id FROM tm_events WHERE day=? AND team='C'", (day,)))
             pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"]
             return dict(base, desks=[self._desk(k) for k in ("A", "B", "C")], docs=[dict(d) for d in docs], report=rep["day"] if rep else None, msgs=msgs, sched=sched,
                         pub=pub, cap=self.blog.cfg().get("publish_cap"), fails=self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND ok=0", (day,))["n"],

@@ -1991,6 +1991,10 @@ def create_app(rt, updater=None):
         return _blog(rt.blog.mascot_frames, key, body().get("frames") or [])
 
     # ---------- 블로그(팀): 조사·작성·검수 세 팀(moa/team.py) ----------
+    @app.get("/api/team/desk")
+    def team_desk():
+        return _blog(rt.team.desk)
+
     @app.get("/api/team/<tab>")
     def team_view(tab):
         return _blog(rt.team.view, tab, request.args.to_dict())

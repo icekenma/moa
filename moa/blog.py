@@ -427,7 +427,7 @@ class Blog:
     def auto_state(self):
         """예약 작업이 실행 첫머리에 읽는 값. 편수·삽화 한도는 앱 설정을 따르고, 이번 실행에서 쓸 수 있는 양(now)을 계산해 준다."""
         c, day = self.cfg(), _now().strftime("%Y-%m-%d")
-        wrote = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE created LIKE ? AND status IN ('pending','approved','publishing','published')", (day + "%",)) or {"n": 0})["n"]
+        wrote = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE created LIKE ? AND status IN ('pending','approved','publishing','published') AND COALESCE(origin,'solo')<>'team'", (day + "%",)) or {"n": 0})["n"]      # 블로그(팀) 글은 기존 블로그의 하루 몫에서 세지 않는다
         art, am = self._art_today(), _now().hour < 12
         left, art_left = max(0, c["auto_posts"] - wrote), max(0, c["auto_art"] - art)
         # 오전 몫은 하루 오전 전체의 몫이다(오전에 여러 번 돌아도 넘지 않게, v6.36)
@@ -435,7 +435,7 @@ class Blog:
         arts = (min(art_left, max(0, c["auto_art_morning"] - art)) if am else art_left) if c["auto_on"] else 0
         one = lambda sql: (self.db.one(sql) or {"n": 0})["n"]       # noqa: E731
         asks = one("SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind IN ('triage','rewrite','naver')")
-        writable = one("SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind='article'") + one("SELECT COUNT(*) n FROM bl_issues WHERE status='accepted'")
+        writable = one(f"SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind='article' AND {self.TEAM_ASK}") + one("SELECT COUNT(*) n FROM bl_issues WHERE status='accepted'")
         # work: 예약 작업이 이번에 할 일이 있는지. 거짓이면 브라우저를 더 만지지 않고 바로 끝낸다(2시간마다 돌아도 헛걸음이 짧게)
         work = bool(c["auto_on"]) and (asks > 0 or (posts > 0 and writable > 0))
         return {"on": bool(c["auto_on"]), "posts": c["auto_posts"], "morning": c["auto_morning"], "art": c["auto_art"], "art_morning": c["auto_art_morning"],
@@ -609,8 +609,10 @@ class Blog:
         return self.db.x("INSERT INTO bl_asks(kind,ref,meta,prompt,status,created) VALUES(?,?,?,?,?,?)",
                          (kind, ref, json.dumps(meta or {}, ensure_ascii=False), prompt, "open", _iso()))
 
-    def asks(self):
-        return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open' ORDER BY id")
+    TEAM_ASK = "meta NOT LIKE '%\"team\"%'"        # 블로그(팀)이 맡긴 글 요청은 기존 흐름(화면·예약 작업·오늘 몫)에서 뺀다 — 팀 작성 작업이 /api/team/desk로 따로 받는다
+
+    def asks(self, team=False):
+        return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open'" + ("" if team else f" AND (kind<>'article' OR {self.TEAM_ASK})") + " ORDER BY id")
 
     def cancel(self, aid):
         a = self.db.one("SELECT * FROM bl_asks WHERE id=? AND status='open'", (int(aid),))

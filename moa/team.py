@@ -741,13 +741,22 @@ class Team:
                 self.log("A", "note", f"글이 되지 못함: {w['title']}", ok=False)
         for w in self.db.q("SELECT * FROM tm_work WHERE stage='rewrite'"):
             if not self._open_ask(w["post_id"]):
+                last = self.db.one("SELECT status FROM bl_asks WHERE kind IN ('rewrite','naver') AND ref=? ORDER BY id DESC", (w["post_id"],))
                 self._set(w, stage="review", round=w["round"] + 1)
-                self.log("A", "draft", f"{w['round'] + 1}차 원고 올림", post=w["post_id"])
+                if last and last["status"] == "cancelled":
+                    self.log("S", "note", "고쳐 쓰기 요청이 취소됨. 같은 원고를 다시 봅니다", post=w["post_id"])
+                else:
+                    self.log("A", "draft", f"{w['round'] + 1}차 원고 올림", post=w["post_id"])
         for w in self.db.q("SELECT * FROM tm_work WHERE stage IN ('passed','review','rejected')"):
             p = self.db.one("SELECT status, url, naver, error FROM bl_posts WHERE id=?", (w["post_id"],))
             if not p:
                 self._set(w, stage="dropped")
+            elif p["status"] in ("approved", "publishing") and w["stage"] == "review":      # 검수 전에 사장이 다른 화면에서 직접 승인했다 → 기록을 남기고 검수는 하지 않는다
+                self._set(w, stage="passed")
+                self.log("S", "pass", "사장이 직접 승인(검수팀을 거치지 않음)", post=w["post_id"])
             elif p["status"] == "published" and w["stage"] != "published":
+                if w["stage"] == "review" and not self.db.one("SELECT id FROM tm_events WHERE post=? AND kind='pass'", (w["post_id"],)):
+                    self.log("S", "pass", "사장이 직접 승인(검수팀을 거치지 않음)", post=w["post_id"])
                 self._set(w, stage="published")
                 self.log("P", "publish", f"「{w['title']}」 발행", post=w["post_id"], detail={"url": p["url"]})
             elif p["status"] in ("rejected", "expired") and w["stage"] != "rejected":
@@ -861,8 +870,10 @@ class Team:
             return {"open": False, "asks": []}
         now = _iso()
         lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}       # 아직 쓰는 중인 글감(다른 확인이 받아 감)
-        rows = [r for r in self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 20")
-                if str(r["id"]) not in lease][:self.DESK_MAX]
+        fixes = self.db.q("""SELECT a.id, a.prompt, p.title FROM bl_asks a JOIN bl_posts p ON p.id=a.ref
+                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' ORDER BY a.id LIMIT 20""")      # 검수팀이 되돌린 글 고쳐 쓰기가 새 글보다 먼저(v6.85)
+        news = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 20")
+        rows = [r for r in fixes + news if str(r["id"]) not in lease][:self.DESK_MAX]
         for r in rows:
             lease[str(r["id"])] = _iso(_now() + timedelta(minutes=self.LEASE_MIN))
         self.db.set_setting("team_lease", lease)

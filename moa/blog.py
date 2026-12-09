@@ -625,7 +625,10 @@ class Blog:
         return {"solo": bool(on)}
 
     def asks(self, team=False):
-        return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open'" + ("" if team else f" AND (kind<>'article' OR {self.TEAM_ASK})") + " ORDER BY id")
+        """열려 있는 요청. team=False(기존 블로그의 화면·예약 작업·모두 지우기)에는 블로그(팀)의 것을 넣지 않는다: 팀이 맡긴 글 요청과, 팀 글의 고쳐 쓰기 요청(v6.85).
+        2026-12-09 실제: 팀 글의 고쳐 쓰기 요청이 기존 블로그의 '보강 요청'에 섞여 보여 사장이 모두 지웠고, 검수 의견이 반영되지 않은 채 글이 나갔다."""
+        return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open'" + ("" if team else
+                         f" AND (kind<>'article' OR {self.TEAM_ASK}) AND NOT (kind IN ('rewrite','naver') AND ref IN (SELECT id FROM bl_posts WHERE origin='team'))") + " ORDER BY id")
 
     def cancel(self, aid):
         a = self.db.one("SELECT * FROM bl_asks WHERE id=? AND status='open'", (int(aid),))
@@ -1863,6 +1866,8 @@ class Blog:
         """승인 대기 가운데 검수를 통과한 글을 한 번에 승인한다(사람이 누른 것). 걸린 점이 있는 글은 남긴다."""
         ok, left = [], 0
         for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' ORDER BY score DESC, id"):
+            if dict(p).get("origin") == "team":       # 블로그(팀) 글은 검수팀과 결재가 다룬다(기존 블로그의 한 번에 승인에 섞지 않는다)
+                continue
             if not self._auto_ok(p):
                 left += 1
                 continue
@@ -2393,6 +2398,7 @@ class Blog:
         posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]
                  for s, q, o in (("pending", "'pending'", "score DESC, id DESC"), ("queue", "'approved','publishing'", "approved"),
                                  ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
+        posts["pending"] = [p for p in posts["pending"] if p.get("origin") != "team"]      # 팀 글의 승인 대기는 블로그(팀) › 원고·결재에서 본다(v6.85: 여기서 승인하면 검수를 건너뛴다)
         eta, exp_h = self.etas(), int(c["expire_h"])
         for k in ("queue", "done"):
             for p in posts[k]:

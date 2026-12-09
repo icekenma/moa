@@ -492,6 +492,22 @@ def test_unverified_numbers_block_the_pass(env):
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (w["post_id"],))["status"] == "pending"
     ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "naver")
     assert "확인되지 않은 숫자" in ask["prompt"] and "183만원" in ask["prompt"]
+    # 팀 글의 고쳐 쓰기 요청과 승인 대기는 기존 블로그 쪽에 섞이지 않는다(v6.85): 화면·모두 지우기·한 번에 승인이 건드리지 못하고, 작성팀 일감으로 간다
+    assert ask["id"] not in [a["id"] for a in rt.blog.asks()]
+    assert rt.blog.cancel_fixes()["n"] == 0 and rt.db.one("SELECT status FROM bl_asks WHERE id=?", (ask["id"],))["status"] == "open"
+    assert w["post_id"] not in [p["id"] for p in rt.blog.view()["posts"]["pending"]]
+    assert rt.blog.approve_bulk()["n"] == 0 and rt.db.one("SELECT status FROM bl_posts WHERE id=?", (w["post_id"],))["status"] == "pending"
+    d = t.desk()
+    assert d["asks"][0]["id"] == ask["id"] and "고칠 점" in d["asks"][0]["prompt"]
+    # 사장이 글 화면에서 직접 승인하면(검수 전) 그 사실을 기록에 남기고 검수는 하지 않는다
+    rt.blog.cancel(ask["id"])
+    t.track()
+    assert rt.db.one("SELECT stage, round FROM tm_work WHERE id=?", (w["id"],))["stage"] == "review"
+    assert rt.db.one("SELECT what FROM tm_events WHERE post=? ORDER BY id DESC", (w["post_id"],))["what"].startswith("고쳐 쓰기 요청이 취소됨")
+    rt.db.x("UPDATE bl_posts SET status='approved', approved=? WHERE id=?", (t.view("co")["now"], w["post_id"]))
+    t.track()
+    assert rt.db.one("SELECT stage FROM tm_work WHERE id=?", (w["id"],))["stage"] == "passed"
+    assert "사장이 직접 승인" in rt.db.one("SELECT what FROM tm_events WHERE post=? AND kind='pass'", (w["post_id"],))["what"]
 
 
 def test_food_compare_route(env):

@@ -682,7 +682,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <p class="bl-st-n">${T.d1 == null ? "–" : nf(T.d1)}</p>
         <p class="bl-st-s">${T.d1 == null ? "오늘부터 적기 시작했어요. 내일부터 보여요." : `최근 7일 ${nf(T.d7)}회${r7 != null ? ` · 검색으로 들어온 비율 ${r7}%` : ""}`}</p>
         ${D.length ? `<div class="bl-st-bars" role="img" aria-label="날마다 조회수. 그날 올린 글과 그전에 올린 글로 나눔">${D.map((d, i) => `<i class="${i === D.length - 1 ? "now" : ""}" style="--h:${Math.max(3, Math.round(d.views / mx * 100))}%" title="${d.day} ${d.views}회${d.new != null ? ` · 그날 올린 글 ${d.new}회` : ""}">${d.new && d.views ? `<b style="height:${Math.round(d.new / d.views * 100)}%"></b>` : ""}<em>${d.views || ""}</em><span>${d.day.slice(8)}</span></i>`).join("")}</div>
-        <p class="bl-st-leg"><span class="n"></span>그날 올린 글 <span class="o"></span>그전에 올린 글${(() => { const t = D[D.length - 1]; return t && t.new != null && t.views ? ` · 오늘은 ${nf(t.new)}회 / ${nf(t.views - t.new)}회` : ""; })()}</p>` : ""}
+        <p class="bl-st-key"><span class="n"></span>그날 올린 글 <span class="o"></span>그전에 올린 글${(() => { const t = D[D.length - 1]; return t && t.new != null && t.views ? ` · 오늘은 ${nf(t.new)}회 / ${nf(t.views - t.new)}회` : ""; })()}</p>` : ""}
         <dl class="bl-st-sum"><div><dt>누적 조회</dt><dd>${nf(T.views)}</dd></div><div><dt>올린 글</dt><dd>${nf(T.posts)}</dd></div><div><dt>글당 평균</dt><dd>${T.avg}</dd></div></dl>
       </section>
       <section class="bl-card"><h2>눈여겨볼 것</h2><ul class="bl-st-note">

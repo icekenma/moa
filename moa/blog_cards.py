@@ -498,14 +498,22 @@ def photos(http, key, category, out_dir, prefix, n=2, seed=0, text="", queries=N
 MASCOT_DIR = os.path.join(os.path.dirname(__file__), "assets", "mascot")
 
 
-def mascot_gif():
-    f = os.path.join(MASCOT_DIR, "gijun-wave.gif")
+MASCOT_OF = {"tax": "tax", "welfare": "welfare", "policy": "policy", "finance": "finance", "housing": "housing", "tech": "tech", "telecom": "tech",
+             "consumer": "consumer", "food": "food", "recipe": "food"}          # 글 갈래 → 손에 든 것(v6.59). 그 밖은 돋보기(other)
+
+
+def mascot_key(cat):
+    return MASCOT_OF.get(str(cat or ""), "other")
+
+
+def mascot_gif(cat=None):
+    f = os.path.join(MASCOT_DIR, f"gijun-{mascot_key(cat)}.gif")
     return f if os.path.isfile(f) else None
 
 
-def mascot_stamp(path):
-    """대표 그림 파일의 오른쪽 위에 캐릭터 딱지를 찍는다(그 자리에서 고쳐 쓴다). 실패하면 그대로 둔다."""
-    src = os.path.join(MASCOT_DIR, "gijun.png")
+def mascot_stamp(path, cat=None):
+    """대표 그림 파일의 오른쪽 위에 캐릭터 딱지를 찍는다(그 자리에서 고쳐 쓴다). 갈래에 맞는 물건을 든 수달. 실패하면 그대로 둔다."""
+    src = os.path.join(MASCOT_DIR, f"gijun-{mascot_key(cat)}.png")
     if not path or not os.path.isfile(path) or not os.path.isfile(src):
         return path
     from PIL import Image, ImageDraw

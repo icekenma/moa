@@ -1075,11 +1075,13 @@ def test_mascot_stamp_and_gif_block(tmp_path):
     from moa import blog_cards as BC, blog_render as R
     f = str(tmp_path / "c.jpg")
     Image.new("RGB", (1200, 1200), (69, 18, 31)).save(f)
-    BC.mascot_stamp(f)
+    BC.mascot_stamp(f, "finance")
     im = Image.open(f)
     assert im.size == (1200, 1200) and im.getpixel((1040, 150)) != im.getpixel((100, 1100))     # 오른쪽 위만 바뀐다
-    g = BC.mascot_gif()
-    assert g and g.endswith(".gif")
+    g = BC.mascot_gif("tax")
+    assert g and g.endswith("gijun-tax.gif") and BC.mascot_gif("telecom").endswith("gijun-tech.gif") and BC.mascot_gif("weather").endswith("gijun-other.gif") and BC.mascot_gif().endswith("gijun-other.gif")
+    for k in set(BC.MASCOT_OF.values()) | {"other"}:
+        assert os.path.isfile(os.path.join(BC.MASCOT_DIR, f"gijun-{k}.png")) and os.path.isfile(os.path.join(BC.MASCOT_DIR, f"gijun-{k}.gif"))
     n = {"title": "제목", "intro": ["요약 한 줄"], "sections": [{"h": "하나", "p": ["본문"]}]}
     on = [b.get("img") for b in R.naver_blocks(n, "", cover=f, extra={"mascot": g})]
     off = [b.get("img") for b in R.naver_blocks(n, "", cover=f, extra={})]

@@ -1449,7 +1449,7 @@ class Blog:
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
         mascot = bool(self.cfg().get("mascot"))
         if mascot and cover:
-            safe("캐릭터 딱지", lambda: BC.mascot_stamp(cover))
+            safe("캐릭터 딱지", lambda: BC.mascot_stamp(cover, cat))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
         chart = (self.own.meta(p["issue_id"]) or {}).get("chart")         # 내 기록 사용기의 그래프 자료(글감을 올릴 때 셈한 값)
@@ -1459,7 +1459,7 @@ class Blog:
         photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
         op = nv.get("onepage") or {}
         extra = {"onepage": safe("한 장 정리", lambda: BC.onepage(pre + "-onepage.png", op.get("title") or (p["keyword"] or "")[:14] + " 한 장 정리", op.get("items"), op.get("total"))) if op else None,
-                 "links": self.related(pid), "mascot": BC.mascot_gif() if mascot else None,
+                 "links": self.related(pid), "mascot": BC.mascot_gif(cat) if mascot else None,
                  "key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
@@ -1548,9 +1548,10 @@ class Blog:
         return {"dir": os.path.abspath(d), "files": out}
 
     def naver_img(self, pid, name):
-        if str(name) == "gijun-wave.gif":          # 블로그 캐릭터 움짤(앱에 든 그림)
+        mm = re.fullmatch(r"gijun-([a-z]+)\.gif", str(name))          # 블로그 캐릭터 움짤(앱에 든 그림)
+        if mm:
             from . import blog_cards as BC
-            return BC.mascot_gif() or ""
+            return os.path.join(BC.MASCOT_DIR, name) if os.path.isfile(os.path.join(BC.MASCOT_DIR, name)) else ""
         if not re.fullmatch(rf"p{int(pid)}-[a-z0-9-]+\.(png|jpg)", str(name)):
             raise ValueError("없는 그림이에요")
         return os.path.join(self.ego.dir, "img", name)

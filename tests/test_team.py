@@ -410,6 +410,15 @@ def test_published_posts_screen(env):
     assert [w["title"] for w in v["wait"]] == ["글2"] and v["count"] == {"team": 1, "solo": 1}
     assert [r["title"] for r in t.view("pub", {"which": "solo"})["rows"]] == ["글1"] and len(t.view("pub", {"which": "all"})["rows"]) == 2
     assert t.view("pub", {"which": "x"})["which"] == "team"
+    # 네이버에 올라갔는지는 글마다 따로 알려 준다(블로그스팟에만 나간 글을 네이버 글처럼 보이지 않게, v6.83)
+    assert v["rows"][0]["naver"] == "none" and v["rows"][0]["blog_url"].endswith("/0") and v["rows"][0]["naver_url"] == ""
+    pid = v["rows"][0]["id"]
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps({"warn": ["2030년"], "posted": None}), pid))
+    r = t.view("pub")["rows"][0]
+    assert r["naver"] == "warn" and r["warn"] == ["2030년"] and r["naver_url"] == ""
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps({"warn": [], "posted": now, "url": "https://blog.naver.com/x/9"}), pid))
+    r = t.view("pub")["rows"][0]
+    assert r["naver"] == "posted" and r["naver_url"].endswith("/9") and r["url"].endswith("/9") and r["warn"] == []
 
 
 def test_team_posts_get_red_scarf_and_red_frame(env, tmp_path, monkeypatch):
@@ -460,3 +469,26 @@ def test_desk_does_not_hand_out_the_same_ask_twice(env):
     assert len(first) + len(second) == len(ids) and t.desk()["asks"] == []
     rt.db.set_setting("team_lease", {str(i): "2000-01-01T00:00:00" for i in first})      # 시간이 지나면 다시 내준다
     assert [a["id"] for a in t.desk()["asks"]][:len(first)] == first
+
+
+def test_unverified_numbers_block_the_pass(env):
+    """출처에서 못 찾은 숫자가 남은 글은 검수팀이 좋다고 해도 통과시키지 않는다(v6.83): 네이버 발행이 '숫자 확인'에서 멈추기 때문에 고쳐 쓰게 한다."""
+    rt, _ = env
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    t.call["C"] = fake({"say": "골랐습니다", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법",
+                                                 "category": "welfare", "why": "검색이 늘어남", "points": ["대상"]}]})
+    t.save_cfg({"daily": 1})
+    t.research()
+    draft(rt, t)
+    w = rt.db.one("SELECT * FROM tm_work")
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    nv = json.loads(rt.db.one("SELECT naver FROM bl_posts WHERE id=?", (w["post_id"],))["naver"] or "{}") or {}
+    nv["warn"] = ["2030년", "183만원"]
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=?, naver=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), json.dumps(nv, ensure_ascii=False), w["post_id"]))
+    t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": ""})
+    assert t.review(rt.db.one("SELECT * FROM tm_work")) == "rewrite"
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (w["post_id"],))["status"] == "pending"
+    ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "naver")
+    assert "확인되지 않은 숫자" in ask["prompt"] and "183만원" in ask["prompt"]

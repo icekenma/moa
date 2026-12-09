@@ -665,6 +665,9 @@ class Team:
         checks = {k: bool((data.get("checks") or {}).get(k, True)) for k, _ in CHECKS}
         com = [{"where": str(x.get("where") or "")[:120], "say": str(x.get("say") or "")[:300]} for x in (data.get("comments") or []) if isinstance(x, dict) and x.get("say")][:6]
         flags = [f["msg"] for f in chk.get("flags", [])] if p["level"] != "pass" else []
+        nvw = (json.loads(p["naver"] or "null") or {}).get("warn") or []
+        if nvw:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
+            flags.append(f"출처에서 확인되지 않은 숫자: {', '.join(str(x) for x in nvw[:8])}. 출처에 있는 값으로 고치거나 빼 주세요")
         ok = bool(data.get("pass")) and all(checks.values()) and not flags
         hist = json.loads(w["comments"] or "[]") + [{"round": w["round"], "at": _iso(), "pass": ok, "summary": str(data.get("summary") or "")[:200], "items": com, "auto": flags}]
         self._set(w, checks=json.dumps(checks), comments=json.dumps(hist, ensure_ascii=False))
@@ -1065,8 +1068,12 @@ class Team:
             rows = []
             for p in self.db.q(f"SELECT id, title, origin, published, url, naver FROM bl_posts WHERE status='published' {cond} ORDER BY published DESC, id DESC LIMIT 100"):
                 nv = json.loads(p["naver"] or "null") or {}
+                posted = bool(nv.get("posted"))
                 rows.append({"id": p["id"], "title": p["title"], "origin": "team" if p["origin"] == "team" else "solo", "published": p["published"],
-                             "url": nv.get("url") or p["url"] or "", "views": (views.get(p["id"]) or {}).get("views")})
+                             "url": (nv.get("url") if posted else "") or p["url"] or "", "views": (views.get(p["id"]) or {}).get("views"),
+                             "naver_url": str(nv.get("url") or "") if posted else "", "blog_url": p["url"] or "",
+                             "naver": "posted" if posted else "none" if not nv else "warn" if nv.get("warn") else "wait" if nv.get("want") else "ready",
+                             "warn": [str(x) for x in (nv.get("warn") or [])][:6] if not posted else []})
             wait = [dict(p) for p in self.db.q("SELECT id, title, approved FROM bl_posts WHERE origin='team' AND status IN ('approved','publishing') ORDER BY approved")]
             n = {r["o"]: r["n"] for r in self.db.q("SELECT CASE WHEN origin='team' THEN 'team' ELSE 'solo' END AS o, COUNT(*) AS n FROM bl_posts WHERE status='published' GROUP BY o")}
             return dict(base, which=which, rows=rows, wait=wait, count={"team": n.get("team", 0), "solo": n.get("solo", 0)}, today=day)

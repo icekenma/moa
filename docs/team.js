@@ -186,7 +186,7 @@
     return head("회사", "생활기준 편집부의 살림을 봅니다.") + `<div class="tm-body">
       <section class="tm-card"><div class="tm-co"><img src="mascot/other-red.webp" alt="" width="64" height="70"><div><div class="tm-doc-t sm">생활기준 편집부</div><span class="tm-meta">${v.since ? `${md(v.since)} 업무 시작` : "업무 시작 전"} · 사장 1, 팀장 3</span></div></div>
         <div class="tm-stats"><a class="tm-stat-a" href="#team/pub">${stat(v.total + "편", "팀이 발행한 글 ›")}</a>${stat(v.notes + "개", "업무 노트")}${stat(usd(v.cost), "이번 달 경비")}</div></section>
-      <section class="tm-card tm-list">${menu("pub", '<path d="M5 3h10l4 4v14H5zM15 3v4h4M8 12l3 3 5-6"/>', "발행한 글", `팀 ${v.total}편. 네이버에 올라간 글을 바로 엽니다`)}
+      <section class="tm-card tm-list">${menu("pub", '<path d="M5 3h10l4 4v14H5zM15 3v4h4M8 12l3 3 5-6"/>', "발행한 글", `팀 ${v.total}편. 올라간 글을 바로 엽니다`)}
         ${menu("people", '<circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2 20c0-3.5 3-5.5 6-5.5s6 2 6 5.5M15 15c3 0 6 1.5 6 5"/>', "인사", "팀장 3명, 근태, 맡은 일, 사장 평가")}
         ${menu("stats", '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>', "실적", "기존 블로그와 블로그(팀)을 견줘 봅니다")}
         ${menu("report", '<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>', "일일 업무 보고", "하루를 마감하며 팀마다 올리는 보고서")}
@@ -316,10 +316,12 @@
 
   function pubView(v) {
     const tab = (k, t) => `<button type="button" class="tm-pill ${v.which === k ? "lime" : "dk"}" data-act="which" data-k="${k}">${t}</button>`;
-    const row = (r) => `<div class="tm-pub"><div class="tm-row"><span class="tm-meta">${md(r.published)} ${hm(r.published)} 발행${r.published && r.published.slice(0, 10) === v.today ? " · 오늘" : ""}</span>${origin(r.origin)}</div>
+    const NV = { posted: ["네이버 올라감", ""], wait: ["네이버 차례 대기", "lime"], warn: ["네이버 멈춤", "bad"], ready: ["네이버 아직", "bad"], none: ["네이버판 없음", ""] };
+    const row = (r) => `<div class="tm-pub"><div class="tm-row"><span class="tm-meta">${md(r.published)} ${hm(r.published)} 발행${r.published && r.published.slice(0, 10) === v.today ? " · 오늘" : ""}</span><span>${pill(NV[r.naver][0], NV[r.naver][1])} ${origin(r.origin)}</span></div>
       <b>${esc(r.title)}</b><span class="tm-meta">조회 ${r.views == null ? "아직 없음" : r.views.toLocaleString() + "회"}</span>
-      <div class="tm-btns">${r.url ? `<a class="tm-btn main" href="${esc(r.url)}" target="_blank" rel="noopener">네이버에서 보기</a>` : `<span class="tm-btn off">주소를 아직 못 받음</span>`}<a class="tm-btn" href="#team/trail?post=${r.id}">이력</a></div></div>`;
-    return head("발행한 글", "네이버 블로그에 실제로 올라간 글입니다.", tab("team", `팀 ${v.count.team}`) + tab("solo", `기존 ${v.count.solo}`) + tab("all", `전체 ${v.count.team + v.count.solo}`), "발행한 글") + `<div class="tm-body">
+      ${r.naver === "warn" ? `<p class="tm-warn">네이버에는 아직 안 올라갔어요. 출처에서 확인되지 않은 숫자(${esc(r.warn.join(", "))})가 있어 사장 확인이 필요합니다.</p>` : r.naver === "ready" ? `<p class="tm-warn">네이버에는 아직 안 올라갔어요. 글 화면에서 '네이버에 발행'을 눌러야 합니다.</p>` : ""}
+      <div class="tm-btns">${r.naver_url ? `<a class="tm-btn main" href="${esc(r.naver_url)}" target="_blank" rel="noopener">네이버에서 보기</a>` : ""}${r.blog_url ? `<a class="tm-btn${r.naver_url ? "" : " main"}" href="${esc(r.blog_url)}" target="_blank" rel="noopener">블로그스팟에서 보기</a>` : ""}${r.naver === "warn" || r.naver === "ready" ? `<a class="tm-btn" href="#blog/post?id=${r.id}">글 화면에서 확인</a>` : ""}<a class="tm-btn" href="#team/trail?post=${r.id}">이력</a></div></div>`;
+    return head("발행한 글", "실제로 올라간 글입니다. 네이버에 올라갔는지는 글마다 표시합니다.", tab("team", `팀 ${v.count.team}`) + tab("solo", `기존 ${v.count.solo}`) + tab("all", `전체 ${v.count.team + v.count.solo}`), "발행한 글") + `<div class="tm-body">
       ${v.wait.length ? `<section class="tm-card tm-list">${h2("발행 대기", `${v.wait.length}편`)}${v.wait.map((w) => `<div><span><b>${esc(w.title)}</b><br><span class="tm-meta">검수 통과. 발행 간격(30분 이상)에 맞춰 차례로 올라갑니다</span></span>${pill("대기", "lime")}</div>`).join("")}</section>` : ""}
       <section class="tm-card">${h2(v.which === "team" ? "블로그(팀)이 발행한 글" : v.which === "solo" ? "기존 블로그가 발행한 글" : "발행한 글 전체", `${v.rows.length}편`)}
         ${v.rows.length ? v.rows.map(row).join("") : empty(v.which === "team" ? "팀이 발행한 글이 아직 없어요. 검수팀이 통과시키면 여기에 올라옵니다." : "발행한 글이 아직 없어요.")}</section>

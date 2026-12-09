@@ -1093,3 +1093,18 @@ def test_card_head_is_dark_in_every_theme():
     for seed in range(1, 41):
         c = A.card_colors(seed)
         assert lum(c["head"]) <= 110 and lum(c["paper"]) > 200, (seed, c)
+
+
+def test_fish_fetch_saves_only_fish_results(env, tmp_path):
+    """v6.58 fish.audio 결과물은 서버가 주소로 직접 받아 data/fish 에 둔다(브라우저 저장 창 없이). 다른 주소는 받지 않는다."""
+    rt, net = env
+    b = rt.blog
+    rt.data_dir = str(tmp_path)
+
+    class R:
+        ok, status_code, content = True, 200, b"\\x00\\x00\\x00\\x18ftypmp42" + b"x" * 100
+    b.http = lambda method, url, **k: R()
+    u = "https://platform.r2.fish.audio/tasks/2026-12-09/17128edc2c8a0c17d973ba6ac5a193bb/0.mp4"
+    r = b.fish_fetch([u, "https://example.com/a.mp4", "https://platform.r2.fish.audio/tasks/../../x/0.mp4"])
+    assert [f["ok"] for f in r["files"]] == [True, False, False] and r["files"][0]["name"] == "17128edc-0.mp4"
+    assert os.path.isfile(os.path.join(str(tmp_path), "fish", "17128edc-0.mp4"))

@@ -1524,6 +1524,29 @@ class Blog:
         self.db.set_setting("blog_art_day", {"d": _now().strftime("%Y-%m-%d"), "n": self._art_today() + 1})
         return {"saved": saved, "errors": errs}
 
+    def fish_fetch(self, urls):
+        """fish.audio에서 만든 그림·영상을 주소로 받아 data/fish 폴더에 둔다(v6.58). 브라우저로 내려받으면 저장 창이 떠서 멈추므로 서버가 직접 받는다.
+        fish.audio 결과물 주소(platform.r2.fish.audio/tasks/…)의 jpg·png·webp·mp4만, 하나에 40MB까지, 한 번에 20개까지."""
+        d = os.path.join(self.rt.data_dir or ".", "fish")
+        os.makedirs(d, exist_ok=True)
+        out = []
+        for u in [str(x) for x in (urls or []) if x][:20]:
+            m = re.fullmatch(r"https://platform\.r2\.fish\.audio/tasks/(\d{4}-\d{2}-\d{2})/([0-9a-f]{32})/(\d{1,2})\.(jpg|png|webp|mp4)", u)
+            if not m:
+                out.append({"url": u[:80], "ok": False, "msg": "fish.audio 결과물 주소가 아니에요"})
+                continue
+            name = f"{m.group(2)[:8]}-{m.group(3)}.{m.group(4)}"
+            try:
+                r = self.http("GET", u, timeout=60)
+                if not r.ok or not r.content or len(r.content) > 40_000_000:
+                    raise ValueError(f"받지 못했어요({r.status_code})")
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(r.content)
+                out.append({"name": name, "ok": True, "bytes": len(r.content)})
+            except Exception as e:
+                out.append({"name": name, "ok": False, "msg": str(e)[:120]})
+        return {"dir": os.path.abspath(d), "files": out}
+
     def naver_img(self, pid, name):
         if str(name) == "gijun-wave.gif":          # 블로그 캐릭터 움짤(앱에 든 그림)
             from . import blog_cards as BC

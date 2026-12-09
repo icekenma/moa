@@ -1953,6 +1953,10 @@ def create_app(rt, updater=None):
     def blog_post_art(pid):
         return _blog(rt.blog.add_art, pid, body().get("urls") or [])
 
+    @app.post("/api/blog/fish")
+    def blog_fish():
+        return _blog(rt.blog.fish_fetch, body().get("urls") or [])
+
     @app.put("/api/blog/voice")
     def blog_voice():
         return _blog(rt.blog.set_voice, body().get("text"))

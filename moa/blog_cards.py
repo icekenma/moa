@@ -555,21 +555,77 @@ def mascot_cut(src, dst):
     return dst
 
 
-def mascot_stamp(path, cat=None):
-    """대표 그림 파일의 오른쪽 위에 캐릭터 딱지를 찍는다(그 자리에서 고쳐 쓴다). 갈래에 맞는 물건을 든 수달. 실패하면 그대로 둔다."""
-    src = _mascot_file(mascot_key(cat), "png")
+TEAM_RED = (200, 50, 31)                          # 블로그(팀) 글 표시 색(v6.81): 수달 목도리, 대표 그림 테두리, 딱지 테
+
+
+def red_scarf(im):
+    """수달의 자주색 목도리만 빨강으로 바꾼 그림(같은 크기·같은 투명도). 색상환에서 자주색 언저리만 옮기므로 털·물건·배경은 그대로다."""
+    from PIL import Image, ImageChops
+    alpha = im.split()[3] if im.mode == "RGBA" else None
+    h, s, v = im.convert("RGB").convert("HSV").split()
+    mask = ImageChops.multiply(h.point(lambda x: 255 if 192 <= x <= 240 else 0), s.point(lambda x: 255 if x >= 28 else 0))
+    red = Image.merge("HSV", (h.point(lambda x: 254), s.point(lambda x: min(255, int(x * 1.2) + 45)), v.point(lambda x: min(255, int(x * 1.95))))).convert("RGB")
+    out = Image.composite(red, im.convert("RGB"), mask)
+    if alpha:
+        out.putalpha(alpha)
+    return out
+
+
+def mascot_team(cat=None, ext="png"):
+    """블로그(팀) 글에 쓰는 빨간 목도리 수달 파일(gijunred-갈래.png|gif). 처음 쓸 때 원래 그림에서 만들어 두고 다시 쓴다. 못 만들면 원래 그림."""
+    key = mascot_key(cat, ext)
+    src = _mascot_file(key, ext)
+    if not src or not MASCOT_EXTRA:
+        return src
+    dst = os.path.join(MASCOT_EXTRA, f"gijunred-{key}.{ext}")
+    try:
+        if os.path.isfile(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+            return dst
+        from PIL import Image, ImageSequence
+        os.makedirs(MASCOT_EXTRA, exist_ok=True)
+        im = Image.open(src)
+        if ext == "gif":
+            frames = [red_scarf(f.convert("RGB")) for f in ImageSequence.Iterator(im)]
+            pal = frames[0].quantize(colors=64, method=Image.MEDIANCUT)
+            q = [f.quantize(palette=pal, dither=Image.NONE) for f in frames]
+            q[0].save(dst + ".tmp", format="GIF", save_all=True, append_images=q[1:], duration=im.info.get("duration") or 100, loop=0, optimize=True)
+        else:
+            red_scarf(im.convert("RGBA")).save(dst + ".tmp", format="PNG")
+        os.replace(dst + ".tmp", dst)
+        return dst
+    except Exception:
+        return src
+
+
+def frame(path, color=TEAM_RED):
+    """대표 그림 둘레에 색 테두리를 두른다(그 자리에서 고쳐 쓴다). 블로그(팀) 글을 한눈에 가르는 표시."""
+    if not path or not os.path.isfile(path):
+        return path
+    from PIL import Image, ImageDraw
+    im = Image.open(path).convert("RGB")
+    w = max(12, int(min(im.size) * 0.017))
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, im.width - 1, im.height - 1], outline=color, width=w)
+    d.rectangle([w, w, im.width - 1 - w, im.height - 1 - w], outline=(255, 255, 255), width=max(2, w // 5))      # 안쪽 흰 줄: 사진 위에서도 테두리가 묻히지 않게
+    im.save(path, quality=92) if path.lower().endswith((".jpg", ".jpeg")) else im.save(path)
+    return path
+
+
+def mascot_stamp(path, cat=None, team=False):
+    """대표 그림 파일의 오른쪽 위에 캐릭터 딱지를 찍는다(그 자리에서 고쳐 쓴다). 갈래에 맞는 물건을 든 수달. 실패하면 그대로 둔다. team: 빨간 목도리·빨간 테."""
+    src = mascot_team(cat, "png") if team else _mascot_file(mascot_key(cat), "png")
     if not path or not os.path.isfile(path) or not src:
         return path
     from PIL import Image, ImageDraw
     im = Image.open(path).convert("RGB")
     m = Image.open(src).convert("RGBA")
     d = max(150, int(min(im.size) * 0.2))                      # 딱지 지름
-    pad = int(min(im.size) * 0.03)
+    pad = int(min(im.size) * (0.04 if team else 0.03))
     x0, y0 = im.width - d - pad, pad
     S = 4                                                       # 가장자리를 매끄럽게: 크게 그려 줄인다
     badge = Image.new("RGBA", (d * S, d * S), (0, 0, 0, 0))
     bd = ImageDraw.Draw(badge)
-    bd.ellipse([0, 0, d * S - 1, d * S - 1], fill=(217, 178, 95, 255))
+    bd.ellipse([0, 0, d * S - 1, d * S - 1], fill=(TEAM_RED + (255,)) if team else (217, 178, 95, 255))
     bd.ellipse([5 * S, 5 * S, d * S - 1 - 5 * S, d * S - 1 - 5 * S], fill=(249, 245, 233, 255))
     badge = badge.resize((d, d), Image.LANCZOS)
     k = (d * 0.86) / max(m.size)

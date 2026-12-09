@@ -410,3 +410,35 @@ def test_published_posts_screen(env):
     assert [w["title"] for w in v["wait"]] == ["글2"] and v["count"] == {"team": 1, "solo": 1}
     assert [r["title"] for r in t.view("pub", {"which": "solo"})["rows"]] == ["글1"] and len(t.view("pub", {"which": "all"})["rows"]) == 2
     assert t.view("pub", {"which": "x"})["which"] == "team"
+
+
+def test_team_posts_get_red_scarf_and_red_frame(env, tmp_path, monkeypatch):
+    """블로그(팀) 글 표시(v6.81): 수달 목도리는 빨강, 대표 그림에 빨간 테두리. 기존 블로그 글은 그대로."""
+    from PIL import Image
+    from moa import blog_cards as BC
+    rt, _ = env
+    monkeypatch.setattr(BC, "MASCOT_EXTRA", str(tmp_path))
+    src = Image.open(BC._mascot_file("other", "png")).convert("RGBA")
+    red = BC.red_scarf(src)
+    assert red.size == src.size and red.split()[3].tobytes() == src.split()[3].tobytes()          # 모양·투명도는 그대로
+    changed = [(a, b) for a, b in zip(src.convert("RGB").getdata(), red.convert("RGB").getdata()) if a != b]
+    assert 3000 < len(changed) < src.width * src.height * 0.2                                     # 목도리만 바뀐다(털·배·물건은 그대로)
+    assert sum(1 for _, (r, g, b) in changed if r > g + 40 and r > b + 40) > len(changed) * 0.8      # 바뀐 곳은 빨강
+    png, gif = BC.mascot_team("finance", "png"), BC.mascot_team("finance", "gif")
+    assert png.endswith("gijunred-finance.png") and gif.endswith("gijunred-finance.gif") and BC.mascot_team("finance", "gif") == gif
+    g0, g1 = Image.open(BC._mascot_file("finance", "gif")), Image.open(gif)
+    assert g1.n_frames == g0.n_frames and g1.size == g0.size
+    assert BC.mascot_team("없는갈래", "png").endswith("gijunred-other.png")
+    # 테두리와 딱지
+    cover = str(tmp_path / "c.png")
+    Image.new("RGB", (1200, 1200), (20, 60, 70)).save(cover)
+    BC.frame(cover)
+    BC.mascot_stamp(cover, "finance", team=True)
+    im = Image.open(cover)
+    assert im.getpixel((3, 600)) == BC.TEAM_RED and im.getpixel((600, 1196)) == BC.TEAM_RED and im.getpixel((600, 600)) == (20, 60, 70)
+    # 발행 조각: 팀 글만 빨간 수달 움짤을 쓴다
+    t = ready(rt)
+    assert rt.blog.naver_img(1, "gijunred-finance.gif") == gif and rt.blog.naver_img(1, "gijun-finance.gif").endswith("gijun-finance.gif")
+    import inspect
+    body = inspect.getsource(type(rt.blog).naver_blocks)
+    assert 'get("origin") == "team"' in body and "BC.frame(cover)" in body and "mascot_team(cat, \"gif\") if team else BC.mascot_gif(cat)" in body

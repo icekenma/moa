@@ -184,7 +184,7 @@
     const menu = (to, ic, t, d, bad) => `<a href="#team/${to}"><i class="tm-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ic}</svg></i>
       <span><b>${t}</b><br><span class="tm-meta">${d}</span></span>${bad ? pill(bad, "bad") : ""}<i>›</i></a>`;
     return head("회사", "생활기준 편집부의 살림을 봅니다.") + `<div class="tm-body">
-      <section class="tm-card"><div class="tm-co"><img src="mascot/other.webp" alt="" width="64" height="70"><div><div class="tm-doc-t sm">생활기준 편집부</div><span class="tm-meta">${v.since ? `${md(v.since)} 업무 시작` : "업무 시작 전"} · 사장 1, 팀장 3</span></div></div>
+      <section class="tm-card"><div class="tm-co"><img src="mascot/other-red.webp" alt="" width="64" height="70"><div><div class="tm-doc-t sm">생활기준 편집부</div><span class="tm-meta">${v.since ? `${md(v.since)} 업무 시작` : "업무 시작 전"} · 사장 1, 팀장 3</span></div></div>
         <div class="tm-stats"><a class="tm-stat-a" href="#team/pub">${stat(v.total + "편", "팀이 발행한 글 ›")}</a>${stat(v.notes + "개", "업무 노트")}${stat(usd(v.cost), "이번 달 경비")}</div></section>
       <section class="tm-card tm-list">${menu("pub", '<path d="M5 3h10l4 4v14H5zM15 3v4h4M8 12l3 3 5-6"/>', "발행한 글", `팀 ${v.total}편. 네이버에 올라간 글을 바로 엽니다`)}
         ${menu("people", '<circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2 20c0-3.5 3-5.5 6-5.5s6 2 6 5.5M15 15c3 0 6 1.5 6 5"/>', "인사", "팀장 3명, 근태, 맡은 일, 사장 평가")}

@@ -442,3 +442,21 @@ def test_team_posts_get_red_scarf_and_red_frame(env, tmp_path, monkeypatch):
     import inspect
     body = inspect.getsource(type(rt.blog).naver_blocks)
     assert 'get("origin") == "team"' in body and "BC.frame(cover)" in body and "mascot_team(cat, \"gif\") if team else BC.mascot_gif(cat)" in body
+
+
+def test_desk_does_not_hand_out_the_same_ask_twice(env):
+    """작성팀 예약 작업 셋이 20분마다 번갈아 확인한다(v6.82): 한 번 내준 글감은 25분 동안 다시 내주지 않는다. 그 뒤에도 안 올라왔으면 다시 내준다."""
+    rt, _ = env
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")][:3]
+    words = ["고유가 피해지원금 신청", "연말정산 간소화 일정", "청년 월세 지원 대상"]
+    t.call["C"] = fake({"say": "골랐습니다", "picks": [{"issue_id": i, "keyword": w, "title": w + " 정리", "angle": "신청방법", "category": "welfare", "why": "검색이 늘어남", "points": ["대상"]}
+                                                 for i, w in zip(ids, words)]})
+    t.save_cfg({"daily": 3})
+    assert t.research()["picked"] == len(ids) >= 2
+    first = [a["id"] for a in t.desk()["asks"]]
+    second = [a["id"] for a in t.desk()["asks"]]
+    assert first and len(first) <= t.DESK_MAX and not set(first) & set(second)          # 방금 내준 글감은 다시 내주지 않는다
+    assert len(first) + len(second) == len(ids) and t.desk()["asks"] == []
+    rt.db.set_setting("team_lease", {str(i): "2000-01-01T00:00:00" for i in first})      # 시간이 지나면 다시 내준다
+    assert [a["id"] for a in t.desk()["asks"]][:len(first)] == first

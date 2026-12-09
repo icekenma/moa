@@ -83,6 +83,7 @@ class Team:
     RETRY_MIN = 30
     RESEARCH_MIN = 30
     DESK_MAX = 2            # 작성팀이 한 번 확인할 때 쓰는 글 수
+    LEASE_MIN = 25          # 작성팀에 내준 글감은 이만큼 다른 확인에 다시 내주지 않는다(예약 작업 셋이 20분마다 번갈아 돌아도 같은 글을 두 번 쓰지 않게, v6.82)
 
     def __init__(self, rt):
         self.rt, self.db, self.blog = rt, rt.db, rt.blog
@@ -728,7 +729,13 @@ class Team:
         """작성팀(예약 작업)이 확인할 때 읽는 일감: 블로그(팀)이 맡긴 글 요청. 답은 기존 주소(/api/blog/ask/<번호>/answer)로 올린다."""
         if not self.cfg()["open"]:
             return {"open": False, "asks": []}
-        rows = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT ?", (self.DESK_MAX,))
+        now = _iso()
+        lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}       # 아직 쓰는 중인 글감(다른 확인이 받아 감)
+        rows = [r for r in self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 20")
+                if str(r["id"]) not in lease][:self.DESK_MAX]
+        for r in rows:
+            lease[str(r["id"])] = _iso(_now() + timedelta(minutes=self.LEASE_MIN))
+        self.db.set_setting("team_lease", lease)
         cut = _iso(_now() - timedelta(days=2))
         msgs = [{"id": m["id"], "at": m["at"], "text": m["text"]} for m in self.db.q("SELECT * FROM tm_msgs WHERE no IS NOT NULL AND at >= ? ORDER BY id DESC LIMIT 10", (cut,))
                 if "A" in json.loads(m["tos"] or "[]") and "A" not in json.loads(m["acks"] or "{}")][:3]
@@ -1127,7 +1134,7 @@ class Team:
                          "B": [(n("pass") + n("review") + n("reject"), "이번 주 검수"), (n("reject"), "반려")], "C": [(n("pick"), "이번 주 제안"), (n("fail"), "실패")]}[k]
                 rv = self.db.q("SELECT good, text, at FROM tm_reviews WHERE team=? ORDER BY id DESC", (k,))
                 note = self.db.one("SELECT text FROM tm_notes WHERE team=? AND off=0 ORDER BY id DESC", (k,))
-                hours = {"A": "상시. 한 시간마다 일감을 확인(예약 작업)", "B": "상시. 원고가 올라오면 바로", "C": "상시. 글감이 모이면 30분 안에"}[k]
+                hours = {"A": "상시. 20분마다 일감을 확인(예약 작업 셋이 번갈아)", "B": "상시. 원고가 올라오면 바로", "C": "상시. 글감이 모이면 30분 안에"}[k]
                 out.append(dict(TEAMS[k], team=k, no=f"{k}-001", joined=first, hours=hours, marks=marks, stats=stats, note=note["text"] if note else "",
                                 cost=round(self.spent(k, True), 4), cap=c["total_cap"] if k != "A" else None, ready=self.ready(k),
                                 good=sum(1 for r in rv if r["good"]), bad=sum(1 for r in rv if not r["good"]), last=dict(rv[0]) if rv else None))

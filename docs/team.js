@@ -53,10 +53,10 @@
     const why = {}; v.desks.forEach((d) => { why[d.team] = d.down; });
     const work = v.desks.filter((d) => d.busy).length, todo = v.docs.length + (v.report ? 1 : 0) + (v.fails ? 1 : 0);
     const desk = (d) => `<div class="tm-card tm-desk">${seal(d.team, 1)}<div><div class="tm-row"><b>${NAME[d.team]} <i>${esc(v.teams[d.team].boss)}</i></b>${pill(d.state, d.busy ? "k-" + d.team : d.why && d.why !== "업무 중지 중" && d.team !== "A" ? "bad" : "")}</div>
-      ${d.work ? `<a class="tm-title" href="#team/draft?id=${d.work.id}">${esc(d.work.title || "")}</a>` : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || { A: "한 시간마다 일감을 확인합니다", B: "원고가 올라오면 바로 봅니다", C: "글감이 모이면 바로 고릅니다" }[d.team])}</span>`}
+      ${d.work ? `<a class="tm-title" href="#team/draft?id=${d.work.id}">${esc(d.work.title || "")}</a>` : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || { A: "20분마다 일감을 확인합니다", B: "원고가 올라오면 바로 봅니다", C: "글감이 모이면 바로 고릅니다" }[d.team])}</span>`}
       <span class="tm-meta">${d.n ? `오늘 ${d.n}건 · 마지막 ${d.last}` : "오늘 한 일이 아직 없어요"} · <a href="#team/log" data-logteam="${d.team}">업무일지</a></span></div></div>`;
     const msg = (m) => m.who === "sys" ? `<p class="tm-line"><span>${hm(m.at)} ${esc(m.text)}</span></p>`
-      : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(매시 20분)" : !v.open ? "업무 중지" : why[k] ? "답하지 못함" : "답하는 중"}`).join(" · ")}` : "");
+      : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(20분마다)" : !v.open ? "업무 중지" : why[k] ? "답하지 못함" : "답하는 중"}`).join(" · ")}` : "");
     return head("오늘의 사무실", "세 팀이 지금 무엇을 하고 있는지 봅니다.",
       pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + `<a class="tm-pill dk" href="#team/pub">오늘 발행 ${v.pub}편</a>` + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
       ${v.open ? "" : closed()}
@@ -67,7 +67,7 @@
         ${v.fails ? `<a href="#team/log" data-logfail="1"><span><b>오늘 실패 ${v.fails}건</b><br><span class="tm-meta">업무일지에서 경위서를 봅니다</span></span><i>›</i></a>` : ""}
         ${todo ? "" : empty("지금 정할 일이 없어요.")}</section>
       ${h2("오늘 일정")}<div class="tm-grid2">${v.sched.map((s) => `<div class="tm-sch${s.done ? " done" : ""}"><span>${esc(s.t)}</span><b>${esc(s.what)}</b><span>${s.done ? "끝남" : v.open ? "예정" : "업무 중지"}</span></div>`).join("")}
-        <div class="tm-sch"><span>월요일</span><b>주간 회의</b><span>${v.open ? "예정" : "업무 중지"}</span></div><div class="tm-sch"><span>매시 20분</span><b>작성팀 일감 확인</b><span>예약 작업</span></div></div>
+        <div class="tm-sch"><span>월요일</span><b>주간 회의</b><span>${v.open ? "예정" : "업무 중지"}</span></div><div class="tm-sch"><span>20분마다</span><b>작성팀 일감 확인</b><span>예약 작업</span></div></div>
       ${h2("자리")}${v.desks.map(desk).join("")}
       ${h2("사내 메신저", "팀이 실제로 한 말과 한 일")}
       ${v.msgs.length ? v.msgs.map(msg).join("") : empty("아직 오간 말이 없어요.")}
@@ -247,7 +247,7 @@
         <p class="tm-sub">${v.open ? "누르면 조사, 작성 맡기기, 검수, 발행 대기열 올리기가 모두 멈춥니다. 다시 누를 때까지 팀은 어떤 글도 내보내지 않습니다." : "누르면 세 팀이 일을 시작합니다. 검수팀이 통과시킨 글은 사장 승인 없이 발행 대기열로 갑니다. 발행 간격과 하루 한도는 기존 블로그 설정을 그대로 따릅니다."}</p>
         <button type="button" class="tm-btn ${v.open ? "danger" : "main"}" data-act="power" data-on="${v.open ? 0 : 1}">${v.open ? "전 직원 업무 중지" : "업무 시작"}</button></section>
       <section class="tm-card">${h2("근무", "세 팀 모두 상시")}
-        <div class="tm-set"><span>조사팀</span><span class="tm-meta">글감이 모이면 30분 안에</span></div><div class="tm-set"><span>작성팀</span><span class="tm-meta">한 시간마다 일감 확인(예약 작업)</span></div>
+        <div class="tm-set"><span>조사팀</span><span class="tm-meta">글감이 모이면 30분 안에</span></div><div class="tm-set"><span>작성팀</span><span class="tm-meta">20분마다 일감 확인(예약 작업)</span></div>
         <div class="tm-set"><span>검수팀</span><span class="tm-meta">원고가 올라오면 바로</span></div>${tm("standup", "아침 조회")}${tm("report", "일일 업무 보고")}${tm("weekly", "주간 회의(월요일)")}
         <p class="tm-meta">출퇴근 시각은 없습니다. 사장 말에는 조사팀·검수팀이 바로 답하고, 작성팀은 다음 확인 때 답합니다.</p></section>
       <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}${num("daily", "하루에 맡길 글", 1, "편")}${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
@@ -268,9 +268,9 @@
   // 연결 도움말(팀마다): 무엇을 하는 팀인지, 키를 어디서 받는지, 돈이 얼마나 드는지, 안 될 때 어디를 보는지
   const HELP = {
     A: ["작성팀(클로드 팀장) 연결", `<p><b>하는 일</b> 조사팀이 고른 글감으로 초안을 쓰고, 검수팀 의견을 받아 고쳐 씁니다. 삽화와 수달 캐릭터도 맡습니다.</p>
-      <p><b>연결 방법</b> 따로 할 일이 없습니다. Claude 예약 작업 "우석World 블로그(팀) 작성팀"이 작성팀입니다. 팀이 맡긴 글만 따로 받아 쓰고, 기존 블로그의 요청과는 섞이지 않습니다.</p>
+      <p><b>연결 방법</b> 따로 할 일이 없습니다. Claude 예약 작업 "우석World 블로그(팀) 작성팀", "작성팀 2", "작성팀 3" 셋이 작성팀입니다. 팀이 맡긴 글만 따로 받아 쓰고, 기존 블로그의 요청과는 섞이지 않습니다.</p>
       <p><b>비용</b> Claude 구독에 포함됩니다. 따로 나가는 돈이 없습니다.</p>
-      <p><b>근무</b> 예약 작업 "우석World 블로그(팀) 작성팀"이 한 시간마다(매시 20분) 일감을 확인합니다. 맡은 글, 사장이 메신저에 쓴 말, 회의 발언을 그때 처리합니다. 더 자주는 돌릴 수 없어서 답이 최대 한 시간 늦을 수 있습니다.</p>
+      <p><b>근무</b> 예약 작업 "우석World 블로그(팀) 작성팀", "작성팀 2", "작성팀 3" 셋이 20분마다(매시 01·20·40분, 예약 작업 셋이 번갈아) 일감을 확인합니다. 맡은 글, 사장이 메신저에 쓴 말, 회의 발언을 그때 처리합니다. 더 자주는 돌릴 수 없어서 답이 최대 한 시간 늦을 수 있습니다.</p>
       <p><b>안 될 때</b></p><ul><li>원고가 계속 "작성 중"이면 예약 작업이 돌았는지 Claude 앱에서 확인합니다.</li><li>노트북이나 Claude 앱이 꺼져 있으면 작성팀은 일하지 못합니다.</li><li>기존 블로그의 오늘 탭에 대화창 요청이 쌓여 있는지 봅니다.</li></ul>`],
     B: ["검수팀(지피티 팀장) 연결", `<p><b>하는 일</b> 작성팀 원고를 규정·글투·제목·사실과 출처 네 가지로 보고 통과나 반려를 정합니다. 통과하면 승인 없이 발행 대기열로 갑니다.</p>
       <p><b>키 받는 방법</b></p><ol><li><a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>에 로그인합니다. ChatGPT와 같은 계정을 써도 됩니다.</li>

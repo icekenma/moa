@@ -3,7 +3,6 @@ html[data-sec="team"]{background:#EEF1EF;--ink:#12262B;--ink2:#4F6166;--line:#D5
   --tm-a:#0F7566;--tm-a-s:#DDF1EC;--tm-a-t:#083F37;--tm-b:#3A49B8;--tm-b-s:#E3E6F8;--tm-b-t:#1F2870;--tm-c:#9A5B00;--tm-c-s:#F6E8CF;--tm-c-t:#4A2C00}
 html[data-sec="team"] body{background:#EEF1EF;color:var(--ink)}
 html[data-sec="team"] main{padding:0 0 calc(104px + var(--safe-b));gap:0}
-html[data-sec="team"] #view{padding:0}
 html[data-sec="team"] .top{display:none}
 html[data-sec="team"] .tabbar::before{background:linear-gradient(to top,rgba(238,241,239,.95) 18%,transparent)}
 html[data-sec="team"] .tabbar .in{background:rgba(22,49,58,.94);border-color:rgba(255,255,255,.1)}

@@ -68,10 +68,13 @@
     h.innerHTML = head(`<span class="rm-chip">꺼짐</span>`) + `<form class="rm-card" id="rmStart" autocomplete="off">
       <h2>${s.min}분 동안 켜기</h2>
       <p>켜면 노트북의 주 화면이 여기 보이고, 화면을 누르면 노트북에서 그 자리가 눌려요.</p>
-      <label class="rm-field">앱 비밀번호<input id="rmPw" type="password" autocomplete="current-password" enterkeyhint="go" required></label>
+      <label class="rm-field">앱 비밀번호<input id="rmPw" type="password" autocomplete="current-password" enterkeyhint="go" required value="${esc(pwGet())}"></label>
+      <button type="button" class="rm-btn keep" data-a="keep" aria-pressed="${!!pwGet()}">${pwGet() ? "저장된 비밀번호 지우기" : "비밀번호 저장"}</button>
+      <p class="rm-foot" id="rmFoot" aria-live="polite"></p>
       <button type="submit" class="rm-btn main">켜기</button>
       <ul class="rm-notes">
         <li>누르기·두 번 누르기·꾹 누르기(오른쪽 누르기)·스크롤만 돼요. 글자 입력은 없어요.</li>
+        <li>비밀번호를 저장하면 이 기기에만 남아요. 이 기기를 남이 쓰면 리모콘도 켤 수 있으니, 그럴 땐 지우세요.</li>
         <li>켤 때마다 알림이 가요. 본인이 켠 게 아니면 비밀번호와 접속 토큰을 바꾸세요.</li>
         <li>노트북 화면이 잠겨 있거나 꺼져 있으면 보이지 않아요.</li>
       </ul></form>`;
@@ -181,11 +184,26 @@
       return press(spot(img, e), R.kind);
     }
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.a === "keep") return keepToggle();
     if (b.dataset.zoom) { R.zoom = Number(b.dataset.zoom); $$("[data-zoom]", host()).forEach((x) => x.setAttribute("aria-pressed", String(Number(x.dataset.zoom) === R.zoom))); applyZoom(); R.gen += 1; frame(); }
     else if (b.dataset.kind) { R.kind = b.dataset.kind; $$("[data-kind]", host()).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.kind === R.kind))); }
     else if (b.dataset.scroll) { await api("POST", "/api/remote/scroll", { x: R.last.x, y: R.last.y, dy: Number(b.dataset.scroll) }); setTimeout(frame, 350); }
     else if (b.dataset.a === "sound") { b.disabled = true; try { await soundSet(!R.snd); } finally { b.disabled = false; b.setAttribute("aria-pressed", String(!!R.snd)); b.textContent = R.snd ? "소리 끄기" : "소리 듣기"; } }
     else if (b.dataset.a === "stop") { b.disabled = true; soundOff(); R.s = await api("POST", "/api/remote/stop", {}); drawOff(R.s); }
+  }
+
+  // 비밀번호 저장: 이 기기 브라우저에만 둔다(서버·저장소로 가지 않는다). 틀리면 저절로 지운다.
+  const PW_KEY = "moa_rm_pw";
+  function pwGet() { try { return localStorage.getItem(PW_KEY) || ""; } catch (e) { return ""; } }
+  function pwSet(v) { try { v ? localStorage.setItem(PW_KEY, v) : localStorage.removeItem(PW_KEY); return true; } catch (e) { return false; } }
+  function keepDraw() { const b = $("[data-a=keep]", host()); if (!b) return; b.setAttribute("aria-pressed", String(!!pwGet())); b.textContent = pwGet() ? "저장된 비밀번호 지우기" : "비밀번호 저장"; }
+  function keepToggle() {
+    R.err = null;
+    const pw = $("#rmPw", host());
+    if (pwGet()) { pwSet(""); if (pw) pw.value = ""; keepDraw(); return note("저장된 비밀번호를 지웠어요."); }
+    if (!pw || !pw.value) { if (pw) pw.focus(); return note("비밀번호를 먼저 넣어 주세요."); }
+    if (!pwSet(pw.value)) return note("이 브라우저에서는 저장할 수 없어요.");
+    keepDraw(); note("이 기기에 저장했어요. 다음부터는 켜기만 누르면 돼요.");
   }
 
   async function onSubmit(e) {
@@ -194,7 +212,7 @@
     const pw = $("#rmPw"), btn = $("button[type=submit]", e.target);
     btn.disabled = true;
     try { R.s = await api("POST", "/api/remote/start", { password: pw.value }); R.zoom = 1; R.kind = "tap"; R.last = { x: 0.5, y: 0.5 }; drawOn(R.s); }
-    catch (err) { pw.value = ""; pw.focus(); throw err; }
+    catch (err) { if (pwGet() && pw.value === pwGet()) { pwSet(""); keepDraw(); } pw.value = ""; pw.focus(); throw err; }
     finally { if (btn.isConnected) btn.disabled = false; }
   }
 

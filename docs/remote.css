@@ -28,6 +28,8 @@ html[data-sec="remote"] main{padding:0;gap:0;max-width:none}
 .rm-btn{min-height:46px;padding:0 16px;border-radius:10px;border:1px solid var(--rm-line);background:transparent;font-size:14.5px;font-weight:800;color:var(--rm-ink)}
 .rm-btn.main{background:var(--rm-live);border-color:var(--rm-live);color:#1A1405}
 .rm-btn.off{min-height:40px;margin-left:auto;border-color:var(--rm-bad);color:var(--rm-bad)}
+.rm-btn.keep{min-height:40px;font-size:13px;font-weight:700;color:var(--rm-ink2)}
+.rm-btn.keep[aria-pressed=true]{border-color:var(--rm-live);color:var(--rm-live)}
 .rm-btn:disabled{opacity:.5}
 .rm-notes{list-style:none;display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:1px solid var(--rm-line);font-size:12.5px;color:var(--rm-ink2)}
 .rm-notes li{padding-left:14px;position:relative}

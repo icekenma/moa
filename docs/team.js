@@ -250,7 +250,10 @@
         <div class="tm-set"><span>조사팀</span><span class="tm-meta">글감이 모이면 30분 안에</span></div><div class="tm-set"><span>작성팀</span><span class="tm-meta">20분마다 일감 확인(예약 작업)</span></div>
         <div class="tm-set"><span>검수팀</span><span class="tm-meta">원고가 올라오면 바로</span></div>${tm("standup", "아침 조회")}${tm("report", "일일 업무 보고")}${tm("weekly", "주간 회의(월요일)")}
         <p class="tm-meta">출퇴근 시각은 없습니다. 사장 말에는 조사팀·검수팀이 바로 답하고, 작성팀은 다음 확인 때 답합니다.</p></section>
-      <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}${num("daily", "하루에 맡길 글", 1, "편")}${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
+      <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}
+        <div class="tm-set"><label for="tmC_topic">글감 분야</label><select id="tmC_topic" data-cfg="topic">${Object.entries(v.topics || {}).map(([k, t]) => `<option value="${k}"${c.topic === k ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+        ${c.topic !== "news" ? `<p class="tm-meta">맛집 비교 정리는 한 지역의 같은 업종 가게 2~3곳을 공개된 정보로 견주는 글입니다(방문 후기가 아닙니다). 실제 가게 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다. 수집 앱의 맛집 자동수집에 가게가 모인 지역·업종 ${v.food_stores || 0}곳을 조사팀이 먼저 봅니다.</p>` : ""}
+        ${num("daily", "하루에 맡길 글", 1, "편")}${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
         <div class="tm-set"><span>발행 한도·간격</span><span class="tm-meta">기존 블로그 설정을 따름 <a href="#blog/chan">보기</a></span></div></section>
       <section class="tm-card">${h2("경비", `이번 달 ${usd(v.money.month)} / $${v.money.cap}`)}
         <div class="tm-bar"><i style="width:${Math.min(100, v.money.month / v.money.cap * 100)}%"></i></div>

@@ -20,6 +20,7 @@ import urllib.request
 from .blog_usage import KINDS as USAGE_KINDS, Usage
 
 SOURCE = "내 자료"
+TEAM_SOURCE = "팀"                               # 블로그(팀)이 만든 글감 줄(team.py). 비교 정리 글감이면 아래 규칙(고지 문장·가 본 척 금지·자동 승인 제외)을 똑같이 탄다
 KINDS = ("memo", "usage", "compare", "diary", "recipe", "gear")
 KIND_NAME = {"memo": "내 메모", "usage": "내 기록 사용기", "compare": "비교 정리", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
 PERSON = re.compile(r"사람|인물|얼굴|셀카|친구|가족|아이|아기|여자|남자|커플|우리|일행|부모|엄마|아빠|동료|손님")   # 사진 메모·제목에 이런 말이 있으면 기본으로 뺀다
@@ -236,12 +237,14 @@ class Own:
     def meta(self, issue_id):
         """이 이슈가 내 자료 글감이면 {"kind", "photos", "material"}, 아니면 None."""
         r = self.b.db.one("SELECT source, summary, triage FROM bl_issues WHERE id=?", (issue_id,)) if issue_id else None
-        if not r or r["source"] != SOURCE:
+        if not r or r["source"] not in (SOURCE, TEAM_SOURCE):
             return None
         try:
             o = (json.loads(r["triage"] or "{}") or {}).get("own") or {}
         except ValueError:
             o = {}
+        if r["source"] == TEAM_SOURCE and o.get("kind") != "compare":      # 블로그(팀) 글감은 비교 정리 글감만 내 자료 규칙을 탄다(v6.84). 나머지 팀 글감은 뉴스 이슈다
+            return None
         return {"kind": o.get("kind") or "recipe", "photos": o.get("photos") or [], "material": r["summary"] or "", "chart": o.get("chart")}
 
     def dropped(self, nv, photos):

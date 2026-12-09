@@ -492,3 +492,84 @@ def test_unverified_numbers_block_the_pass(env):
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (w["post_id"],))["status"] == "pending"
     ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "naver")
     assert "확인되지 않은 숫자" in ask["prompt"] and "183만원" in ask["prompt"]
+
+
+def test_food_compare_route(env):
+    """맛집 비교 정리 글감(v6.84): 조사팀이 지역+업종을 고르고, 가게 이름은 수집해 둔 것만 쓰고, 글은 비교 정리 규칙을 타고, 검수를 통과해도 결재로 간다."""
+    from moa import blog_prompts as PR
+    rt, _ = env
+    t = ready(rt)
+    with pytest.raises(ValueError):
+        t.save_cfg({"topic": "anything"})
+    t.save_cfg({"topic": "food", "daily": 2})
+    t.food_stores = lambda: [{"area": "가나동", "what": "칼국수", "shops": ["가나칼국수", "다라칼국수", "마바칼국수"]}]
+    seen = []
+    t.call["C"] = fake({"say": "맛집 글감 두 개 올립니다.", "picks": [
+        {"area": "가나동", "what": "칼국수", "shops": ["가나칼국수", "다라칼국수", "지어낸집"], "note": "주차와 단체석", "why": "검색이 꾸준함", "points": ["가격"]},
+        {"area": "사아역", "what": "양꼬치", "shops": ["없는집1", "없는집2"], "note": "", "why": "모임 수요", "points": []},
+        {"area": "가나동", "what": "칼국수", "shops": [], "note": "", "why": "겹침", "points": []}]}, seen)
+    assert t.research()["picked"] == 2
+    assert "수집해 둔 가게" in seen[0] and "가나칼국수" in seen[0] and "방문 후기가 아니라" in seen[0]
+    iss = rt.db.q("SELECT * FROM bl_issues WHERE source='팀' ORDER BY id")
+    assert [i["keyword"] for i in iss] == ["가나동 칼국수", "사아역 양꼬치"] and all(i["category"] == "food" and i["status"] == "drafting" for i in iss)
+    assert "가나칼국수, 다라칼국수" in iss[0]["summary"] and "지어낸집" not in iss[0]["summary"]            # 수집해 둔 이름만
+    assert "정해 두지 않음" in iss[1]["summary"] and "없는집" not in iss[1]["summary"]                     # 모르는 가게 이름은 버린다
+    assert rt.db.one("SELECT COUNT(*) AS n FROM bl_cmp")["n"] == 0                                        # 기존 블로그의 비교 글감과 섞지 않는다
+    asks = [a for a in rt.blog.asks(team=True) if a["kind"] == "article"]
+    assert len(asks) == 2 and PR.CMP_NOTE in asks[0]["prompt"] and "[비교 글감]" in asks[0]["prompt"] and "조사팀 메모" in asks[0]["prompt"]
+    assert not [a for a in rt.blog.asks() if a["kind"] == "article"]
+    m = rt.blog.own.meta(iss[0]["id"])
+    assert m and m["kind"] == "compare" and m["photos"] == []
+    # 뉴스에서 베낀 팀 글감은 내 자료 규칙을 타지 않는다
+    nid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,fetched,status) VALUES('팀','뉴스','http://x','k1',?, 'drafting')", (t.view("co")["now"],))
+    assert rt.blog.own.meta(nid) is None
+    # 같은 글감을 다시 고르지 않고, 하나도 못 고르면 두 시간 쉰다
+    assert "가나동 칼국수" in t._food_done()
+    t.save_cfg({"daily": 5})
+    n0 = len(seen)
+    assert t.research()["picked"] == 0 and len(seen) == n0 + 1
+    assert t.research()["picked"] == 0 and len(seen) == n0 + 1                                            # 쉬는 동안은 부르지 않는다
+    # 검수를 통과해도 자동 발행하지 않고 결재로(실제 가게 이름)
+    import inspect
+    assert 'om["kind"] in ("compare", "usage")' in inspect.getsource(type(rt.blog)._auto_ok)
+    assert "비교 정리' 글이다" in inspect.getsource(type(t).review)
+    v = t.view("admin")
+    assert v["topics"]["food"] and v["cfg"]["topic"] == "food"
+    # 끝까지: 초안 → 비교 정리 규칙으로 검사 → 검수 통과 → 자동 발행하지 않고 결재(보류) → 사장이 승인하면 나간다
+    rt.blog.answer(asks[0]["id"], article_answer(iss[0]["id"]))
+    t.track()
+    w = rt.db.one("SELECT * FROM tm_work WHERE issue_id=?", (iss[0]["id"],))
+    post = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))
+    assert w["stage"] == "review" and post["origin"] == "team" and json.loads(post["research"])["own_kind"] == "compare"
+    for a2 in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a2["id"])
+    nv = json.loads(post["naver"] or "{}") or {}
+    nv["warn"] = []
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=?, naver=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), json.dumps(nv, ensure_ascii=False), post["id"]))
+    asked = []
+    t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": ""}, asked)
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rejected"
+    assert "비교 정리' 글이다" in asked[0] and "가 본 것처럼" in asked[0]
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"          # 자동으로 나가지 않았다
+    doc = rt.db.one("SELECT * FROM tm_docs WHERE kind='reject' ORDER BY id DESC")
+    body = json.loads(doc["body"])
+    assert body["hold"] and "실제 가게 이름" in body["why"] and doc["state"] == "open"
+    t.decide(doc["id"], "publish", "확인했습니다")
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] in ("approved", "published", "publishing", "failed")
+
+
+def test_topic_both_splits_the_day(env):
+    rt, _ = env
+    t = ready(rt)
+    t.save_cfg({"topic": "both", "daily": 2})
+    t.food_stores = lambda: []
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+
+    def c(key, model, system, user):
+        if "맛집" in user:
+            return json.dumps({"say": "", "picks": [{"area": "가나동", "what": "국밥", "shops": [], "note": "", "why": "x", "points": []}, {"area": "다라동", "what": "초밥", "shops": [], "note": "", "why": "x", "points": []}]}), 100, 100
+        return json.dumps({"say": "", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]}), 100, 100
+    t.call["C"] = c
+    assert t.research()["picked"] == 2
+    links = [r["link"] for r in rt.db.q("SELECT link FROM bl_issues WHERE source='팀' ORDER BY id")]
+    assert len(links) == 2 and sum(1 for x in links if x.startswith("team:compare:")) == 1                 # 맛집 1 + 생활 이슈 1

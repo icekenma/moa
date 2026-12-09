@@ -72,7 +72,9 @@ def _hm(iso):
 class Team:
     DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
                 "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
-                "day_cap": 1.0, "total_cap": 20.0}
+                "day_cap": 1.0, "total_cap": 20.0, "topic": "news"}
+    TOPICS = {"news": "생활 이슈", "food": "맛집 비교 정리", "both": "둘 다"}      # 조사팀이 글감을 고르는 분야(v6.84). food = 가게 2~3곳을 공개 정보로 견주는 글(방문 후기 아님, 결재를 거쳐 발행)
+    FOOD_WAIT_H = 2         # 맛집 글감을 하나도 못 고른 뒤 다시 고르기까지
     # 경비 안전장치(v6.76, 2026-12-09 사용자: "팀원 경비 총한도는 월 20달러, 실시간으로 정확하게 보이게, 투자 쪽 같은 사고가 없게 철저히"). 이 값들을 느슨하게 하지 않는다.
     LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 5), "total_cap": (1, 50),
               "b_in": (0.05, 100), "b_out": (0.2, 400), "c_in": (0.05, 100), "c_out": (0.2, 400)}      # 값을 0으로 넣어 한도를 무력하게 만들 수 없게 바닥을 둔다
@@ -149,7 +151,11 @@ class Team:
             if k not in self.DEFAULTS or k == "open":
                 continue
             d = self.DEFAULTS[k]
-            if k in ("c_time", "standup", "report", "weekly"):
+            if k == "topic":
+                if v not in self.TOPICS:
+                    raise ValueError("글감 분야를 다시 골라 주세요")
+                c[k] = v
+            elif k in ("c_time", "standup", "report", "weekly"):
                 if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
                     raise ValueError("시각은 07:00처럼 넣어 주세요")
                 c[k] = str(v)
@@ -530,14 +536,129 @@ class Team:
                 return p
         return None
 
+    # ---------- 조사팀: 맛집 비교 정리 글감(v6.84) ----------
+    def food_stores(self):
+        """수집 앱의 자동수집(맛집)이 찾아 둔 가게: [{"area", "what", "shops":[이름…]}]. 조사팀은 여기 있는 이름만 '견줄 가게'로 쓸 수 있다."""
+        out = []
+        try:
+            g = self.rt.gather
+            for j in self.db.q("SELECT id FROM ga_jobs WHERE kind='auto' ORDER BY id"):
+                job = g._job(j["id"])
+                if (job["cfg"] or {}).get("sector") != "food":
+                    continue
+                rows = self.db.q("SELECT tkey, name FROM ga_stores WHERE job_id=? AND kind='store' ORDER BY tkey, rank, id", (job["id"],))
+                for t in g.auto.targets(job):
+                    names = [r["name"] for r in rows if r["tkey"] == t["key"]][:8]
+                    if len(names) >= 2:
+                        out.append({"area": t["region"], "what": t["leaf"], "shops": names})
+        except Exception:
+            return out
+        return out[:40]
+
+    def _food_done(self):
+        """이미 다룬 '지역 업종'(기존 블로그의 비교 글감, 팀이 맡긴 글감)."""
+        done = {f"{r['area']} {r['what']}" for r in self.db.q("SELECT area, what FROM bl_cmp")}
+        done |= {r["keyword"] for r in self.db.q("SELECT keyword FROM bl_issues WHERE source='팀' AND link LIKE 'team:compare:%' AND keyword IS NOT NULL")}
+        return done
+
+    def research_food(self, need):
+        if need <= 0:
+            return {"picked": 0}
+        wait = str(self.db.get_setting("team_food_wait") or "")
+        if wait > _iso():
+            return {"picked": 0}
+        stores, done = self.food_stores(), self._food_done()
+        norm = lambda v: re.sub(r"\s+", "", str(v or "")).lower()      # noqa: E731
+        known = {(norm(x["area"]), norm(x["what"])): x["shops"] for x in stores}
+        lst = "\n".join(f"- {x['area']} · {x['what']} | 가게: {', '.join(x['shops'])}" for x in stores) or "- 없음(수집해 둔 가게가 없다. 견줄 가게는 비워 둔다)"
+        extra = self._brief("C")
+        try:
+            data = self._llm("C", SYS_C, f"오늘 날짜 {_now():%Y-%m-%d}. 맛집 '비교 정리' 글감을 {need}개 고른다. 이 글은 방문 후기가 아니라, 한 지역의 같은 업종 가게 2~3곳을 공개된 정보(위치·영업시간·대표 메뉴 가격·주차·예약)로 견주는 글이다. "
+                             "글감 하나 = 지역 + 업종(음식 종류). 지역은 사람들이 검색창에 치는 단위(동·역·상권 이름)로 구체적으로 적고, 업종은 '양꼬치·칼국수'처럼 하나로 좁힌다. "
+                             "'○○ 맛집 추천'처럼 넓은 것, 가게가 한두 곳뿐일 것 같은 조합, 체인점만 있는 업종은 고르지 않는다. 고를 만한 것이 모자라면 적게 고른다.\n"
+                             "견줄 가게(shops)는 아래 '수집해 둔 가게'에 있는 이름만 쓸 수 있다(그 줄의 지역·업종을 고를 때, 2~3곳). 목록에 없는 지역·업종을 고르면 shops 는 빈 배열로 둔다. 가게 이름을 지어내지 않는다. "
+                             "작성팀이 공개 정보를 직접 확인해 쓴다.\n"
+                             f"수집해 둔 가게:\n{lst}\n\n이미 다룬 글감(고르지 않는다):\n" + ("\n".join(f"- {d}" for d in sorted(done)[:60]) or "- 없음") + "\n\n"
+                             + (extra + "\n\n" if extra else "") +
+                             '답 형식: {"say":"편집부에 한두 문장으로 보고","picks":[{"area":"지역","what":"업종","shops":["가게 이름"],"note":"견줄 때 볼 점 한 문장(예: 단체석·주차·늦은 시간)",'
+                             '"why":"고른 이유 한 문장","points":["독자가 궁금해할 것","확인이 필요한 것"]}]}',
+                             f"맛집 비교 글감 {need}건 고르기")
+        except Off as e:
+            self.log("S", "note", f"조사팀을 부르지 못해 맛집 글감을 고르지 못함({e})")
+            return {"picked": 0}
+        if data.get("say"):
+            self.say("C", str(data["say"])[:400])
+        clean = lambda v, n: re.sub(r"\s+", " ", str(v or "")).strip()[:n]      # noqa: E731
+        n = 0
+        for x in (data.get("picks") or []):
+            if n >= need or not isinstance(x, dict):
+                continue
+            area, what = clean(x.get("area"), 30), clean(x.get("what"), 30)
+            if len(area) < 2 or len(what) < 2 or f"{area} {what}" in done:
+                continue
+            pool = known.get((norm(area), norm(what))) or []
+            shops = [s for s in dict.fromkeys(clean(s, 30) for s in (x.get("shops") or []) if isinstance(s, str)) if s in pool][:3]
+            if len(shops) == 1:
+                shops = []                           # 한 곳만으로는 견줄 수 없다 → 작성팀이 공개 정보로 고른다
+            done.add(f"{area} {what}")
+            if self.assign_food({"area": area, "what": what, "shops": shops, "note": clean(x.get("note"), 200), "why": clean(x.get("why"), 200),
+                                 "points": [clean(p, 160) for p in (x.get("points") or []) if isinstance(p, str)][:6]}):
+                n += 1
+        if not n:
+            self.db.set_setting("team_food_wait", _iso(_now() + timedelta(hours=self.FOOD_WAIT_H)))
+            self.log("C", "work", f"맛집 글감을 고르지 못함. {self.FOOD_WAIT_H}시간 뒤에 다시 봅니다")
+        return {"picked": n}
+
+    def assign_food(self, pk):
+        """맛집 비교 정리 글감을 팀 전용 줄로 만들고 작성팀에 글 요청을 낸다. 기존 블로그의 비교 글감(bl_cmp)과 섞지 않는다.
+        이 줄은 내 자료의 '비교 정리'와 같은 규칙을 탄다(첫머리 고지, 가 본 척·맛 순위·남의 후기 금지, 자동 승인 제외 → 결재)."""
+        area, what, shops = pk["area"], pk["what"], pk["shops"]
+        kw, cnt = f"{area} {what}", len(shops) or 3
+        title = f"{area} {what} {cnt}곳 비교 정리"
+        twin = self._dup(kw, title)
+        if twin:
+            self.log("C", "note", f"같은 주제의 글이 이미 있어 넘어감: {title}")
+            return None
+        m = [f"[비교 정리] 지역: {area} · 업종: {what}",
+             "견줄 가게: " + (", ".join(shops) if shops else f"정해 두지 않음(공개 정보가 가장 잘 확인되는 {cnt}곳을 고릅니다)")]
+        if pk.get("note"):
+            m.append("견줄 때 볼 점: " + pk["note"])
+        material = "\n".join(m)
+        from .blog import norm_key
+        cid = self.db.x("""INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,pub_at,fetched,status,reason,category,angle,keyword,title_s,score,triage)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        ("팀", title, f"team:compare:{norm_key(kw)}", material, "", "[]", f"team:cmp:{norm_key(kw)}", None, _iso(), "drafting", "블로그(팀) 맛집 비교 글감", "food", "비교 정리",
+                         kw, title, 70, json.dumps({"own": {"kind": "compare", "photos": []}}, ensure_ascii=False)))
+        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="비교 정리", title=title, context=title)
+        prompt += PR.own_block("compare", material, 0)
+        prompt += "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (pk["why"] or "없음") + "".join(f"\n- {p}" for p in pk["points"])
+        b = self._brief("A")
+        aid = self.blog._ask("article", prompt + ("\n\n" + b if b else ""), cid, {"team": 1})
+        wid = self.db.x("INSERT INTO tm_work(issue_id,ask_id,stage,title,why,points,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                        (cid, aid, "draft", title, pk["why"], json.dumps(pk["points"], ensure_ascii=False), _iso(), _iso()))
+        self.log("C", "pick", f"맛집 비교 글감 제안: {title}", detail={"why": pk["why"], "points": pk["points"], "shops": shops})
+        self.log("A", "assign", f"초안 맡음: {title}")
+        return wid
+
     def research(self):
         c = self.cfg()
         need = int(c["daily"]) - self._today_works()
+        if c["topic"] == "food":
+            return self.research_food(need)
+        got = 0
+        if c["topic"] == "both" and need > 0:       # 반반: 오늘 맡긴 글 가운데 맛집이 절반이 안 되면 맛집부터
+            food = self.db.one("SELECT COUNT(*) AS n FROM tm_work w JOIN bl_issues i ON i.id=w.issue_id WHERE w.created LIKE ? AND i.link LIKE 'team:compare:%'", (_now().strftime("%Y-%m-%d") + "%",))["n"]
+            want = max(0, (int(c["daily"]) + 1) // 2 - food)
+            if want:
+                got = self.research_food(min(want, need))["picked"]
+                need -= got
+                if need <= 0:
+                    return {"picked": got}
         cands = self.pool()
         if need <= 0 or not cands:
             if self._once("nocand", _now().strftime("%Y-%m-%d") + ("full" if need <= 0 else "none")):      # 같은 말은 하루 한 번만 적는다
                 self.log("C", "work", "오늘 몫을 채움" if need <= 0 else "지금은 볼 글감이 없음. 새 글감이 모이면 30분 안에 다시 봅니다")
-            return {"picked": 0}
+            return {"picked": got}
         picks = []
         try:
             lst = "\n".join(f"- issue_id {i['id']} | {i['title']} | 출처 {i['source']}"
@@ -570,7 +691,7 @@ class Team:
                       "why": "조사팀을 부르지 못해 선별 점수가 높은 순서로 고름", "points": []} for i in done]
             self.log("S", "note", f"조사팀을 부르지 못함({e}). 대신 고른 글감 {min(len(picks), need)}건")
         n = sum(1 for p in picks[:need] if self.assign(p))
-        return {"picked": n}
+        return {"picked": n + got}
 
     def assign(self, pk):
         """고른 글감을 베껴(팀 전용 줄) 작성팀에 글 요청을 만든다. 기존 블로그의 글감 줄은 건드리지 않는다."""
@@ -653,6 +774,11 @@ class Team:
         chk, res = json.loads(p["chk"] or "{}"), json.loads(p["research"] or "{}")
         facts = "\n".join(f"- {f.get('text') or f.get('fact') or ''} ({f.get('source') or f.get('url') or ''})" for f in (res.get("facts") or [])[:25])
         extra = self._brief("B")
+        is_cmp = res.get("own_kind") == "compare"
+        if is_cmp:                                 # 맛집 비교 정리 글: 방문 후기가 아니라는 기준을 검수팀도 본다
+            extra = ("이 원고는 '비교 정리' 글이다(방문 후기가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 가 본 것처럼 읽히는 표현(먹어 보니·다녀왔다·맛있었다), 맛 순위나 '최고·1등' 단정, "
+                     "가게에 대한 나쁜 평가(위생·불친절), 한 사람의 후기를 옮긴 문장. 첫 구역 첫 줄에 '직접 방문한 후기가 아니라 공개된 정보를 모아 견준 글'이라는 고지가 있어야 하고, 확인하지 못한 칸은 '확인 필요'여야 한다."
+                     + ("\n\n" + extra if extra else ""))
         data = self._llm("B", SYS_B, f"{w['round']}차 원고다. 네 가지를 본다: 회사 규정(rule), 글투(voice), 제목(title), 사실과 출처(facts).\n"
                          "회사 규정:\n" + "\n".join(f"- {r}" for r in RULES[:2]) +
                          f"\n글투 기준(사장 글투):\n{self.blog.voice()[:1500] or '정해진 글투 없음. 쉬운 말, 짧은 문장.'}\n"
@@ -680,7 +806,8 @@ class Team:
         if ok and not self.blog._auto_ok(p):
             # 검수는 통과했지만 기존 블로그의 자동 승인 조건(같은 주제 글, 채점 기준, 내 자료)에 걸린 글: 자동으로 내보내지 않고 사장이 본다
             self._set(w, stage="rejected")
-            did = self.doc("reject", p["title"], "B", {"post": p["id"], "hold": 1, "why": "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래).", "items": [], "rounds": w["round"]})
+            did = self.doc("reject", p["title"], "B", {"post": p["id"], "hold": 1, "why": ("검수는 통과했습니다. 실제 가게 이름이 나오는 비교 정리 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_cmp else
+                                                                                     "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래)."), "items": [], "rounds": w["round"]})
             self.log("B", "reject", "검수 통과, 자동 발행 조건에 걸려 결재에 올림", post=p["id"], doc=did)
             self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그(팀) · 결재", key=f"team:hold:{p['id']}", link="#team/appr")
             return "rejected"
@@ -1158,7 +1285,7 @@ class Team:
         if tab == "admin":
             keys = {k: (("…" + self._key(k)[-4:]) if self._key(k) else "") for k in ("B", "C")}
             bc = self.blog.cfg()
-            return dict(base, cfg=c, keys=keys, down=self.down(), ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
+            return dict(base, cfg=c, keys=keys, down=self.down(), topics=self.TOPICS, food_stores=len(self.food_stores()), ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
                         today={k: round(self.spent(k), 3) for k in ("B", "C")}, rules=RULES, limits=self.LIMITS,
                         blog={"cap": bc.get("publish_cap"), "naver_cap": bc.get("naver_cap"), "gap": bc.get("gap_min") or bc.get("naver_gap_min")},
                         a_times=str(self.db.get_setting("blog_auto_times") or ""))

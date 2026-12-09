@@ -106,6 +106,9 @@ html.gm-on .dock{background:#081429}
 /* 바로가기 줄이 있으니 앱마다 따로 두던 '첫 화면으로' 단추는 감춘다 */
 html.has-dock .wd-home,html.has-dock .hl-ico,html.has-dock .fi-ico,html.has-dock .ga-ico,html.has-dock .px-fab,html.has-dock .px-home{display:none}
 html.has-dock .px-app{height:calc(100dvh - var(--dock-full))}
+/* v6.64 바로가기 줄이 이미 노치 자리를 차지하므로, 틀 안 프로그램이 스스로 비워 두는 노치 높이만큼 틀을 위로 올려 빈 띠를 없앤다(노치 없는 기기는 0) */
+html.has-dock .px-app.full{overflow:hidden}
+html.has-dock .px-app.full .px-frame{flex:none;height:calc(100% + env(safe-area-inset-top,0px));margin-top:calc(-1 * env(safe-area-inset-top,0px))}
 @media (prefers-reduced-motion:reduce){.dock a i{transition:none}}
 
 /* v6.50 앱이 많을 때: 머리말을 줄이고, 타일 전부가 첫 화면 높이에 들어가게 줄 높이를 나눠 갖는다. 챙길 일·버전은 그 아래로 내려 읽는다 */

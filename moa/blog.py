@@ -323,6 +323,7 @@ class Blog:
         self.own = Own(self)
         self.grade = Grade(self)
         from . import blog_cards as _BC
+        _BC.CARD_BG_DIR = os.path.join(data_dir or ".", "cardbg")      # 카드 꾸밈 그림 10세트(v6.93)
         _BC.MASCOT_EXTRA = os.path.join(data_dir or ".", "mascot")      # 나중에 받은 갈래별 캐릭터(v6.60)
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
@@ -1644,6 +1645,25 @@ class Blog:
             if os.path.isfile(f):
                 os.remove(f)
         return {"ok": True, "key": key, "have": [k for k, _ in BC.POSES if BC._mascot_file(k, "png")]}
+
+    def cardbg_state(self):
+        from . import blog_cards as BC
+        return {"sets": [{"key": k, "prompt": BC.CARD_BG_PROMPT.replace("{장식}", m), "have": bool(BC.card_bg(k))} for k, m in BC.CARD_SETS]}
+
+    def cardbg_add(self, key, image):
+        """카드 꾸밈 그림을 받는다(v6.93). fish.audio 결과물 주소만. 테마 이름마다 한 장."""
+        from . import blog_cards as BC
+        key = str(key or "")
+        if key not in [k for k, _ in BC.CARD_SETS]:
+            raise ValueError("없는 세트예요")
+        r = self.fish_fetch([image])
+        img = next((x for x in r["files"] if x.get("ok") and x["name"].rsplit(".", 1)[-1] in ("jpg", "png", "webp")), None)
+        if not img:
+            raise ValueError("그림을 받지 못했어요: " + "; ".join(str(x.get("msg") or "") for x in r["files"] if not x.get("ok")))
+        os.makedirs(BC.CARD_BG_DIR, exist_ok=True)
+        with open(os.path.join(r["dir"], img["name"]), "rb") as f:
+            BC.save_art(f.read(), os.path.join(BC.CARD_BG_DIR, f"{key}.jpg"))
+        return {"ok": True, "key": key, "have": [k for k, _ in BC.CARD_SETS if BC.card_bg(k)]}
 
     def mascot_video(self, key):
         from . import blog_cards as BC

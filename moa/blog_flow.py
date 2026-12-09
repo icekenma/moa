@@ -1,6 +1,6 @@
 """흐름도 카드(v6.14): 제목 띠 + 한 줄 설명 + 번호가 붙은 칸 3~4개(칸 제목 · 그림 · 설명)를 화살표로 잇는다.
 그림(아이콘)은 선과 도형으로 직접 그린다(퍼 온 그림 없음). 색은 그 글의 카드 테마를 따른다."""
-from .blog_cards import CARD, W, _fonts, _plain, _wrap
+from .blog_cards import CARD, W, _canvas, _fonts, _plain, _wrap
 
 ICONS = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home")
 S = 2                                           # 두 배로 그려 줄인다(선이 매끄럽게)
@@ -86,7 +86,7 @@ def flow(path, title, sub, steps):
     w, h, m = W * S, 880 * S, 44 * S
     ink, acc, soft = CARD["head"], CARD["acc"], CARD["soft"]
     f = lambda size, b=False: F(size * S, b)                                  # noqa: E731
-    im = Image.new("RGB", (w, h), CARD["paper"])
+    im = _canvas(w, h)
     d = ImageDraw.Draw(im)
     ft, fs, fh, fd, fn = f(56, True), f(30, True), f(34, True), f(28), f(34, True)
     d.rounded_rectangle([m, 36 * S, w - m, 136 * S], radius=50 * S, fill=ink)

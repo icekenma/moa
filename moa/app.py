@@ -1978,6 +1978,15 @@ def create_app(rt, updater=None):
         b = body()
         return _blog(rt.blog.mascot_add, b.get("key"), b.get("image"), b.get("video"))
 
+    @app.get("/api/blog/cardbg")
+    def blog_cardbg():
+        return _blog(rt.blog.cardbg_state)
+
+    @app.post("/api/blog/cardbg")
+    def blog_cardbg_add():
+        b = body()
+        return _blog(rt.blog.cardbg_add, b.get("key"), b.get("image"))
+
     @app.post("/api/blog/mascot/pose")
     def blog_mascot_pose():
         b = body()

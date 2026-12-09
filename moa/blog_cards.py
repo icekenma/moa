@@ -22,13 +22,64 @@ PHOTO_Q = {"finance": "money saving coins", "tax": "tax calculator documents", "
 CARD = {"head": "#0E3B43", "paper": "#F3F7F6", "soft": "#DCEBE8", "acc": "#A9DCCB"}      # use_theme()로 글마다 바뀐다
 
 
+# 카드 꾸밈 그림(v6.93, 사용자: "글에 고정으로 들어가는 첨부 이미지도 fish.audio에서 퀄리티 좋게 10세트 만들어 블로그·블로그(팀) 모두 쓰게").
+# 세트 = 대표 그림의 테마 10가지와 하나씩 짝이다. 그림은 가장자리에만 장식이 있고 가운데가 빈 배경으로, 카드의 네 귀퉁이에 옅게 깐다.
+# 글자·표·숫자는 지금처럼 직접 그린다(그림 생성기는 한글과 숫자를 틀리게 그린다). 그림은 data/cardbg/<테마>.jpg, 없으면 민무늬.
+CARD_BG_DIR = None
+CARD_SETS = (
+    ("navy", "남색과 노란색의 작은 별, 나침반, 종이비행기"),
+    ("paper", "붉은 낙관 도장 무늬와 먹색 붓 터치, 한지 질감"),
+    ("forest", "짙은 초록과 연두색의 잎사귀와 고사리 줄기"),
+    ("coral", "산호색 꽃잎과 남색 작은 열매 가지"),
+    ("ink", "연필, 종이 클립, 형광 연두색 마스킹테이프 같은 문구류"),
+    ("sky", "하늘색 구름과 주황색 연, 작은 새"),
+    ("plum", "자주색과 분홍색의 원, 세모, 물결선 같은 기하학 도형"),
+    ("sand", "올리브 가지와 크라프트 종이 테이프, 마른 풀"),
+    ("cobalt", "파란 물결선과 물방울, 작은 조약돌"),
+    ("wine", "와인색 리본과 금색 반짝이 별"),
+)
+CARD_BG_PROMPT = ("블로그 정보 카드의 배경으로 쓸 그림. 화면 가운데의 넓은 영역(전체의 80% 이상)은 무늬가 전혀 없는 아주 밝은 미색 여백으로 완전히 비워 둔다. "
+                  "네 귀퉁이에만 {장식} 장식을 작고 가볍게 그린다. 납작한 벡터 일러스트, 차분하고 고급스러운 문구 디자인, 여백이 넓다. 글자, 숫자, 로고, 사람, 동물 없음.")
+
+
+def card_bg(name):
+    f = os.path.join(CARD_BG_DIR, f"{name}.jpg") if CARD_BG_DIR and name else None
+    return f if f and os.path.isfile(f) else None
+
+
 def use_theme(seed):
-    """이 글의 카드 색을 정한다(대표 그림과 같은 테마)."""
+    """이 글의 카드 색과 꾸밈 그림을 정한다(대표 그림과 같은 테마)."""
     try:
         from . import blog_art as A
         CARD.update(A.card_colors(seed))
+        CARD["bg"] = card_bg(A.theme(seed)["name"])
+    except Exception:
+        CARD["bg"] = None
+
+
+def _canvas(w, h):
+    """카드 바탕. 꾸밈 그림이 있으면 그 네 귀퉁이를 카드 귀퉁이에 옅게 깔고(안쪽으로 갈수록 흐려진다), 가운데는 종이색 그대로 둔다."""
+    from PIL import Image
+    im = Image.new("RGB", (w, h), CARD["paper"])
+    f = CARD.get("bg")
+    if not f:
+        return im
+    try:
+        art = Image.open(f).convert("RGB")
+        c = int(min(w, h) * 0.30)                 # 귀퉁이 한 변
+        k = c / (min(art.size) * 0.42)            # 그림의 귀퉁이 42%를 그 크기로
+        art = art.resize((max(c * 2, int(art.width * k)), max(c * 2, int(art.height * k))), Image.LANCZOS)
+        fade = Image.linear_gradient("L").resize((c, c))                     # 위→아래 0→255
+        for fx, fy in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            piece = art.crop((art.width - c if fx else 0, art.height - c if fy else 0, art.width if fx else c, art.height if fy else c))
+            gx = fade.rotate(90 if fx else 270)   # 바깥쪽이 진하고 안쪽이 0
+            gy = fade if fy else fade.rotate(180)
+            from PIL import ImageChops
+            mask = ImageChops.multiply(gx, gy).point(lambda v: min(255, int(v * 2.3)))
+            im.paste(piece, ((w - c) if fx else 0, (h - c) if fy else 0), mask)
     except Exception:
         pass
+    return im
 
 
 def _fonts():
@@ -115,7 +166,7 @@ def checklist(path, title, items):
     if not F or not items:
         return None
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (W, H), CARD["paper"])
+    im = _canvas(W, H)
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, W, 132], fill=CARD["head"])
     d.text((PAD, 36), _plain(title)[:28], font=F(50, True), fill=INK)
@@ -146,7 +197,7 @@ def table(path, title, rows):
     lines = [(_wrap(tmp, _plain(k), fk, kw - 48, 2), _wrap(tmp, _plain(v), fv, W - PAD * 2 - kw - 48, 3)) for k, v in rows]
     hs = [max(len(a), len(b)) * 42 + 34 for a, b in lines]
     h = max(H, 150 + sum(hs) + 50)
-    im = Image.new("RGB", (W, h), CARD["paper"])
+    im = _canvas(W, h)
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, W, 116], fill=CARD["head"])
     d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
@@ -171,7 +222,7 @@ def key3(path, title, items):
         return None
     from PIL import Image, ImageDraw
     h = 700
-    im = Image.new("RGB", (W, h), CARD["paper"])
+    im = _canvas(W, h)
     d = ImageDraw.Draw(im)
     ft = F(54, True)
     head = _plain(title)[:20]
@@ -218,7 +269,7 @@ def onepage(path, title, items, total=None):
     rows, gap, ch = (len(items) + 1) // 2, 22, 250
     top = 190
     h = top + rows * ch + (rows - 1) * gap + (240 if tot else 0) + 70
-    im = Image.new("RGB", (W, h), CARD["paper"])
+    im = _canvas(W, h)
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, W, 150], fill=CARD["head"])
     ft = F(58, True)
@@ -264,7 +315,7 @@ def bars(path, title, labels, values, unit=""):
     if not F or len(pairs) < 2 or not any(v for _, v in pairs):
         return None
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (W, H), CARD["paper"])
+    im = _canvas(W, H)
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, W, 108], fill=CARD["head"])
     d.text((PAD, 30), _plain(title)[:28], font=F(44, True), fill=INK)
@@ -300,7 +351,7 @@ def oneline(path, text):
     if not F or len(text) < 6:
         return None
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (W, H), CARD["paper"])
+    im = _canvas(W, H)
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([48, 48, W - 48, H - 48], radius=36, fill="#FFFFFF")
     fr = F(40, True)
@@ -335,7 +386,7 @@ def compare(path, title, head, rows):
     cells = [[_wrap(tmp, _plain(c), fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
     hs = [max(len(c) for c in r) * 40 + 32 for r in cells]
     h = max(H, 150 + sum(hs) + 50)
-    im = Image.new("RGB", (W, h), CARD["paper"])
+    im = _canvas(W, h)
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, W, 116], fill=CARD["head"])
     d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)

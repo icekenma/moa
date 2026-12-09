@@ -773,3 +773,33 @@ def test_real_post_gets_heading_banners(env):
     rt.blog.save_cfg({"head_art": False})
     blocks = rt.blog.naver_blocks(p["id"], nv, p, "#태그", "지원금")
     assert not [b for b in blocks if "img" in b and "-h1.png" in b["img"]] and "▌ 1." in "".join(b.get("html", "") for b in blocks)
+
+
+def test_card_template_sets(env, tmp_path, monkeypatch):
+    """카드 꾸밈 그림 10세트(v6.93): 대표 그림 테마와 하나씩 짝. 그림이 있으면 카드 귀퉁이에 깔리고 가운데(글자 자리)는 종이색 그대로, 없으면 민무늬."""
+    from PIL import Image
+    from moa import blog_art as BA, blog_cards as BC
+    rt, _ = env
+    monkeypatch.setattr(BC, "CARD_BG_DIR", str(tmp_path))
+    assert [k for k, _ in BC.CARD_SETS] == [t["name"] for t in BA.THEMES] and len(BC.CARD_SETS) == 10
+    st = rt.blog.cardbg_state()["sets"]
+    assert len(st) == 10 and not any(x["have"] for x in st) and "글자, 숫자, 로고" in st[0]["prompt"] and "{장식}" not in st[0]["prompt"]
+    with pytest.raises(ValueError):
+        rt.blog.cardbg_add("nope", "https://platform.r2.fish.audio/tasks/2026-12-09/" + "ab" * 16 + "/0.jpg")
+    seed = next(i for i in range(20) if BA.theme(i)["name"] == "forest")
+    BC.use_theme(seed)
+    assert BC.CARD.get("bg") is None
+    plain = BC._canvas(1200, 800)
+    assert len(set(plain.getdata() if hasattr(plain, "getdata") else [])) == 1
+    Image.new("RGB", (1500, 1000), (200, 30, 30)).save(tmp_path / "forest.jpg")
+    BC.use_theme(seed)
+    assert BC.CARD["bg"].endswith("forest.jpg")
+    im = BC._canvas(1200, 800)
+    paper = plain.getpixel((600, 400))
+    assert im.getpixel((600, 400)) == paper and im.getpixel((600, 120)) == paper                 # 가운데와 위·아래 가운데는 종이색
+    r, g, b = im.getpixel((4, 4))
+    assert r > 150 and g < 90                                                                      # 귀퉁이에는 그림
+    f = BC.table(str(tmp_path / "t.png"), "한눈에 보기", [["계획", "제5차"], ["공개", "12월 8일"], ["확정", "연내"]])
+    assert f and os.path.isfile(f)
+    BC.use_theme(seed + 1)
+    assert BC.CARD.get("bg") is None                                                               # 다른 테마에는 그 그림을 쓰지 않는다

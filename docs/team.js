@@ -252,7 +252,9 @@
         <p class="tm-meta">출퇴근 시각은 없습니다. 사장 말에는 조사팀·검수팀이 바로 답하고, 작성팀은 다음 확인 때 답합니다.</p></section>
       <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}
         <div class="tm-set"><label for="tmC_topic">글감 분야</label><select id="tmC_topic" data-cfg="topic">${Object.entries(v.topics || {}).map(([k, t]) => `<option value="${k}"${c.topic === k ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
-        ${c.topic !== "news" ? `<p class="tm-meta">맛집 비교 정리는 한 지역의 같은 업종 가게 2~3곳을 공개된 정보로 견주는 글입니다(방문 후기가 아닙니다). 실제 가게 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다. 수집 앱의 맛집 자동수집에 가게가 모인 지역·업종 ${v.food_stores || 0}곳을 조사팀이 먼저 봅니다.</p>` : ""}
+        ${(v.parts || []).includes("food") ? `<p class="tm-meta">맛집 비교 정리는 한 지역의 같은 업종 가게 2~3곳을 공개된 정보로 견주는 글입니다(방문 후기가 아닙니다). 실제 가게 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다. 수집 앱의 맛집 자동수집에 가게가 모인 지역·업종 ${v.food_stores || 0}곳을 조사팀이 먼저 봅니다.</p>` : ""}
+        ${(v.parts || []).includes("stock") ? `<p class="tm-meta">증권 일정·공시 정리는 전자공시(DART)에 올라온 배당·공모 청약·실적 발표·주주총회 같은 일정 공시를 정리하는 글입니다. 주가 전망이나 사라·팔라는 말은 쓰지 않고, 숫자와 날짜는 공시 원문에 있는 것만 씁니다. 실제 회사 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다.</p>` : ""}
+        ${v.dart ? "" : `<p class="tm-meta">증권 글감을 고르려면 전자공시 인증키가 있어야 합니다(가계부 › 설정 › 전자공시).</p>`}
         ${num("daily", "하루에 맡길 글", 1, "편")}
         <div class="tm-set"><label for="tmC_art">팀 글 대표 삽화</label><select id="tmC_art" data-cfg="art"><option value="1"${c.art ? " selected" : ""}>fish.audio로 한 장</option><option value="0"${c.art ? "" : " selected"}>만들지 않음</option></select></div>${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
         <div class="tm-set"><span>발행 한도·간격</span><span class="tm-meta">기존 블로그 설정을 따름 <a href="#blog/chan">보기</a></span></div></section>

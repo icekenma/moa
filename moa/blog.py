@@ -318,6 +318,7 @@ class Blog:
         self.rt = rt
         self.db = rt.db
         self.http = http or self._http
+        self.page_src = []                          # 출처 주소 → 글자(있으면 열어 보는 대신 쓴다). 블로그(팀)이 전자공시 원문을 여기에 건다(v6.96)
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
         self.ego = EgoLite(data_dir)
         self.own = Own(self)
@@ -828,6 +829,10 @@ class Blog:
         pages = {}
         for u in list(dict.fromkeys(f["source_url"] for f in res["facts"]))[:8]:
             try:
+                txt = next((t for t in (h(u) for h in self.page_src) if t), None)      # 따로 받아 둔 원문(전자공시)이 있으면 그것으로 대조한다
+                if txt:
+                    pages[u] = (True, txt)
+                    continue
                 r = self.http("GET", u, timeout=12)
                 r.encoding = r.encoding if r.encoding and r.encoding.lower() != "iso-8859-1" else r.apparent_encoding
                 pages[u] = (r.ok, strip_tags(r.text) if r.ok else "")
@@ -1458,8 +1463,10 @@ class Blog:
         drop = self.own.dropped(nv, (self.own.meta(p["issue_id"]) or {}).get("photos") or []) if mine else set()
         mine = [x for x in mine if x[2] not in drop]                      # 사람이 뺀 사진, 메모에 사람이 적힌 사진은 넣지 않는다
         caps = {f: note for f, note, _ in mine if note}
-        photos = [f for f, _, _ in mine] or safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
-                                                                     text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q"))) or []
+        is_cmp = (self.own.meta(p["issue_id"]) or {}).get("kind") == "compare"
+        # 가게 비교 정리 글에는 무료 사진을 넣지 않는다(v6.96): 가게 이름 옆의 음식 사진은 그 가게 음식처럼 읽히고, 엉뚱한 사진이 대표 그림이 된 일이 있었다(불고기 글에 생삼겹살)
+        photos = [f for f, _, _ in mine] or ([] if is_cmp else safe("사진", lambda: BC.photos(self.http, self.keys().get("pixabay"), cat, d, f"p{int(pid)}", n=2, seed=int(pid),
+                                                                                         text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q")))) or []
         if mine:
             arts = []                             # 내 사진이 있으면 그것이 대표 그림
         base = arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진

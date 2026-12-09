@@ -551,6 +551,8 @@ def test_food_compare_route(env):
     import inspect
     assert 'om["kind"] in ("compare", "usage")' in inspect.getsource(type(rt.blog)._auto_ok)
     assert "비교 정리' 글이다" in inspect.getsource(type(t).review)
+    assert t.FOOD_WRITE in asks[0]["prompt"] and "같은 생활권" in t.FOOD_WRITE and "과정은 글에 적지 않는다" in t.FOOD_WRITE       # v6.96: 먼 가게끼리 묶지 않고, 작성 과정을 글에 적지 않는다
+    assert "[] if is_cmp else" in inspect.getsource(type(rt.blog).naver_blocks)                              # 가게 비교 글에는 무료 사진을 넣지 않는다(불고기 글에 생삼겹살이 대표 그림이 된 일)
     v = t.view("admin")
     assert v["topics"]["food"] and v["cfg"]["topic"] == "food"
     # 끝까지: 초안 → 비교 정리 규칙으로 검사 → 검수 통과 → 자동 발행하지 않고 결재(보류) → 사장이 승인하면 나간다
@@ -853,3 +855,117 @@ def test_card_kit_ten_looks(env, tmp_path, monkeypatch):
     BC.CARD["set"] = "없는 세트"
     assert K.Pen().name == K.DEFAULT                                                               # 세트를 모르면 기본 세트
 
+
+
+DART_DOC = ("<DOCUMENT><TITLE>현금ㆍ현물배당 결정</TITLE><TABLE><TR><TD>1주당 배당금(원)</TD><TD>보통주식</TD><TD>361</TD></TR><TR><TD>배당기준일</TD><TD>2026-12-31</TD></TR>"
+            "<TR><TD>배당금지급 예정일자</TD><TD>2027-04-15</TD></TR><TR><TD>비고</TD><TD>소득 하위 70% 15만 원 12월 15일~12월 31일</TD></TR></TABLE>"
+            + "<P>이 공시는 시험용 원문이다. 주주총회 승인 과정에서 바뀔 수 있다.</P>" * 3 + "</DOCUMENT>")
+
+
+def dart_on(rt, rows, doc=DART_DOC):
+    calls = []
+
+    def get(params):
+        calls.append(params)
+        return {"status": "000", "list": rows if params["pblntf_ty"] == "I" else [], "total_page": 1}
+    rt.settings.update({"dart": {"api_key": "k" * 40}})
+    rt.dart._get, rt.dart._get_doc, rt.dart._sat = get, (lambda params: doc.encode("utf-8")), 0.0
+    return calls
+
+
+def test_stock_schedule_route(env):
+    """증권 일정·공시 정리 글감(v6.96, 사용자: "일단 그렇게 한번 해보자"): 전자공시의 일정 공시만 글감이 되고, 전망·권유 말은 글감·원고 어디에도 못 들어가고,
+    숫자는 공시 원문으로 대조하고, 검수를 통과해도 자동으로 나가지 않고 결재로 간다."""
+    from moa import dart as D
+    rt, _ = env
+    t = ready(rt)
+    with pytest.raises(ValueError):
+        t.save_cfg({"topic": "stock"})                                                                      # 전자공시 키가 없으면 고를 수 없다
+    assert t.research_stock(1) == {"picked": 0}
+    row = lambda no, corp, code, report, dt: {"rcept_no": no, "corp_name": corp, "stock_code": code, "corp_cls": "Y" if code else "E", "report_nm": report, "rcept_dt": dt}      # noqa: E731
+    calls = dart_on(rt, [row("20261209000111", "가나전자", "000111", "현금ㆍ현물배당결정", "20261209"), row("20261208000222", "다라바이오", "", "증권신고서(지분증권)", "20261208"),
+                         row("20261209000444", "가나전자", "000111", "단일판매ㆍ공급계약체결", "20261209"), row("20261207000333", "가나전자", "000111", "[기재정정]현금ㆍ현물배당결정", "20261207")])
+    sch = rt.dart.schedule()
+    assert [(x["corp"], x["kind"]) for x in sch] == [("가나전자", "dividend"), ("다라바이오", "ipo"), ("가나전자", "dividend")] and sch[0]["url"] == D.VIEW + "20261209000111"
+    assert {(c["pblntf_ty"], c.get("corp_cls"), c.get("pblntf_detail_ty")) for c in calls} == {("I", "Y", None), ("B", "Y", None), ("C", None, "C001")}
+    n0 = len(calls)
+    rt.dart.schedule()
+    assert len(calls) == n0                                                                                # 한 시간 동안 다시 받지 않는다
+    assert [x["corp"] for x in t.stock_pool()] == ["가나전자", "다라바이오"]                                # 같은 회사의 같은 일은 가장 새 공시 하나만
+    t.save_cfg({"topic": "stock", "daily": 2})
+    seen = []
+    t.call["C"] = fake({"say": "배당 공시를 올립니다.", "picks": [
+        {"no": 1, "keyword": "가나전자 배당 기준일", "title": "가나전자 급등 전망과 배당", "why": "주주가 많음", "points": ["배당기준일과 지급일", "저평가 수혜주인지"]},
+        {"no": 9, "keyword": "없는 번호", "title": "x", "why": "", "points": []}, {"no": 1, "keyword": "가나전자 배당", "title": "겹침", "why": "", "points": []}]}, seen)
+    assert t.research()["picked"] == 1
+    assert "투자 권유가 아니다" in seen[0] and "가나전자" in seen[0] and "공급계약" not in seen[0] and "다라바이오(비상장)" in seen[0]
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE source='팀' AND link LIKE 'team:stock:%'")
+    assert iss["link"] == "team:stock:20261209000111" and iss["category"] == "finance" and iss["keyword"] == "가나전자 배당 기준일"
+    assert iss["title_s"] == "가나전자 배당 공시 정리"                                                      # 전망 말이 든 제목은 쓰지 않는다
+    assert rt.blog.own.meta(iss["id"]) is None
+    ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "article")
+    pr = ask["prompt"]
+    assert t.STOCK_NOTE in pr and "| 361" in pr and D.VIEW + "20261209000111" in pr and "원문에 있는 것만" in pr and "- 배당기준일과 지급일" in pr
+    assert "- 저평가 수혜주인지" not in pr and not [a for a in rt.blog.asks() if a["kind"] == "article"]     # 전망 말이 든 메모는 버린다. 기존 블로그 요청 목록에는 안 보인다
+    assert "361" in t._dart_page(D.VIEW + "20261209000111") and t._dart_page("https://www.mois.go.kr/a.do") is None
+    assert t._dart_page in rt.blog.page_src
+    # 같은 공시는 다시 보지 않고, 고를 것이 없으면 두 시간 쉰다
+    assert [x["corp"] for x in t.stock_pool()] == ["다라바이오"]
+    t.save_cfg({"daily": 5})
+    t.call["C"] = fake({"say": "", "picks": []}, seen)
+    n1 = len(seen)
+    assert t.research()["picked"] == 0 and len(seen) == n1 + 1
+    assert t.research()["picked"] == 0 and len(seen) == n1 + 1
+    # 초안: 출처가 전자공시 주소면 받아 둔 원문으로 숫자를 대조한다(보기 화면은 틀이라 열어도 글자가 없다)
+    ans = json.loads(article_answer(iss["id"]))
+    for f in ans["research"]["facts"]:
+        f["source_url"], f["source_name"] = D.VIEW + "20261209000111", "금융감독원 전자공시"
+    rt.blog.answer(ask["id"], json.dumps(ans, ensure_ascii=False))
+    t.track()
+    w = rt.db.one("SELECT * FROM tm_work WHERE issue_id=?", (iss["id"],))
+    post = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))
+    res = json.loads(post["research"])
+    assert post["origin"] == "team" and all(f["url_ok"] and f["value_found"] and f["official"] for f in res["facts"]) and any("361" in pg for pg in res["pages"])
+    # 검수: 전망 말이 있거나 고지 문장이 없으면 검수팀이 통과라고 해도 통과가 아니다
+    c = json.loads(post["content"])
+    c["sections"][0]["paragraphs"][0] = "목표가를 올려 잡는 증권사가 많습니다. " + c["sections"][0]["paragraphs"][0]
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=?, content=?, naver=NULL WHERE id=?", (json.dumps({"level": "pass", "flags": []}), json.dumps(c, ensure_ascii=False), post["id"]))
+    asked = []
+    t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": ""}, asked)
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rewrite"
+    assert "투자 권유가 아니다" in asked[0] and "주가 전망" in asked[0]
+    auto = json.loads(rt.db.one("SELECT comments FROM tm_work WHERE id=?", (w["id"],))["comments"])[-1]["auto"]
+    assert any("목표가" in x for x in auto) and any("고지 문장" in x for x in auto)
+    # 고치면: 통과해도 자동으로 나가지 않고 결재(보류)로
+    for a2 in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a2["id"])
+    c["sections"][0]["paragraphs"][0] = t.STOCK_NOTE + " 1주당 361원입니다."
+    rt.db.x("UPDATE bl_posts SET content=? WHERE id=?", (json.dumps(c, ensure_ascii=False), post["id"]))
+    assert not t.STOCK_BAN.search(t.STOCK_NOTE)
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rejected"
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"
+    body = json.loads(rt.db.one("SELECT * FROM tm_docs WHERE kind='reject' ORDER BY id DESC")["body"])
+    assert body["hold"] and "증권 공시 글" in body["why"]
+    v = t.view("admin")
+    assert v["dart"] and v["parts"] == ["stock"] and set(v["topics"]) == {"news", "food", "both", "stock", "food_stock", "all"}
+    # 원문을 못 받은 공시는 글감으로 만들지 않는다(숫자를 확인할 길이 없다)
+    rt.dart._get_doc = lambda params: b""
+    assert t.assign_stock({"it": t.stock_pool()[0], "keyword": "다라바이오 공모 청약", "title": "다라바이오 공모 청약 공시 정리", "why": "", "points": []}) is None
+
+
+def test_topic_food_stock_splits_the_day(env):
+    rt, _ = env
+    t = ready(rt)
+    dart_on(rt, [{"rcept_no": "20261209000111", "corp_name": "가나전자", "stock_code": "000111", "corp_cls": "Y", "report_nm": "현금ㆍ현물배당결정", "rcept_dt": "20261209"},
+                 {"rcept_no": "20261209000112", "corp_name": "다라화학", "stock_code": "000112", "corp_cls": "Y", "report_nm": "주주총회소집결의", "rcept_dt": "20261209"}])
+    t.save_cfg({"topic": "food_stock", "daily": 2})
+    t.food_stores = lambda: []
+
+    def c(key, model, system, user):
+        if "맛집" in user:
+            return json.dumps({"say": "", "picks": [{"area": "가나동", "what": "국밥", "shops": [], "note": "", "why": "x", "points": []}, {"area": "다라동", "what": "초밥", "shops": [], "note": "", "why": "x", "points": []}]}), 100, 100
+        return json.dumps({"say": "", "picks": [{"no": 1, "keyword": "가나전자 배당", "title": "가나전자 배당 기준일 정리", "why": "x", "points": []}, {"no": 2, "keyword": "다라화학 주주총회", "title": "다라화학 주주총회 일정 정리", "why": "x", "points": []}]}), 100, 100
+    t.call["C"] = c
+    assert t.research()["picked"] == 2
+    links = [r["link"] for r in rt.db.q("SELECT link FROM bl_issues WHERE source='팀' ORDER BY id")]
+    assert [x.split(":")[1] for x in links] == ["compare", "stock"]                                        # 맛집 1 + 증권 1

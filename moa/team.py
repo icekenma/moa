@@ -73,7 +73,23 @@ class Team:
     DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
                 "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
                 "day_cap": 1.0, "total_cap": 20.0, "topic": "news", "art": True}
-    TOPICS = {"news": "생활 이슈", "food": "맛집 비교 정리", "both": "둘 다"}      # 조사팀이 글감을 고르는 분야(v6.84). food = 가게 2~3곳을 공개 정보로 견주는 글(방문 후기 아님, 결재를 거쳐 발행)
+    # 조사팀이 글감을 고르는 분야(v6.84). food = 가게 2~3곳을 공개 정보로 견주는 글(방문 후기 아님, 결재를 거쳐 발행). stock = 전자공시의 일정 공시를 정리하는 글(v6.96, 투자 권유 아님, 결재를 거쳐 발행)
+    TOPICS = {"news": "생활 이슈", "food": "맛집 비교 정리", "both": "생활 이슈 + 맛집", "stock": "증권 일정·공시 정리", "food_stock": "맛집 + 증권", "all": "셋 다"}
+    TOPIC_PARTS = {"news": ("news",), "food": ("food",), "both": ("food", "news"), "stock": ("stock",), "food_stock": ("food", "stock"), "all": ("food", "stock", "news")}      # 앞에서부터 하루 몫을 고루 나누고, 남는 몫은 맨 뒤 분야가 쓴다
+    KIND_LINK = {"food": "team:compare:%", "stock": "team:stock:%"}
+    # 맛집 비교 글 쓰기 기준(v6.96, 2026-12-10 사용자가 첫 팀 맛집 글을 보고): 서로 먼 두 곳을 묶고, 작성 과정을 글에 적고, 출처가 한 곳뿐이었다
+    FOOD_WRITE = ("\n\n■ 맛집 비교 글 쓰기 기준(블로그(팀) 글)\n"
+                  "- 같은 생활권(같은 동·역·상권)에서 같은 종류의 메뉴를 파는 가게끼리 견준다. 그런 가게가 2곳이 안 되면 억지로 채우지 말고 research.sufficient 를 false 로 답한다(이유를 reason 에).\n"
+                  "- 가게마다 공개 출처 2곳 이상(지도 서비스의 업체 정보, 가게가 직접 올린 안내 등)에서 가격·영업시간을 확인하고, 확인한 날짜를 적는다. 오래 전에 저장된 정보만 있으면 '확인 필요'로 적는다.\n"
+                  "- '몇 곳을 보려다 뺐다', '찾지 못해 뺐다'처럼 글을 쓴 과정은 글에 적지 않는다. 빠진 가게 이름도 적지 않는다.\n"
+                  "- 사진 검색어(photo_q)는 비워 둔다. 가게 음식처럼 보이는 무료 사진은 넣지 않는다.")
+    STOCK_WAIT_H = 2            # 증권 글감을 못 고르면 이만큼 쉰다
+    STOCK_LIST = 60             # 조사팀에 보여 주는 일정 공시 수
+    STOCK_DOC = 3800            # 작성팀 요청문에 싣는 공시 원문 글자 수
+    STOCK_NOTE = "이 글은 전자공시에 올라온 내용을 정리한 것으로, 특정 종목을 사거나 팔라는 권유가 아닙니다."
+    # 증권 글에 쓰지 않는 말(전망·권유·과장). 하나라도 있으면 검수에서 통과시키지 않는다
+    STOCK_BAN = re.compile(r"목표\s*주가|목표가|매수\s*(추천|의견|타이밍|기회|하세요|해야)|매도\s*(추천|의견|타이밍|하세요|해야)|사야\s*(할|한다|합니다|하는)|팔아야|급등|폭등|떡상|상한가|저평가|고평가|수익\s*보장|"
+                           r"무조건\s*오|오를\s*(것|전망|가능성|수)|상승\s*(전망|여력|가능성)|주가\s*전망|유망\s*종목|추천\s*종목|추천주|지금이\s*기회|담아야|줍줍|대박|수혜주")
     FOOD_WAIT_H = 2         # 맛집 글감을 하나도 못 고른 뒤 다시 고르기까지
     ART_WAIT_MIN = 25       # 팀 글의 대표 삽화(fish.audio, 작성팀 예약 작업이 만든다)를 기다리는 시간. 지나면 삽화 없이 검수한다(v6.87)
     ART_TRIES = 2           # 한 글의 삽화를 작성팀에 내주는 횟수(실패해도 크레딧을 되풀이해 쓰지 않게)
@@ -101,6 +117,8 @@ class Team:
                 kind TEXT NOT NULL, what TEXT NOT NULL, post INTEGER, doc INTEGER, ms INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
                 ok INTEGER NOT NULL DEFAULT 1, detail TEXT)""")
         db.x("CREATE INDEX IF NOT EXISTS ix_tm_events ON tm_events(day, team)")
+        db.x("CREATE TABLE IF NOT EXISTS tm_dart(rcept_no TEXT PRIMARY KEY, corp TEXT, report TEXT, text TEXT NOT NULL, at TEXT NOT NULL)")      # 증권 글감에 쓴 공시 원문(검수의 숫자 대조용)
+        self.blog.page_src.append(self._dart_page)
         db.x("""CREATE TABLE IF NOT EXISTS tm_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL,
                 post INTEGER, no TEXT, tos TEXT, acks TEXT)""")
         db.x("""CREATE TABLE IF NOT EXISTS tm_work(id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL, ask_id INTEGER, post_id INTEGER,
@@ -159,6 +177,8 @@ class Team:
             elif k == "topic":
                 if v not in self.TOPICS:
                     raise ValueError("글감 분야를 다시 골라 주세요")
+                if "stock" in self.TOPIC_PARTS[v] and not self._dart_ok():
+                    raise ValueError("증권 글감은 전자공시(DART) 인증키가 있어야 해요. 가계부 › 설정 › 전자공시에 키를 먼저 넣어 주세요")
                 c[k] = v
             elif k in ("c_time", "standup", "report", "weekly"):
                 if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
@@ -726,6 +746,7 @@ class Team:
                          kw, title, 70, json.dumps({"own": {"kind": "compare", "photos": []}}, ensure_ascii=False)))
         prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="비교 정리", title=title, context=title)
         prompt += PR.own_block("compare", material, 0)
+        prompt += self.FOOD_WRITE
         prompt += self._food_block(area, what, shops)
         prompt += "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (pk["why"] or "없음") + "".join(f"\n- {p}" for p in pk["points"])
         b = self._brief("A")
@@ -736,20 +757,170 @@ class Team:
         self.log("A", "assign", f"초안 맡음: {title}")
         return wid
 
+    # ---------- 증권 일정·공시 정리(v6.96): 전자공시의 일정 공시만 글감으로. 전망·권유는 쓰지 않는다 ----------
+    def _dart_ok(self):
+        d = getattr(self.rt, "dart", None)
+        return bool(d and d.configured())
+
+    def _stock_done(self):
+        """이미 다룬 공시(접수번호)와 '회사 + 갈래'(같은 일을 정정 공시로 또 쓰지 않게)."""
+        nos, pairs = set(), set()
+        for r in self.db.q("SELECT link, triage FROM bl_issues WHERE source='팀' AND link LIKE 'team:stock:%'"):
+            nos.add(r["link"].rsplit(":", 1)[-1])
+            try:
+                t = (json.loads(r["triage"] or "{}") or {}).get("stock") or {}
+            except ValueError:
+                t = {}
+            if t.get("corp"):
+                pairs.add((t["corp"], t.get("kind")))
+        return nos, pairs
+
+    def stock_pool(self):
+        """조사팀이 보는 일정 공시(새것부터, 아직 안 다룬 것). 회사 + 갈래가 같으면 가장 새 공시 하나만."""
+        if not self._dart_ok():
+            return []
+        nos, pairs = self._stock_done()
+        out, seen = [], set()
+        for x in self.rt.dart.schedule():
+            k = (x["corp"], x["kind"])
+            if x["rcept_no"] in nos or k in pairs or k in seen:
+                continue
+            seen.add(k)
+            out.append(x)
+        return out[:self.STOCK_LIST]
+
+    def _dart_page(self, url):
+        """출처가 전자공시 보기 주소면 받아 둔 원문 글자를 준다(검수의 숫자 대조용). 보기 화면은 틀이라 그냥 열면 글자가 없다."""
+        m = re.search(r"dart\.fss\.or\.kr/.*[?&]rcpNo=(\d{14})", str(url or ""))
+        if not m:
+            return None
+        r = self.db.one("SELECT text FROM tm_dart WHERE rcept_no=?", (m.group(1),))
+        if r:
+            return r["text"]
+        txt = self.rt.dart.document(m.group(1)) if self._dart_ok() else ""
+        if txt:
+            self.db.x("INSERT OR REPLACE INTO tm_dart(rcept_no,corp,report,text,at) VALUES(?,?,?,?,?)", (m.group(1), "", "", txt, _iso()))
+        return txt or None
+
+    def research_stock(self, need):
+        if need <= 0:
+            return {"picked": 0}
+        if str(self.db.get_setting("team_stock_wait") or "") > _iso():
+            return {"picked": 0}
+        if not self._dart_ok():
+            if self._once("nodart", _now().strftime("%Y-%m-%d")):
+                self.log("S", "note", "전자공시(DART) 인증키가 없어 증권 글감을 보지 못함. 가계부 › 설정에서 키를 넣으면 다음 확인 때부터 봅니다")
+            return {"picked": 0}
+        cands = self.stock_pool()
+        if not cands:
+            self.db.set_setting("team_stock_wait", _iso(_now() + timedelta(hours=self.STOCK_WAIT_H)))
+            note = getattr(self.rt.dart, "snote", None) or {}
+            self.log("C", "work", ("전자공시를 받지 못함: " + str(note.get("error"))[:120]) if note.get("ok") is False else f"새 일정 공시가 없음. {self.STOCK_WAIT_H}시간 뒤에 다시 봅니다")
+            return {"picked": 0}
+        lst = "\n".join(f"- no {i} | {x['corp']}{'(비상장)' if not x['code'] else ''} | {x['label']} | {x['report']} | {x['date'][4:6]}-{x['date'][6:8]}" for i, x in enumerate(cands, 1))
+        extra = self._brief("C")
+        try:
+            data = self._llm("C", SYS_C, f"오늘 날짜 {_now():%Y-%m-%d}. 아래는 전자공시(DART)에 최근 올라온 '일정이 있는 공시'다. 이 가운데 {need}건을 골라 '공시 내용과 일정을 정리하는 글' 글감으로 낸다. "
+                             "이 블로그의 증권 글은 투자 권유가 아니다. 무엇이 공시됐는지, 날짜(기준일·지급일·청약일·주주총회일·발표일), 주주나 청약하려는 사람이 확인할 일을 정리한다. "
+                             "주가 전망, 사라·팔라는 말, 목표 주가, '수혜주' 같은 말은 제목·키워드·메모 어디에도 쓰지 않는다.\n"
+                             "고르는 기준: 이름이 널리 알려지고 주주가 많은 회사, 일반 투자자가 청약하는 공모주, 배당·실적 발표처럼 많은 사람이 날짜를 검색하는 공시를 먼저. "
+                             "잘 알려지지 않은 회사, 정정 공시뿐인 것, 글로 쓸 내용이 없는 것은 고르지 않는다. 고를 만한 것이 모자라면 적게 고른다. 숫자와 날짜는 지어내지 않는다(작성팀이 공시 원문에서 확인한다).\n"
+                             f"{lst}\n\n최근에 이미 쓴 글(같은 회사의 같은 일은 고르지 않는다):\n" + ("\n".join(f"- {p['title']}" for p in self._recent()) or "- 없음") + "\n\n"
+                             + (extra + "\n\n" if extra else "") +
+                             '답 형식: {"say":"편집부에 한두 문장으로 보고","picks":[{"no":번호,"keyword":"사람들이 검색창에 칠 말(회사 이름 + 무엇, 짧게)","title":"글 제목(회사 이름 + 무엇 + 정리, 짧게)",'
+                             '"why":"고른 이유 한 문장","points":["글에 꼭 들어가야 할 날짜·항목","독자가 궁금해할 것","원문에서 확인이 필요한 것"]}]}',
+                             f"일정 공시 {len(cands)}건 가운데 {need}건 고르기")
+        except Off as e:
+            self.log("S", "note", f"조사팀을 부르지 못해 증권 글감을 고르지 못함({e})")
+            return {"picked": 0}
+        if data.get("say"):
+            self.say("C", str(data["say"])[:400])
+        clean = lambda v, n: re.sub(r"\s+", " ", str(v or "")).strip()[:n]      # noqa: E731
+        n, used = 0, set()
+        for x in (data.get("picks") or []):
+            if n >= need or not isinstance(x, dict):
+                continue
+            try:
+                it = cands[int(x.get("no")) - 1]
+            except (TypeError, ValueError, IndexError):
+                continue
+            if int(x.get("no")) < 1 or it["rcept_no"] in used:
+                continue
+            used.add(it["rcept_no"])
+            base = f"{it['corp']} {it['label']}"
+            kw, title = clean(x.get("keyword"), 40), clean(x.get("title"), 80)
+            if it["corp"] not in kw or self.STOCK_BAN.search(kw):           # 회사 이름이 빠졌거나 전망·권유 말이 들어간 키워드·제목은 쓰지 않는다
+                kw = base
+            if it["corp"] not in title or self.STOCK_BAN.search(title):
+                title = f"{base} 공시 정리"
+            ok = lambda v: bool(v) and not self.STOCK_BAN.search(v)      # noqa: E731
+            if self.assign_stock({"it": it, "keyword": kw, "title": title, "why": clean(x.get("why"), 200) if ok(clean(x.get("why"), 200)) else "",
+                                  "points": [q for q in (clean(v, 160) for v in (x.get("points") or []) if isinstance(v, str)) if ok(q)][:6]}):
+                n += 1
+        if not n:
+            self.db.set_setting("team_stock_wait", _iso(_now() + timedelta(hours=self.STOCK_WAIT_H)))
+            self.log("C", "work", f"증권 글감을 고르지 못함. {self.STOCK_WAIT_H}시간 뒤에 다시 봅니다")
+        return {"picked": n}
+
+    def assign_stock(self, pk):
+        """일정 공시 하나를 팀 전용 글감 줄로 만들고 작성팀에 글 요청을 낸다. 공시 원문을 받아 요청문에 싣고(사실의 근거), 검수의 숫자 대조에도 쓴다.
+        전망·권유를 쓰지 않는 글이고, 검수를 통과해도 자동으로 내보내지 않는다(결재)."""
+        it, kw, title = pk["it"], pk["keyword"], pk["title"]
+        twin = self._dup(kw, title)
+        if twin:
+            self.log("C", "note", f"같은 주제의 글이 이미 있어 넘어감: {title}")
+            return None
+        doc = self.rt.dart.document(it["rcept_no"])
+        if len(doc) < 80:                           # 원문 없이 쓰면 숫자를 확인할 길이 없다
+            self.log("C", "note", f"공시 원문을 받지 못해 넘어감: {it['corp']} {it['report']}")
+            return None
+        self.db.x("INSERT OR REPLACE INTO tm_dart(rcept_no,corp,report,text,at) VALUES(?,?,?,?,?)", (it["rcept_no"], it["corp"], it["report"], doc, _iso()))
+        head = f"[증권 일정·공시] {it['corp']} · {it['label']} · {it['report']} · 접수 {it['date'][:4]}-{it['date'][4:6]}-{it['date'][6:8]}"
+        cid = self.db.x("""INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,pub_at,fetched,status,reason,category,angle,keyword,title_s,score,triage)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        ("팀", title, f"team:stock:{it['rcept_no']}", head, "", "[]", f"team:stock:{it['rcept_no']}", None, _iso(), "drafting", "블로그(팀) 증권 공시 글감", "finance", "일정·적용일",
+                         kw, title, 70, json.dumps({"stock": {"rcept_no": it["rcept_no"], "corp": it["corp"], "code": it["code"], "kind": it["kind"], "url": it["url"]}}, ensure_ascii=False)))
+        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="일정·적용일", title=title, context=head)
+        prompt += self._stock_block(it, doc)
+        prompt += "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (pk["why"] or "없음") + "".join(f"\n- {p}" for p in pk["points"])
+        b = self._brief("A")
+        aid = self.blog._ask("article", prompt + ("\n\n" + b if b else ""), cid, {"team": 1})
+        wid = self.db.x("INSERT INTO tm_work(issue_id,ask_id,stage,title,why,points,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                        (cid, aid, "draft", title, pk["why"], json.dumps(pk["points"], ensure_ascii=False), _iso(), _iso()))
+        self.log("C", "pick", f"증권 공시 글감 제안: {title}", detail={"why": pk["why"], "points": pk["points"], "report": it["report"], "url": it["url"]})
+        self.log("A", "assign", f"초안 맡음: {title}")
+        return wid
+
+    def _stock_block(self, it, doc):
+        return ("\n\n■ 증권 일정·공시 정리 글(블로그(팀) 글. 이 줄들이 위의 다른 지시보다 먼저다)\n"
+                "- 이 글은 공시 한 건의 내용과 일정을 정리하는 글이다. 투자 권유가 아니다.\n"
+                f"- 첫 구역 첫 줄에 이 문장을 그대로 넣는다: {self.STOCK_NOTE}\n"
+                "- 쓰는 것: 무엇이 공시됐는지, 날짜(기준일·지급일·청약일·주주총회일·발표일 등 원문에 있는 것), 금액·비율(원문에 있는 것), 주주나 청약하려는 사람이 날짜별로 확인할 일, 일반 절차(공식 출처로 확인한 것만).\n"
+                "- 쓰지 않는 것: 주가 전망, 사라·팔라는 말, 목표 주가, '저평가·수혜주·급등' 같은 말, 수익을 기대하게 하는 표현, 지금 주가·시가총액 같은 바뀌는 숫자, 다른 종목과의 우열.\n"
+                "- 숫자와 날짜는 아래 공시 원문에 있는 것만 쓴다. 원문에 없는 것은 쓰지 않거나 '확인 필요'라고 적는다. 계산해서 만든 숫자를 넣지 않는다.\n"
+                f"- research.facts 의 source_url 은 이 공시 주소를 쓴다: {it['url']} (source_name: 금융감독원 전자공시). 절차 설명에 다른 공식 출처를 썼으면 그 주소도 사실마다 적는다.\n"
+                "- 삽화 설명에는 회사 로고·상표·제품을 넣지 않는다(달력, 서류, 동전 같은 사물로).\n"
+                f"\n■ 공시 원문(전자공시에서 받은 글자, 앞부분 {self.STOCK_DOC}자. 표의 칸은 ' | '로 이어져 있다)\n{doc[:self.STOCK_DOC]}")
+
+    def _today_kind(self, part):
+        return self.db.one("SELECT COUNT(*) AS n FROM tm_work w JOIN bl_issues i ON i.id=w.issue_id WHERE w.created LIKE ? AND i.link LIKE ?", (_now().strftime("%Y-%m-%d") + "%", self.KIND_LINK[part]))["n"]
+
     def research(self):
         c = self.cfg()
         need = int(c["daily"]) - self._today_works()
-        if c["topic"] == "food":
-            return self.research_food(need)
+        parts = self.TOPIC_PARTS.get(c["topic"]) or ("news",)
         got = 0
-        if c["topic"] == "both" and need > 0:       # 반반: 오늘 맡긴 글 가운데 맛집이 절반이 안 되면 맛집부터
-            food = self.db.one("SELECT COUNT(*) AS n FROM tm_work w JOIN bl_issues i ON i.id=w.issue_id WHERE w.created LIKE ? AND i.link LIKE 'team:compare:%'", (_now().strftime("%Y-%m-%d") + "%",))["n"]
-            want = max(0, (int(c["daily"]) + 1) // 2 - food)
-            if want:
-                got = self.research_food(min(want, need))["picked"]
-                need -= got
-                if need <= 0:
-                    return {"picked": got}
+        for part in parts[:-1]:                     # 고루: 오늘 맡긴 글 가운데 이 분야가 제 몫(하루 몫 ÷ 분야 수, 올림)이 안 되면 이 분야부터
+            want = min(need, max(0, -(-int(c["daily"]) // len(parts)) - self._today_kind(part)))
+            if want > 0:
+                n = (self.research_food if part == "food" else self.research_stock)(want)["picked"]
+                got, need = got + n, need - n
+        if parts[-1] == "food":
+            return {"picked": got + self.research_food(need)["picked"]}
+        if parts[-1] == "stock":
+            return {"picked": got + self.research_stock(need)["picked"]}
+        if got and need <= 0:
+            return {"picked": got}
         cands = self.pool()
         if need <= 0 or not cands:
             if self._once("nocand", _now().strftime("%Y-%m-%d") + ("full" if need <= 0 else "none")):      # 같은 말은 하루 한 번만 적는다
@@ -892,6 +1063,11 @@ class Team:
             extra = ("이 원고는 '비교 정리' 글이다(방문 후기가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 가 본 것처럼 읽히는 표현(먹어 보니·다녀왔다·맛있었다), 맛 순위나 '최고·1등' 단정, "
                      "가게에 대한 나쁜 평가(위생·불친절), 한 사람의 후기를 옮긴 문장. 첫 구역 첫 줄에 '직접 방문한 후기가 아니라 공개된 정보를 모아 견준 글'이라는 고지가 있어야 하고, 확인하지 못한 칸은 '확인 필요'여야 한다."
                      + ("\n\n" + extra if extra else ""))
+        is_stock = str((self.db.one("SELECT link FROM bl_issues WHERE id=?", (p["issue_id"],)) or {"link": ""})["link"] or "").startswith("team:stock:")
+        if is_stock:                               # 증권 일정·공시 글: 투자 권유가 아니라는 기준을 검수팀도 본다
+            extra = ("이 원고는 전자공시의 일정 공시를 정리한 글이다(투자 권유가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 주가 전망, 사라·팔라는 말, 목표 주가, "
+                     "'저평가·수혜주·급등' 같은 말, 수익을 기대하게 하는 표현, 확인된 사실에 없는 숫자·날짜. 첫 구역 첫 줄에 '공시 내용을 정리한 것이고 권유가 아니다'라는 고지가 있어야 한다."
+                     + ("\n\n" + extra if extra else ""))
         data = self._llm("B", SYS_B, f"{w['round']}차 원고다. 네 가지를 본다: 회사 규정(rule), 글투(voice), 제목(title), 사실과 출처(facts).\n"
                          "회사 규정:\n" + "\n".join(f"- {r}" for r in RULES[:2]) +
                          f"\n글투 기준(사장 글투):\n{self.blog.voice()[:1500] or '정해진 글투 없음. 쉬운 말, 짧은 문장.'}\n"
@@ -907,6 +1083,13 @@ class Team:
         nvw = (json.loads(p["naver"] or "null") or {}).get("warn") or []
         if nvw:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
             flags.append(f"출처에서 확인되지 않은 숫자: {', '.join(str(x) for x in nvw[:8])}. 출처에 있는 값으로 고치거나 빼 주세요")
+        if is_stock:                               # 코드로도 한 번 더: 쓰지 않는 말, 고지 문장
+            body = self._text(p)
+            bad = sorted({m.group(0) for m in self.STOCK_BAN.finditer(body)})
+            if bad:
+                flags.append(f"증권 글에 쓰지 않는 말: {', '.join(bad[:6])}. 전망·권유로 읽히는 문장을 빼 주세요")
+            if "권유가 아닙니다" not in body:
+                flags.append(f"첫 구역 첫 줄에 고지 문장이 없습니다: {self.STOCK_NOTE}")
         ok = bool(data.get("pass")) and all(checks.values()) and not flags
         hist = json.loads(w["comments"] or "[]") + [{"round": w["round"], "at": _iso(), "pass": ok, "summary": str(data.get("summary") or "")[:200], "items": com, "auto": flags}]
         self._set(w, checks=json.dumps(checks), comments=json.dumps(hist, ensure_ascii=False))
@@ -916,10 +1099,11 @@ class Team:
                 self.db.x("INSERT INTO tm_notes(team,text,src,at) VALUES(?,?,?,?)", ("B", note[:200], f"원고 #{p['id']} 검수", _iso()))
             except Exception:
                 pass
-        if ok and not self.blog._auto_ok(p):
+        if ok and (is_stock or not self.blog._auto_ok(p)):
             # 검수는 통과했지만 기존 블로그의 자동 승인 조건(같은 주제 글, 채점 기준, 내 자료)에 걸린 글: 자동으로 내보내지 않고 사장이 본다
             self._set(w, stage="rejected")
             did = self.doc("reject", p["title"], "B", {"post": p["id"], "hold": 1, "why": ("검수는 통과했습니다. 실제 가게 이름이 나오는 비교 정리 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_cmp else
+                                                                                     "검수는 통과했습니다. 실제 회사 이름과 돈에 관한 내용이 나오는 증권 공시 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_stock else
                                                                                      "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래)."), "items": [], "rounds": w["round"]})
             self.log("B", "reject", "검수 통과, 자동 발행 조건에 걸려 결재에 올림", post=p["id"], doc=did)
             self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그(팀) · 결재", key=f"team:hold:{p['id']}", link="#team/appr")
@@ -1445,7 +1629,7 @@ class Team:
         if tab == "admin":
             keys = {k: (("…" + self._key(k)[-4:]) if self._key(k) else "") for k in ("B", "C")}
             bc = self.blog.cfg()
-            return dict(base, cfg=c, keys=keys, down=self.down(), topics=self.TOPICS, food_stores=len(self.food_stores()), ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
+            return dict(base, cfg=c, keys=keys, down=self.down(), topics=self.TOPICS, parts=list(self.TOPIC_PARTS.get(c["topic"]) or ()), dart=self._dart_ok(), food_stores=len(self.food_stores()), ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
                         today={k: round(self.spent(k), 3) for k in ("B", "C")}, rules=RULES, limits=self.LIMITS,
                         blog={"cap": bc.get("publish_cap"), "naver_cap": bc.get("naver_cap"), "gap": bc.get("gap_min") or bc.get("naver_gap_min")},
                         a_times=str(self.db.get_setting("blog_auto_times") or ""))

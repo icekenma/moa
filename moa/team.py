@@ -15,9 +15,9 @@ from datetime import datetime, timedelta
 from . import blog_prompts as PR
 from .blog import NAVER_MENU, _iso, _now, extract_json
 
-TEAMS = {"A": {"name": "작성팀", "boss": "클로드 팀장", "model": "Claude", "seal": "작", "job": "초안, 삽화, 수달 캐릭터, 발행"},
-         "B": {"name": "검수팀", "boss": "지피티 팀장", "model": "ChatGPT", "seal": "검", "job": "사실 확인, 제목, 통과와 반려 결정"},
-         "C": {"name": "조사팀", "boss": "제미나이 팀장", "model": "Gemini", "seal": "조", "job": "검색 흐름 조사, 주제 제안, 근거 자료"}}
+TEAMS = {"A": {"name": "작성팀", "boss": "클로드 팀장", "model": "Claude", "seal": "클", "job": "초안, 삽화, 수달 캐릭터, 발행"},
+         "B": {"name": "검수팀", "boss": "지피티 팀장", "model": "ChatGPT", "seal": "챗", "job": "사실 확인, 제목, 통과와 반려 결정"},
+         "C": {"name": "조사팀", "boss": "제미나이 팀장", "model": "Gemini", "seal": "제", "job": "검색 흐름 조사, 주제 제안, 근거 자료"}}
 RULES = ["가 보지 않은 곳을 가 본 것처럼 쓰지 않는다.", "남의 사진을 쓰지 않는다.", "발행은 30분 이상 띄우고 하루 한도까지만.",
          "검수팀이 반려한 글은 발행하지 않고 결재에 올린다.", "경비가 하루 한도를 넘으면 그날은 그 팀을 부르지 않는다.", "비밀번호와 연결 키는 팀이 다루지 않는다. 사장이 직접 넣는다."]
 ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "조회방법", "일정·적용일", "대처요령", "변경점 정리"]

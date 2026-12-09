@@ -23,7 +23,7 @@
   });
 
   const T = { v: null, sub: "office", arg: {}, log: { day: "", team: "", fail: 0, q: "" }, days: 30, det: {}, which: "team" };
-  const NAME = { A: "작성팀", B: "검수팀", C: "조사팀", S: "총무", P: "발행", boss: "사장" }, SEAL = { A: "작", B: "검", C: "조", S: "총", P: "발", boss: "나" };
+  const NAME = { A: "작성팀", B: "검수팀", C: "조사팀", S: "총무", P: "발행", boss: "사장" }, SEAL = { A: "클", B: "챗", C: "제", S: "총", P: "발", boss: "나" };
   const hm = (s) => (s ? s.slice(11, 16) : ""), md = (s) => (s ? `${Number(s.slice(5, 7))}월 ${Number(s.slice(8, 10))}일` : "");
   const DOW = ["일", "월", "화", "수", "목", "금", "토"], dow = (s) => DOW[new Date(s + "T12:00:00").getDay()];
   const seal = (k, big) => `<span class="tm-seal k-${k}${big ? " big" : ""}">${SEAL[k] || "?"}</span>`;

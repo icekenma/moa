@@ -44,16 +44,23 @@
   const closed = () => `<section class="tm-card tm-closed"><b>아직 업무를 시작하지 않았어요</b><p>총무에서 "업무 시작"을 누르면 세 팀이 일을 시작합니다. 그전에는 아무 글도 쓰거나 내보내지 않아요.</p><a class="tm-btn main" href="#team/admin">총무로 가기</a></section>`;
 
   // ---------- 사무실 ----------
+  const downCard = (k, dn) => `<section class="tm-card tm-down"><div class="tm-row"><b>${seal(k)} ${NAME[k]}이 일을 못 하고 있어요</b>${pill(hm(dn.at) + "부터", "bad")}</div>
+      <p class="tm-sub"><b>${esc(dn.why)}</b><br>${esc(dn.fix)}</p>
+      <div class="tm-btns">${dn.link ? `<a class="tm-btn" href="${esc(dn.link)}"${dn.link[0] === "#" ? "" : ' target="_blank" rel="noopener"'}>${dn.link[0] === "#" ? "확인하러 가기" : "충전하러 가기"}</a>` : ""}<button type="button" class="tm-btn main" data-act="retry" data-k="${k}">다시 연결</button></div>
+      <p class="tm-meta">그동안 다른 팀은 계속 일합니다. 연결되지 않아도 30분마다 스스로 다시 해 봅니다.</p></section>`;
+
   function office(v) {
+    const why = {}; v.desks.forEach((d) => { why[d.team] = d.down; });
     const work = v.desks.filter((d) => d.busy).length, todo = v.docs.length + (v.report ? 1 : 0) + (v.fails ? 1 : 0);
     const desk = (d) => `<div class="tm-card tm-desk">${seal(d.team, 1)}<div><div class="tm-row"><b>${NAME[d.team]} <i>${esc(v.teams[d.team].boss)}</i></b>${pill(d.state, d.busy ? "k-" + d.team : d.why && d.why !== "업무 중지 중" && d.team !== "A" ? "bad" : "")}</div>
       ${d.work ? `<a class="tm-title" href="#team/draft?id=${d.work.id}">${esc(d.work.title || "")}</a>` : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || { A: "한 시간마다 일감을 확인합니다", B: "원고가 올라오면 바로 봅니다", C: "글감이 모이면 바로 고릅니다" }[d.team])}</span>`}
       <span class="tm-meta">${d.n ? `오늘 ${d.n}건 · 마지막 ${d.last}` : "오늘 한 일이 아직 없어요"} · <a href="#team/log" data-logteam="${d.team}">업무일지</a></span></div></div>`;
     const msg = (m) => m.who === "sys" ? `<p class="tm-line"><span>${hm(m.at)} ${esc(m.text)}</span></p>`
-      : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(매시 20분)" : v.open ? "답하는 중" : "업무 중지"}`).join(" · ")}` : "");
+      : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(매시 20분)" : !v.open ? "업무 중지" : why[k] ? "답하지 못함" : "답하는 중"}`).join(" · ")}` : "");
     return head("오늘의 사무실", "세 팀이 지금 무엇을 하고 있는지 봅니다.",
       pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + pill(`오늘 발행 ${v.pub}편`, "dk") + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
       ${v.open ? "" : closed()}
+      ${v.open ? v.desks.filter((d) => d.down).map((d) => downCard(d.team, d.down)).join("") : ""}
       <section class="tm-card tm-list">${h2("내가 할 일", `${todo}건`)}
         ${v.docs.length ? `<a href="#team/appr"><span><b>결재 ${v.docs.length}건</b><br><span class="tm-meta">${esc(v.docs[0].title)}${v.docs.length > 1 ? ` 외 ${v.docs.length - 1}건` : ""}</span></span><i>›</i></a>` : ""}
         ${v.report ? `<a href="#team/report?day=${v.report}"><span><b>안 읽은 보고 1건</b><br><span class="tm-meta">${md(v.report)} 일일 업무 보고</span></span><i>›</i></a>` : ""}
@@ -152,7 +159,7 @@
       const d = e.detail || {}, more = d.req || d.why || d.url || d.points;
       return `<div class="tm-ent${e.ok ? "" : " bad"}"><span class="t">${hm(e.at)}</span>${seal(e.team)}<div><div class="tm-row"><b>${esc(e.what)}</b>${pill(e.ok ? "성공" : "실패", e.ok ? "ok" : "bad")}</div>
         <span class="tm-meta">${[e.post ? `원고 #${e.post}` : "", dur(e.ms), e.cost ? usd(e.cost) : "", d.in ? `읽은 글자 ${d.in} · 쓴 글자 ${d.out}` : ""].filter(Boolean).join(" · ") || NAME[e.team]}</span>
-        ${e.ok || !d.why ? "" : `<div class="tm-why"><b>경위서</b><span>원인: ${esc(d.why)}</span><span>조치: ${esc(d.did || "")}</span><span>재발 방지: ${esc(d.fix || "")}</span></div>`}
+        ${e.ok || !d.why ? "" : `<div class="tm-why"><b>경위서</b><span>원인: ${esc(d.why)}</span><span>조치: ${esc(d.did || "")}</span><span>풀려면: ${esc(d.fix || "")}</span>${d.raw ? `<span class="tm-meta">원문: ${esc(d.raw)}</span>` : ""}</div>`}
         ${more && (d.req || d.points || d.url) ? `<details class="tm-det"${T.det["e" + e.id] ? " open" : ""} data-det="e${e.id}"><summary>${d.req ? "보낸 요청과 받은 답" : "자세히"}</summary>
           ${d.req ? `<p class="tm-raw"><b>보낸 요청</b>${esc(d.req)}</p>` : ""}${d.resp ? `<p class="tm-raw"><b>받은 답</b>${esc(d.resp)}</p>` : ""}${d.points ? `<p class="tm-raw"><b>조사 메모</b>${esc([d.why].concat(d.points).join("\n"))}</p>` : ""}${d.url ? `<p class="tm-raw"><b>글 주소</b>${esc(d.url)}</p>` : ""}</details>` : ""}
         ${e.post ? `<a class="tm-meta" href="#team/trail?post=${e.post}">이 글의 이력</a>` : ""}</div></div>`;
@@ -227,6 +234,7 @@
     const num = (k, t, step, unit) => `<div class="tm-set"><label for="tmC_${k}">${t}</label><span><input id="tmC_${k}" data-cfg="${k}" type="number" inputmode="decimal" step="${step}" min="${v.limits[k] ? v.limits[k][0] : 0}" max="${v.limits[k] ? v.limits[k][1] : 1000}" value="${c[k]}">${unit}</span></div>`;
     const txt = (k, t) => `<div class="tm-set"><label for="tmC_${k}">${t}</label><input id="tmC_${k}" data-cfg="${k}" type="text" value="${esc(c[k])}" autocapitalize="off" spellcheck="false"></div>`;
     const key = (k) => `<div class="tm-key"><div class="tm-row"><b>${NAME[k]} 연결 키 <button type="button" class="tm-q" data-act="help" data-k="${k}">도움말</button></b>${pill(v.keys[k] ? (v.ready[k] && v.ready[k] !== "업무 중지 중" ? v.ready[k] : "연결됨 " + v.keys[k]) : "키 없음", v.keys[k] && (!v.ready[k] || v.ready[k] === "업무 중지 중") ? "ok" : "bad")}</div>
+      ${v.down && v.down[k] && v.keys[k] ? `<p class="tm-sub"><b>${esc(v.down[k].why)}</b><br>${esc(v.down[k].fix)} <button type="button" class="tm-a" data-act="retry" data-k="${k}">다시 연결</button></p>` : ""}
       <form class="tm-order" data-keyform="${k}"><label class="tm-hide" for="tmKey${k}">${NAME[k]} 연결 키</label><input id="tmKey${k}" type="password" autocomplete="off" placeholder="${k === "B" ? "OpenAI 키를 붙여 넣기" : "Gemini 키를 붙여 넣기"}"><button type="submit">저장</button></form>
       <span class="tm-meta">오늘 ${usd(v.today[k])} · 이번 달 ${usd(v.spent[k])}${v.keys[k] ? ` · <button type="button" class="tm-a" data-act="keydel" data-k="${k}">키 지우기</button>` : ""}</span></div>`;
     return head("총무", "업무 시작과 중지, 근무 시간, 경비, 연결, 규정을 관리합니다.", "", "총무") + `<div class="tm-body">
@@ -361,6 +369,10 @@
       } else if (d.act === "hold") { if (confirm("이 글의 발행을 멈출까요?")) await post("hold", { id: Number(d.id) }, "발행을 멈췄어요");
       } else if (d.act === "rate") { const i = $("#tmRate" + d.k); await post("rate", { team: d.k, good: d.good === "1", text: i ? i.value : "" }, "평가를 남겼어요");
       } else if (d.act === "note") { await post("note_set", { id: Number(d.id), pin: d.pin == null ? null : d.pin === "1", off: d.off == null ? null : d.off === "1" });
+      } else if (d.act === "retry") {
+        b.textContent = "연결해 보는 중";
+        const r = await post("retry", { team: d.k });
+        toast(r.retry && r.retry.ok ? `${NAME[d.k]} 다시 연결됐어요` : `아직 안 돼요: ${(r.retry && r.retry.why) || "다시 해 주세요"}`);
       } else if (d.act === "keydel") { if (confirm("연결 키를 지울까요?")) await post("key", { team: d.k, key: "" }, "키를 지웠어요"); }
     } finally { if (b.isConnected) b.disabled = false; }
   }

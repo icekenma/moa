@@ -2007,7 +2007,7 @@ def create_app(rt, updater=None):
               "pass": lambda: t.pass_by_boss(b.get("id")), "hold": lambda: t.hold(b.get("id")), "rate": lambda: t.rate(b.get("team"), b.get("good"), b.get("text")),
               "note": lambda: t.note_add("S", b.get("text"), "사장이 직접 적음"), "note_set": lambda: t.note_set(b.get("id"), b.get("pin"), b.get("off")),
               "trail": lambda: t.trail(b.get("id")), "reply": lambda: t.reply(b.get("text"), b.get("msg"), b.get("meet")),
-              "meet": lambda: {"id": t.meeting("adhoc", b.get("topic"))}}.get(act)
+              "meet": lambda: {"id": t.meeting("adhoc", b.get("topic"))}, "retry": lambda: t.retry(b.get("team"))}.get(act)
         if not fn:
             return jsonify({"error": "없는 동작이에요"}), 404
         return _blog(fn)

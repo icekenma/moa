@@ -26,6 +26,35 @@ POOL_H = 48             # 조사팀이 보는 글감: 최근 이만큼 사이에
 CHECKS = [("rule", "회사 규정"), ("voice", "글투"), ("title", "제목"), ("facts", "사실과 출처")]
 STAGES = {"draft": "작성 중", "review": "검수 중", "rewrite": "고쳐 쓰는 중", "passed": "발행 대기", "published": "발행됨", "rejected": "반려, 결재 올림", "dropped": "버림"}
 
+ALWAYS = "편집부는 쉬는 시간 없이 늘 일하고 있다. 출근·퇴근·참석 같은 말은 쓰지 않는다."
+BILL = {"B": "https://platform.openai.com/settings/organization/billing", "C": "https://aistudio.google.com/usage"}
+VENDOR = {"B": "OpenAI", "C": "구글"}
+
+
+def plain(team, err):
+    """연결 오류를 사장이 읽을 말로 바꾼다: (무슨 일, 어떻게 풀지, 갈 곳). 상대 회사가 보낸 영어 문장과 주소는 화면에 내지 않는다(업무일지 원문에만)."""
+    t = str(err)
+    m = re.search(r"연결 오류 (\d{3})", t)
+    code, low, v = (int(m.group(1)) if m else 0), t.lower(), VENDOR.get(team, "")
+    if team == "C" and code == 429:                 # 구글은 무료 등급 한도도 429로 온다(충전 문제라고 단정하지 않는다)
+        return "구글 사용 한도에 닿음(오류 429)", "무료 등급의 분당·하루 한도일 수 있습니다. 잠시 뒤 스스로 다시 합니다", BILL["C"]
+    if code in (402, 429) and re.search(r"credit|quota|billing|balance|insufficient|exceeded your current", low):
+        return f"{v} 충전 잔액이 없음(오류 {code})", f"{v} 결제 화면에서 충전한 뒤 '다시 연결'을 누르면 바로 이어서 합니다", BILL.get(team, "")
+    if code == 429:
+        return f"{v}에 요청이 몰려 잠시 막힘(오류 429)", "잠시 뒤 스스로 다시 합니다", ""
+    if code in (401, 403):
+        return f"연결 키가 맞지 않거나 권한이 없음(오류 {code})", "총무 › 연결에서 키를 다시 넣어 주세요", "#team/admin"
+    if code == 404 or (code == 400 and "model" in low):
+        return f"모델 이름이 맞지 않음(오류 {code})", "모델 이름을 알려 주시면 고칩니다", "#team/admin"
+    if code >= 500:
+        return f"{v} 서버에 문제가 있음(오류 {code})", "잠시 뒤 스스로 다시 합니다", ""
+    if code:
+        return f"{v}가 요청을 받지 않음(오류 {code})", "업무일지의 경위서를 확인해 주세요", "#team/log"
+    if t.startswith("연결 오류"):
+        return f"{v}에서 답이 오지 않음", "노트북의 인터넷 연결을 확인해 주세요. 잠시 뒤 스스로 다시 합니다", ""
+    return t[:120], "잠시 뒤 스스로 다시 합니다", ""
+
+
 SYS_C = ("너는 한국어 생활 정보 블로그 편집부의 조사팀장이다. 검색하는 사람이 지금 궁금해할 주제를 고르고 근거를 든다. "
          "모르는 숫자·날짜는 지어내지 말고 '확인 필요'라고 적는다. 반드시 JSON 한 덩어리로만 답한다.")
 SYS_B = ("너는 한국어 생활 정보 블로그 편집부의 검수팀장이다. 작성팀 원고를 독자 눈으로 엄격하게 본다. 칭찬하지 말고 고칠 점만 짧게 적는다. "
@@ -83,6 +112,29 @@ class Team:
         db.x("UPDATE bl_issues SET status='rejected', reason='블로그(팀) 글감(쓰지 않음)' WHERE source='팀' AND status IN ('accepted','new','skipped')")
         if not any(r["name"] == "origin" for r in db.q("PRAGMA table_info(bl_posts)")):      # 글이 어느 쪽에서 나왔나: solo(기존 블로그) / team(블로그(팀))
             db.x("ALTER TABLE bl_posts ADD COLUMN origin TEXT NOT NULL DEFAULT 'solo'")
+        self._tidy_errors()
+
+    def _tidy_errors(self):
+        """v6.77 이전에 남은 영어 오류 문장을 읽을 말로 바꾸고(원문은 업무일지에 남긴다), 마지막 호출이 연결 실패였던 팀은 '일을 못 하는 중'으로 표시한다."""
+        name = {v["name"]: k for k, v in TEAMS.items()}
+        for m in self.db.q("SELECT id, text FROM tm_msgs WHERE who='S' AND text LIKE '%지금 부를 수 없습니다(연결 오류%'"):
+            k = name.get(m["text"].split("을 지금")[0])
+            if k:
+                why, fix, _ = plain(k, m["text"][m["text"].index("(") + 1:])
+                self.db.x("UPDATE tm_msgs SET text=? WHERE id=?", (f"{TEAMS[k]['name']}이 지금 답하지 못합니다. {why}. {fix}.", m["id"]))
+        for e in self.db.q("SELECT id, team, detail FROM tm_events WHERE kind='fail' AND detail LIKE '%연결 오류%' AND detail NOT LIKE '%\"raw\"%'"):
+            det = json.loads(e["detail"] or "{}")
+            if str(det.get("why") or "").startswith("연결 오류"):
+                det["raw"] = det["why"]
+                det["why"], det["fix"], _ = plain(e["team"], det["raw"])
+                self.db.x("UPDATE tm_events SET detail=? WHERE id=?", (json.dumps(det, ensure_ascii=False), e["id"]))
+        for k in ("B", "C"):
+            last = self.db.one("SELECT at, kind, detail FROM tm_events WHERE team=? AND kind IN ('work','fail') AND detail LIKE '%\"req\"%' ORDER BY id DESC", (k,))
+            if last and last["kind"] == "fail" and not self.down(k):
+                det = json.loads(last["detail"] or "{}")
+                if det.get("raw"):
+                    why, fix, link = plain(k, det["raw"])
+                    self._down_set(k, {"why": why, "fix": fix, "link": link, "at": last["at"]})
 
     # ---------- 설정 ----------
     def cfg(self):
@@ -128,6 +180,7 @@ class Team:
             k.pop(team, None)
         self.db.set_setting("team_keys", k)
         self._wait.pop(team, None)
+        self._down_set(team)
         self.log("S", "admin", f"{TEAMS[team]['name']} 연결 키를 {'넣음' if key else '지움'}")
         return self.view("admin")
 
@@ -245,6 +298,35 @@ class Team:
         return "\n\n".join(out)
 
     # ---------- 팀 부르기(B·C) ----------
+    def down(self, team=None):
+        """지금 일을 못 하는 팀과 이유(연결 문제일 때만). 다시 성공하거나 키를 바꾸면 지워진다."""
+        d = dict(self.db.get_setting("team_down") or {})
+        return d.get(team) if team else d
+
+    def _down_set(self, team, info=None):
+        d = self.down()
+        if info:
+            d[team] = info
+        elif team in d:
+            d.pop(team)
+        else:
+            return
+        self.db.set_setting("team_down", d)
+
+    def retry(self, team):
+        """'다시 연결': 쉬는 시간을 건너뛰고 아주 짧게 한 번 불러 본다(이것도 경비 확인을 거친다)."""
+        if team not in ("B", "C"):
+            raise ValueError("검수팀·조사팀만 다시 연결할 수 있어요")
+        was = self.down(team)
+        self._wait.pop(team, None)
+        try:
+            self._llm(team, "반드시 JSON 한 덩어리로만 답한다.", '연결 확인이다. {"say":"확인"} 이라고만 답한다.', "연결 확인")
+        except Off as e:
+            return dict(self.view("office"), retry={"ok": False, "why": str(e)})
+        if was:
+            self.say("S", f"{TEAMS[team]['name']}이 다시 연결됐습니다. 밀린 일을 이어서 합니다.")
+        return dict(self.view("office"), retry={"ok": True})
+
     def spent(self, team=None, month=False):
         """경비 합계(달러). team이 없으면 세 팀 모두. 장부는 tm_events 한 곳이고 화면에서 지우거나 고칠 수 없다."""
         key = _now().strftime("%Y-%m" if month else "%Y-%m-%d")
@@ -352,13 +434,15 @@ class Team:
                 text, tin, tout = self.call[team](self._key(team), c[lo + "_model"], system, user)
             except Exception as e:
                 billed = bool(getattr(e, "maybe_billed", False))
+                why, fix, link = plain(team, e)
                 self._wait[team] = time.time() + self.RETRY_MIN * 60
+                self._down_set(team, {"why": why, "fix": fix, "link": link, "at": _iso()})
                 self.log(team, "fail", what, post=post, ms=(time.time() - t0) * 1000, ok=False, cost=worst if billed else 0.0,
-                         detail={"call": 1, "req": user[:3000], "why": str(e)[:300], "did": f"{self.RETRY_MIN}분 쉬었다가 다시 합니다", "fix": "총무의 연결 상태와 모델 이름을 확인",
+                         detail={"call": 1, "req": user[:3000], "why": why, "raw": str(e)[:300], "did": f"{self.RETRY_MIN}분 쉬었다가 다시 합니다", "fix": fix,
                                  "assumed": "답을 받지 못해 청구됐을 수 있어 최악 비용으로 적음" if billed else ""})
-                self.blog.notify(f"{TEAMS[team]['name']}이 일을 못 했어요: {str(e)[:80]}", "블로그(팀) · 업무 실패", key=f"team:fail:{team}:{_now():%Y-%m-%d}", link="#team/log")
+                self.blog.notify(f"{TEAMS[team]['name']}이 일을 못 하고 있어요: {why}", "블로그(팀) · 업무 실패", key=f"team:fail:{team}:{_now():%Y-%m-%d}", link="#team/office")
                 self._warn()
-                raise Off(str(e))
+                raise Off(why)
             assumed = ""
             if tin <= 0 and tout <= 0:              # 사용량이 안 왔다 → 0원으로 적지 않고 글자 수로 넉넉히 어림한다
                 tin, tout, assumed = len(system) + len(user), max(1, len(text)), "사용량이 오지 않아 글자 수로 어림함"
@@ -376,6 +460,7 @@ class Team:
                 raise Off(f"답을 읽지 못함: {str(e)[:120]}")
             self.log(team, "work", what, post=post, ms=(time.time() - t0) * 1000, cost=cost,
                      detail={"call": 1, "req": user[:6000], "resp": text[:6000], "in": tin, "out": tout, "assumed": assumed})
+            self._down_set(team)
             self._warn()
             return data
 
@@ -766,7 +851,7 @@ class Team:
         for k, sys_ in (("C", SYS_C), ("B", SYS_B)):
             try:
                 said = "\n".join(f"{TEAMS[t['team']]['name']}: {t['text']}" for t in talks)
-                d = self._llm(k, sys_, f"{head}지금까지 나온 말:\n{said}\n\n{self._brief(k)}\n\n맡은 일({TEAMS[k]['job']})의 눈으로 말한다. 숫자를 근거로 무엇을 바꿀지 말하고, 근거 없는 추측은 추측이라고 밝힌다. "
+                d = self._llm(k, sys_, f"{head}지금까지 나온 말:\n{said}\n\n{self._brief(k)}\n\n맡은 일({TEAMS[k]['job']})의 눈으로 말한다. {ALWAYS} 숫자를 근거로 무엇을 바꿀지 말하고, 근거 없는 추측은 추측이라고 밝힌다. "
                               f"앞사람 말에 동의하지 않으면 반론한다. 글이 아직 적어 숫자가 모자라면 그렇다고 말한다.\n{fmt}", "임시 회의 발언" if kind == "adhoc" else "주간 회의 발언")
                 talks.append({"team": k, "text": str(d.get("say") or "")[:500]})
                 pr = d.get("proposal")
@@ -815,13 +900,16 @@ class Team:
                         self._orders(k)
                     continue
                 try:
-                    d = self._llm(k, sys_, f"사장이 사내 메신저에 이렇게 말했다: 「{text}」\n{state}\n\n{self._brief(k)}\n\n{TEAMS[k]['boss']}으로서 두 문장 안으로 답한다. "
+                    d = self._llm(k, sys_, f"사장이 사내 메신저에 이렇게 말했다: 「{text}」\n{state}\n\n{self._brief(k)}\n\n{TEAMS[k]['boss']}으로서 두 문장 안으로 답한다. 첫 문장은 사장이 방금 한 말에 대한 답이다(앞선 지시는 참고만 한다). {ALWAYS} "
                                   f"맡은 일({TEAMS[k]['job']}) 안에서 무엇을 어떻게 하겠다고 구체적으로 말한다. 할 수 없는 일은 할 수 없다고 말한다. 없는 사실을 지어내지 않는다.\n"
                                   '답 형식: {"say":"..."}', "사장 말에 답함")
                     if str(d.get("say") or "").strip():
                         self.say(k, str(d["say"]).strip()[:400])
                 except Off as e:
-                    self.say("S", f"{TEAMS[k]['name']}을 지금 부를 수 없습니다({e}).")
+                    dn = self.down(k)
+                    line = f"{TEAMS[k]['name']}이 지금 답하지 못합니다. {dn['why']}. {dn['fix']}." if dn else f"{TEAMS[k]['name']}이 지금 답하지 못합니다({e})."
+                    if not self.db.one("SELECT 1 AS x FROM tm_msgs WHERE who='S' AND text=? AND at LIKE ?", (line, _now().strftime("%Y-%m-%d") + "%")):
+                        self.say("S", line)             # 같은 말은 하루에 한 번만
         except Exception as e:
             self.db.log("system", "error", f"블로그(팀) 답하기 오류: {e}", _iso())
 
@@ -943,7 +1031,8 @@ class Team:
         why = self.ready(k)
         state = ("부를 수 없음" if why and k != "A" and why != "업무 중지 중" else "업무 중지" if why else
                  {"A": "초안 쓰는 중", "B": "검수 중", "C": "조사 중"}[k] if cur else "대기 중")
-        return {"team": k, "state": state, "why": why, "busy": bool(cur) and not why, "work": dict(cur) if cur else None,
+        dn = self.down(k) if k != "A" and why and why != "업무 중지 중" else None
+        return {"team": k, "state": state, "why": (dn or {}).get("why") or why, "down": dn, "busy": bool(cur) and not why, "work": dict(cur) if cur else None,
                 "first": _hm(ev[0]["at"]) if ev else "", "last": _hm(ev[-1]["at"]) if ev else "", "n": len(ev), "last_what": ev[-1]["what"] if ev else ""}
 
     def _work_row(self, w):
@@ -1040,7 +1129,7 @@ class Team:
         if tab == "admin":
             keys = {k: (("…" + self._key(k)[-4:]) if self._key(k) else "") for k in ("B", "C")}
             bc = self.blog.cfg()
-            return dict(base, cfg=c, keys=keys, ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
+            return dict(base, cfg=c, keys=keys, down=self.down(), ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
                         today={k: round(self.spent(k), 3) for k in ("B", "C")}, rules=RULES, limits=self.LIMITS,
                         blog={"cap": bc.get("publish_cap"), "naver_cap": bc.get("naver_cap"), "gap": bc.get("gap_min") or bc.get("naver_gap_min")},
                         a_times=str(self.db.get_setting("blog_auto_times") or ""))

@@ -350,3 +350,47 @@ def test_every_api_call_goes_through_the_guard():
     src = inspect.getsource(T)
     assert len(_re.findall(r"self\.call\[", src)) == 1 and "self.call[team](" in inspect.getsource(T.Team._llm)
     assert len(_re.findall(r"self\._openai\(|self\._gemini\(", src)) == 0
+
+
+def test_connection_trouble_is_said_plainly_and_retry_recovers(env):
+    """연결 오류(v6.77): 상대 회사의 영어 문장·주소를 메신저에 내지 않고, 무슨 일인지와 푸는 법을 말하고, '다시 연결'로 바로 되살린다."""
+    from moa.team import plain
+    rt, _ = env
+    t = ready(rt)
+    raw = "연결 오류 429: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/."
+    why, fix, link = plain("B", raw)
+    assert "충전 잔액" in why and "429" in why and "다시 연결" in fix and link.startswith("https://platform.openai.com/") and "credits" not in why + fix
+    assert "키" in plain("C", "연결 오류 401: API key not valid")[0] and "사용 한도" in plain("C", "연결 오류 429: Resource has been exhausted (e.g. check quota).")[0] and "몰려" in plain("B", "연결 오류 429: Rate limit reached")[0]
+    assert "답이 오지 않음" in plain("C", "연결 오류: timed out")[0] and "서버" in plain("B", "연결 오류 503: overloaded")[0]
+
+    def no_credit(*a):
+        raise RuntimeError(raw)
+    t.call["B"] = no_credit
+    t.order("검수팀 지금 되나요?")
+    t._wait.clear()
+    t.order("검수팀 다시 묻습니다")
+    said = [m["text"] for m in rt.db.q("SELECT text FROM tm_msgs WHERE who='S'")]
+    assert len([x for x in said if "답하지 못합니다" in x]) == 1                      # 같은 말은 하루에 한 번
+    assert all("credits" not in x and "http" not in x for x in said) and any("충전 잔액" in x for x in said)
+    e = rt.db.one("SELECT * FROM tm_events WHERE team='B' AND kind='fail' ORDER BY id DESC")
+    det = json.loads(e["detail"])
+    assert det["raw"].startswith("연결 오류 429") and "충전" in det["why"] and e["cost"] == 0        # 원문은 업무일지에만
+    v = t.view("office")
+    b = [d for d in v["desks"] if d["team"] == "B"][0]
+    assert b["down"]["link"].startswith("https://platform.openai.com/") and "충전" in b["why"] and t.view("admin")["down"]["B"]
+    # 아직 충전 전: 다시 연결해도 안 된다(쉬는 시간은 건너뛴다)
+    r = t.retry("B")
+    assert r["retry"]["ok"] is False and "충전" in r["retry"]["why"]
+    # 충전 뒤: 다시 연결하면 바로 풀린다
+    t.call["B"] = fake({"say": "확인"})
+    r = t.retry("B")
+    assert r["retry"]["ok"] is True and t.down("B") is None and t.ready("B") == ""
+    assert any("다시 연결됐습니다" in m["text"] for m in rt.db.q("SELECT text FROM tm_msgs WHERE who='S'"))
+    assert not [d for d in r["desks"] if d["down"]]
+    with pytest.raises(ValueError):
+        t.retry("A")
+    # 예전에 남은 영어 문장도 읽을 말로 바뀐다
+    rt.db.x("INSERT INTO tm_msgs(at,who,text) VALUES(?,?,?)", (v["now"], "S", f"검수팀을 지금 부를 수 없습니다({raw})."))
+    t._tidy_errors()
+    old = rt.db.one("SELECT text FROM tm_msgs ORDER BY id DESC")["text"]
+    assert "credits" not in old and "충전 잔액" in old

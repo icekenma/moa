@@ -121,3 +121,4 @@ html[data-sec="team"] .tabbar .tab{position:relative}
 .tm-cbars{display:flex;align-items:flex-end;gap:4px;height:112px}.tm-cbars>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;font-size:10px;color:var(--ink2)}
 .tm-cbars i{display:block;width:100%;background:var(--tm-deep);border-radius:4px 4px 0 0}.tm-cbars b{font-weight:600;font-size:11px}.tm-cbars span{white-space:nowrap;font-size:9.5px}
 .tm-list>div>b:last-child{flex:none;font-variant-numeric:tabular-nums}
+.tm-down{border:2px solid var(--tm-red)}.tm-down .tm-sub b{color:var(--ink)}

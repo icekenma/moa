@@ -222,7 +222,7 @@
     const c = v.cfg, tm = (k, t) => `<div class="tm-set"><label for="tmC_${k}">${t}</label><input id="tmC_${k}" data-cfg="${k}" type="time" value="${esc(c[k])}"></div>`;
     const num = (k, t, step, unit) => `<div class="tm-set"><label for="tmC_${k}">${t}</label><span><input id="tmC_${k}" data-cfg="${k}" type="number" inputmode="decimal" step="${step}" min="${v.limits[k] ? v.limits[k][0] : 0}" max="${v.limits[k] ? v.limits[k][1] : 1000}" value="${c[k]}">${unit}</span></div>`;
     const txt = (k, t) => `<div class="tm-set"><label for="tmC_${k}">${t}</label><input id="tmC_${k}" data-cfg="${k}" type="text" value="${esc(c[k])}" autocapitalize="off" spellcheck="false"></div>`;
-    const key = (k) => `<div class="tm-key"><div class="tm-row"><b>${NAME[k]} 연결 키</b>${pill(v.keys[k] ? (v.ready[k] && v.ready[k] !== "업무 중지 중" ? v.ready[k] : "연결됨 " + v.keys[k]) : "키 없음", v.keys[k] && (!v.ready[k] || v.ready[k] === "업무 중지 중") ? "ok" : "bad")}</div>
+    const key = (k) => `<div class="tm-key"><div class="tm-row"><b>${NAME[k]} 연결 키 <button type="button" class="tm-q" data-act="help" data-k="${k}">도움말</button></b>${pill(v.keys[k] ? (v.ready[k] && v.ready[k] !== "업무 중지 중" ? v.ready[k] : "연결됨 " + v.keys[k]) : "키 없음", v.keys[k] && (!v.ready[k] || v.ready[k] === "업무 중지 중") ? "ok" : "bad")}</div>
       <form class="tm-order" data-keyform="${k}"><label class="tm-hide" for="tmKey${k}">${NAME[k]} 연결 키</label><input id="tmKey${k}" type="password" autocomplete="off" placeholder="${k === "B" ? "OpenAI 키를 붙여 넣기" : "Gemini 키를 붙여 넣기"}"><button type="submit">저장</button></form>
       <span class="tm-meta">오늘 ${usd(v.today[k])} · 이번 달 ${usd(v.spent[k])}${v.keys[k] ? ` · <button type="button" class="tm-a" data-act="keydel" data-k="${k}">키 지우기</button>` : ""}</span></div>`;
     return head("총무", "업무 시작과 중지, 근무 시간, 경비, 연결, 규정을 관리합니다.", "", "총무") + `<div class="tm-body">
@@ -234,11 +234,38 @@
       <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}${num("daily", "하루에 맡길 글", 1, "편")}${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
         <div class="tm-set"><span>발행 한도·간격</span><span class="tm-meta">기존 블로그 설정을 따름 <a href="#blog/chan">보기</a></span></div></section>
       <section class="tm-card">${h2("경비", "팀마다")}${num("day_cap", "하루 한도", 0.05, "달러")}${num("month_cap", "한 달 한도", 1, "달러")}<p class="tm-meta">한도를 넘으면 그 팀은 그날(그달) 부르지 않습니다. 작성팀은 Claude 구독 안에서 일해 따로 들지 않습니다.</p></section>
-      <section class="tm-card">${h2("연결", "키는 이 노트북에만 저장")}${key("B")}${txt("b_model", "검수팀 모델")}${num("b_in", "읽기 값(100만 글자당)", 0.05, "달러")}${num("b_out", "쓰기 값(100만 글자당)", 0.05, "달러")}
+      <section class="tm-card">${h2("연결", "키는 이 노트북에만 저장")}
+        <div class="tm-key"><div class="tm-row"><b>작성팀 연결 <button type="button" class="tm-q" data-act="help" data-k="A">도움말</button></b>${pill("예약 작업으로 근무", "ok")}</div><span class="tm-meta">키가 필요 없습니다. Claude 구독 안에서 일합니다.</span></div>
+        ${key("B")}${txt("b_model", "검수팀 모델")}${num("b_in", "읽기 값(100만 글자당)", 0.05, "달러")}${num("b_out", "쓰기 값(100만 글자당)", 0.05, "달러")}
         ${key("C")}${txt("c_model", "조사팀 모델")}${num("c_in", "읽기 값(100만 글자당)", 0.05, "달러")}${num("c_out", "쓰기 값(100만 글자당)", 0.05, "달러")}
         <p class="tm-meta">모델 이름과 값은 각 회사 안내에 맞춰 직접 고칠 수 있습니다. 값은 경비를 어림하는 데만 씁니다. 실제 청구액은 각 회사 화면에서 확인해 주세요.</p></section>
       <section class="tm-card">${h2("회사 규정", "회의나 기안으로 바꿀 수 없음")}${v.rules.map((r, i) => kv(`제${i + 1}조`, esc(r))).join("")}</section></div>`;
   }
+
+  // 연결 도움말(팀마다): 무엇을 하는 팀인지, 키를 어디서 받는지, 돈이 얼마나 드는지, 안 될 때 어디를 보는지
+  const HELP = {
+    A: ["작성팀(클로드 팀장) 연결", `<p><b>하는 일</b> 조사팀이 고른 글감으로 초안을 쓰고, 검수팀 의견을 받아 고쳐 씁니다. 삽화와 수달 캐릭터도 맡습니다.</p>
+      <p><b>연결 방법</b> 따로 할 일이 없습니다. 지금 쓰는 Claude 예약 작업 "우석World 블로그 글 자동 작성"이 그대로 작성팀입니다. 팀 글 요청도 기존 블로그의 "대화창 요청"에 함께 쌓이고, 예약 작업이 다음에 돌 때 씁니다.</p>
+      <p><b>비용</b> Claude 구독에 포함됩니다. 따로 나가는 돈이 없습니다.</p>
+      <p><b>근무 시간</b> 예약 작업이 도는 시각입니다. 바꾸려면 Claude 앱의 예약 작업 설정에서 바꿉니다.</p>
+      <p><b>안 될 때</b></p><ul><li>원고가 계속 "작성 중"이면 예약 작업이 돌았는지 Claude 앱에서 확인합니다.</li><li>노트북이나 Claude 앱이 꺼져 있으면 작성팀은 출근하지 못합니다.</li><li>기존 블로그의 오늘 탭에 대화창 요청이 쌓여 있는지 봅니다.</li></ul>`],
+    B: ["검수팀(지피티 팀장) 연결", `<p><b>하는 일</b> 작성팀 원고를 규정·글투·제목·사실과 출처 네 가지로 보고 통과나 반려를 정합니다. 통과하면 승인 없이 발행 대기열로 갑니다.</p>
+      <p><b>키 받는 방법</b></p><ol><li><a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com</a>에 로그인합니다. ChatGPT와 같은 계정을 써도 됩니다.</li>
+        <li>Billing(결제)에서 카드를 등록하고 5달러쯤 충전합니다. 자동 충전은 꺼 두면 충전한 만큼만 나갑니다.</li>
+        <li>API keys에서 새 키를 만듭니다. 키는 한 번만 보이니 바로 복사합니다.</li><li>이 화면의 "OpenAI 키를 붙여 넣기" 칸에 붙이고 저장을 누릅니다.</li></ol>
+      <p><b>비용</b> ChatGPT 구독료와 별개로, 쓴 만큼 냅니다. 하루 5편이면 한 달 8~15달러쯤으로 어림합니다. 이 화면의 하루·한 달 한도를 넘으면 검수팀을 더 부르지 않습니다.</p>
+      <p><b>모델과 값</b> "검수팀 모델"은 OpenAI 안내에 나오는 모델 이름 그대로 적습니다. "읽기 값·쓰기 값"은 100만 토큰당 달러이고 경비를 어림하는 데만 씁니다. 실제 청구액은 OpenAI 화면에서 확인합니다.</p>
+      <p><b>안 될 때</b></p><ul><li>상태가 "연결 오류 뒤 쉬는 중"이면 30분 뒤 다시 시도합니다. 이유는 일지 탭의 경위서에 적힙니다.</li><li>"401"은 키가 틀렸거나 지워진 것, "404"는 모델 이름이 틀린 것, "429"는 충전액이 없거나 너무 자주 부른 것입니다.</li>
+        <li>검수팀을 못 부르는 동안에는 원고 화면에서 직접 통과시킬 수 있습니다.</li></ul>
+      <p><b>보안</b> 키는 이 노트북에만 저장되고 화면에는 끝 4자리만 보입니다. 대화창이나 메신저에 붙여 넣지 마세요. 새어 나갔다고 생각되면 OpenAI 화면에서 그 키를 지우고 새로 만듭니다.</p>`],
+    C: ["조사팀(제미나이 팀장) 연결", `<p><b>하는 일</b> 매일 아침 모아 둔 글감 가운데 지금 검색이 많을 것을 고르고, 글에 꼭 넣을 것과 확인할 것을 메모해 작성팀에 넘깁니다. 주간 회의에서 다음 주 주제를 제안합니다.</p>
+      <p><b>키 받는 방법</b></p><ol><li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a>에 구글 계정으로 로그인합니다.</li>
+        <li>"Get API key"(API 키 만들기)를 눌러 키를 만들고 복사합니다. 여기까지는 카드가 필요 없습니다.</li><li>이 화면의 "Gemini 키를 붙여 넣기" 칸에 붙이고 저장을 누릅니다.</li></ol>
+      <p><b>비용</b> 무료 등급이 있는 모델은 하루 횟수 제한 안에서 무료입니다. 조사팀은 하루 한두 번만 일해서 무료로 될 가능성이 큽니다. 무료 한도를 넘기거나 유료 모델을 쓰면 구글에 결제 계정을 연결해야 합니다. 이 화면의 경비는 유료 값으로 어림한 숫자라, 무료 등급이면 실제로는 0원입니다.</p>
+      <p><b>모델과 값</b> "조사팀 모델"은 구글 안내에 나오는 모델 이름 그대로 적습니다. 값은 경비 어림용입니다.</p>
+      <p><b>안 될 때</b></p><ul><li>조사팀을 못 부르면 그날은 기존 선별 점수가 높은 순서로 글감을 고릅니다. 일은 멈추지 않습니다.</li><li>"400·403"은 키가 틀린 것, "404"는 모델 이름이 틀린 것, "429"는 무료 한도를 넘은 것입니다. 이유는 일지 탭의 경위서에 적힙니다.</li></ul>
+      <p><b>보안</b> 키는 이 노트북에만 저장되고 화면에는 끝 4자리만 보입니다. 조사팀에 보내는 것은 글감 제목·갈래, 업무 노트, 회의 때의 글 제목과 조회수뿐입니다. 내 사진이나 가계부 같은 개인 자료는 보내지 않습니다. 무료 등급에서 보낸 내용을 구글이 어떻게 쓰는지는 구글 약관에서 확인해 주세요.</p>`],
+  };
 
   const VIEW = { office, drafts, draft, appr, meet, report, log: logView, co, people, stats, lib, admin, trail };
   async function fetchView() {
@@ -269,6 +296,7 @@
     if (d.act === "logfail") { T.log.fail = T.log.fail ? 0 : 1; return draw(); }
     if (d.act === "logday") { const t = new Date((T.v.day || "") + "T12:00:00"); t.setDate(t.getDate() + Number(d.d)); T.log.day = t.toISOString().slice(0, 10); return draw(); }
     if (d.act === "days") { T.days = Number(d.n); return draw(); }
+    if (d.act === "help") { const h = HELP[d.k]; return openSheet(h[0], `<div class="tm-help">${h[1]}<p class="tm-help-x">사이트 화면이 바뀌면 메뉴 이름이 조금 다를 수 있습니다.</p></div>`); }
     b.disabled = true;
     try {
       if (d.act === "power") {

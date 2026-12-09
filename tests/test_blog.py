@@ -1123,9 +1123,10 @@ def test_new_category_gets_its_own_mascot(env, tmp_path):
     rt.data_dir = str(tmp_path)
     old, BC.MASCOT_EXTRA = BC.MASCOT_EXTRA, str(tmp_path / "mascot")
     try:
-        assert b.mascot_state()["todo"] == []
+        todo = lambda: [t["key"] for t in b.mascot_state()["todo"] if not t["key"].startswith("food_")]      # 맛집 업종별 캐릭터(v6.90)는 따로 센다  # noqa: E731
+        assert todo() == [] and len([t for t in b.mascot_state()["todo"] if t["key"].startswith("food_")]) == 5
         rt.db.set_setting("naver_menu", {"menu": [{"name": "반려동물", "cats": ["pet"]}]})
-        assert [t["key"] for t in b.mascot_state()["todo"]] == ["pet"] and BC.mascot_key("pet") == "other"
+        assert todo() == ["pet"] and BC.mascot_key("pet") == "other"
         im = Image.new("RGB", (400, 400), (249, 245, 233)); ImageDraw.Draw(im).ellipse([120, 100, 280, 320], fill=(70, 50, 45))
         buf = io.BytesIO(); im.save(buf, "JPEG"); jpg = buf.getvalue()
 
@@ -1138,7 +1139,7 @@ def test_new_category_gets_its_own_mascot(env, tmp_path):
             b.mascot_add("tax", u + "/0.jpg", u + "/0.mp4")
         assert b.mascot_add("pet", u + "/0.jpg", u.replace("ab", "cd") + "/0.mp4")["ok"]
         st = b.mascot_state()
-        assert st["pending"] == ["pet"] and st["todo"] == [] and BC.mascot_key("pet") == "pet" and BC.mascot_gif("pet").endswith("gijun-other.gif")
+        assert st["pending"] == ["pet"] and todo() == [] and BC.mascot_key("pet") == "pet" and BC.mascot_gif("pet").endswith("gijun-other.gif")
         fr = ["data:image/jpeg;base64," + base64.b64encode(jpg).decode()] * 12
         assert b.mascot_frames("pet", fr)["frames"] == 12 and BC.mascot_gif("pet").endswith("gijun-pet.gif") and b.mascot_state()["pending"] == []
         assert b.naver_img(1, "gijun-pet.gif").endswith("gijun-pet.gif")

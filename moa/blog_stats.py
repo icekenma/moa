@@ -259,6 +259,12 @@ class Stats:
         nmap = {x["day"]: x for x in nd}
         if any("cv" in x for x in nd):            # 네이버가 센 하루 조회수가 있으면 그것을 쓴다(적어 둔 값의 차이보다 정확)
             out["daily"] = [{"day": x["day"], "views": x.get("cv", 0)} for x in nd if "cv" in x][-15:]
+        # 그날 조회 가운데 '그날 올린 글'의 몫(v6.66): 글마다의 그날 조회는 네이버 순위표가 있으면 그것, 없으면 적어 둔 값의 차이. 둘 다 없는 날은 모름(None)
+        born = {no: str(r["added"] or "")[:10] for d in use for no, r in snap[d].items()}
+        for x in out["daily"]:
+            rank = (nmap.get(x["day"]) or {}).get("rank")
+            per = {r["no"]: r.get("cv", 0) for r in rank if r.get("no")} if rank else gains.get(x["day"])
+            x["new"] = None if per is None else min(x["views"], sum(v for no, v in per.items() if born.get(no) == x["day"]))
         rank_today = {r["no"]: r["cv"] for r in (nmap.get(today) or {}).get("rank") or [] if r.get("no")}
         week = _now() - timedelta(days=7)
         pid = {v["log_no"]: k for k, v in self.by_pid().items()}

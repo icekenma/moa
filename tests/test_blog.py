@@ -628,6 +628,7 @@ def test_naver_view_stats_daily_gain_and_post_match(env):
     v = st.view()
     assert [d["views"] for d in v["daily"]] == [19, 6] and v["total"]["views"] == 35 and v["total"]["d1"] == 6      # 6일: +15와 새 글 4, 7일: +6
     assert v["posts"][0]["title"] == "첫 글 '제목'" and v["posts"][0]["d1"] == 6 and v["posts"][1]["d1"] == 0 and v["cats"][0]["avg"] == 17.5
+    assert [d["new"] for d in v["daily"]] == [4, 0]          # v6.66: 그날 조회 가운데 그날 올린 글의 몫(6일 새 글 4회, 7일은 새 글 없음)
     assert st._rows([{"logNo": 1, "titleWithInspectMessage": "x"}]) == []        # 조회수가 안 온 줄은 버린다(로그인 안 된 답)
     p1 = flow(rt)[0]
     rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps({"title": "n", "posted": "2026-12-06T10:00:00", "url": "https://blog.naver.com/myblog/222222222222"}), p1))

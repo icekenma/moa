@@ -1084,3 +1084,12 @@ def test_mascot_stamp_and_gif_block(tmp_path):
     on = [b.get("img") for b in R.naver_blocks(n, "", cover=f, extra={"mascot": g})]
     off = [b.get("img") for b in R.naver_blocks(n, "", cover=f, extra={})]
     assert on[0] == f and on[2] == g and g not in off
+
+
+def test_card_head_is_dark_in_every_theme():
+    """v6.57 카드 머리띠에는 흰 글씨를 얹으므로, 어느 테마에서든 머리띠 색이 어두워야 한다(coral에서 흰 띠 + 흰 글씨가 되던 것)."""
+    from moa import blog_art as A
+    lum = lambda c: sum(int(c[i:i + 2], 16) * k for i, k in ((1, 299), (3, 587), (5, 114))) / 1000
+    for seed in range(1, 41):
+        c = A.card_colors(seed)
+        assert lum(c["head"]) <= 110 and lum(c["paper"]) > 200, (seed, c)

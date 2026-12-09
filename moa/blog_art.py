@@ -185,6 +185,9 @@ def cover(path, art, lines, seed=0, chip=""):
 def card_colors(seed):
     """본문 카드(표·핵심 3가지·한 줄 정리)에 쓸 색: 머리띠는 어두운 쪽, 바탕은 그 테마의 밝은 종이색."""
     th = theme(seed)
-    head = th["bg"] if _dark(th["bg"]) else th["ink"]
+    lum = lambda c: sum(int(c[i:i + 2], 16) * k for i, k in ((1, 299), (3, 587), (5, 114))) / 1000          # noqa: E731
+    head = min((th["bg"], th["ink"], th["acc"]), key=lum)       # 머리띠 위에 흰 글씨를 얹으므로 셋 중 가장 어두운 색(v6.57: coral 테마에서 흰 띠에 흰 글씨가 되던 것)
+    if lum(head) > 110:
+        head = "#1F2937"
     acc = th["acc"] if not _dark(th["acc"]) and th["acc"] != "#FFFFFF" else th["soft"]
     return {"head": head, "paper": th["paper"], "soft": th["soft"], "acc": acc, "font": th["font"]}

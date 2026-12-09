@@ -116,3 +116,8 @@ html[data-sec="team"] .tabbar .tab{position:relative}
 .tm-sw{flex:none;min-width:68px;min-height:36px;border-radius:99px;border:1px solid var(--line);background:#fff;font-weight:800;font-size:13px;color:#3C4C50}
 .tm-sw.on{background:var(--tm-deep);border-color:var(--tm-deep);color:var(--tm-lime)}
 .tm-set>span:first-child{flex:1;min-width:0}
+.tm-bar{height:10px;border-radius:5px;background:#E4E9E7;overflow:hidden}.tm-bar i{display:block;height:100%;background:var(--tm-deep);border-radius:5px}.tm-bar.hot i{background:var(--tm-red)}
+.tm-big{font-size:32px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}.tm-big i{font-style:normal;font-size:16px;font-weight:600;color:var(--ink2)}
+.tm-cbars{display:flex;align-items:flex-end;gap:4px;height:112px}.tm-cbars>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;font-size:10px;color:var(--ink2)}
+.tm-cbars i{display:block;width:100%;background:var(--tm-deep);border-radius:4px 4px 0 0}.tm-cbars b{font-weight:600;font-size:11px}.tm-cbars span{white-space:nowrap;font-size:9.5px}
+.tm-list>div>b:last-child{flex:none;font-variant-numeric:tabular-nums}

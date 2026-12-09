@@ -33,7 +33,8 @@
   const kv = (k, v) => `<div class="tm-kv"><span>${esc(k)}</span><span>${v}</span></div>`;
   const stat = (n, l) => `<div class="tm-stat"><b>${esc(String(n))}</b><span>${esc(l)}</span></div>`;
   const stamp = (t, c) => `<span class="tm-stamp ${c || ""}">${esc(t)}</span>`;
-  const usd = (n) => "$" + Number(n || 0).toFixed(Number(n) >= 1 ? 2 : 3);
+  const usd = (n) => "$" + Number(n || 0).toFixed(Number(n) >= 1 ? 2 : Number(n) >= 0.01 || !Number(n) ? 3 : 4);
+  const money = (v) => (v.money ? `<a class="tm-pill dk" href="#team/cost">경비 ${usd(v.money.month)} / $${v.money.cap}</a>` : "");
   const dur = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)}분 ${Math.round((ms % 60000) / 1000)}초` : ms >= 1000 ? `${Math.round(ms / 1000)}초` : "");
   const head = (title, sub, pills, crumb, back) => `<header class="tm-head">${crumb ? `<a class="tm-crumb" href="${back || "#team/co"}">${back ? "‹ " : "회사 › "}${esc(crumb)}</a>` : ""}
     <h1>${esc(title)}</h1><p>${esc(sub)}</p>${pills ? `<div class="tm-pills">${pills}</div>` : ""}</header>`;
@@ -51,7 +52,7 @@
     const msg = (m) => m.who === "sys" ? `<p class="tm-line"><span>${hm(m.at)} ${esc(m.text)}</span></p>`
       : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(매시 20분)" : v.open ? "답하는 중" : "업무 중지"}`).join(" · ")}` : "");
     return head("오늘의 사무실", "세 팀이 지금 무엇을 하고 있는지 봅니다.",
-      pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + pill(`오늘 발행 ${v.pub}편`, "dk") + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>`) + `<div class="tm-body">
+      pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + pill(`오늘 발행 ${v.pub}편`, "dk") + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
       ${v.open ? "" : closed()}
       <section class="tm-card tm-list">${h2("내가 할 일", `${todo}건`)}
         ${v.docs.length ? `<a href="#team/appr"><span><b>결재 ${v.docs.length}건</b><br><span class="tm-meta">${esc(v.docs[0].title)}${v.docs.length > 1 ? ` 외 ${v.docs.length - 1}건` : ""}</span></span><i>›</i></a>` : ""}
@@ -181,6 +182,7 @@
       <section class="tm-card tm-list">${menu("people", '<circle cx="8" cy="9" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M2 20c0-3.5 3-5.5 6-5.5s6 2 6 5.5M15 15c3 0 6 1.5 6 5"/>', "인사", "팀장 3명, 근태, 맡은 일, 사장 평가")}
         ${menu("stats", '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>', "실적", "기존 블로그와 블로그(팀)을 견줘 봅니다")}
         ${menu("report", '<path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/>', "일일 업무 보고", "하루를 마감하며 팀마다 올리는 보고서")}
+        ${menu("cost", '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9 9.500h4.500a2 2 0 0 1 0 4h-3a2 2 0 0 0 0 4H15"/>', "경비 장부", `이번 달 ${usd(v.money.month)} / 총 한도 $${v.money.cap}`)}
         ${menu("lib", '<path d="M4 5h6v14H4zM10 7h5v12h-5zM16 9l4 1-2 9-4-1z"/>', "자료실", "사장 글투, 수달 캐릭터, 업무 노트")}
         ${menu("admin", '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2 2M16.4 16.4l2 2M5.6 18.4l2-2M16.4 7.600l2-2"/>', "총무", "업무 시작과 중지, 근무 시간, 경비, 연결, 규정", v.bad.length ? `${v.bad.map((k) => NAME[k]).join("·")} 연결 확인` : "")}</section>
       <p class="tm-meta tm-pad">오늘 기록 ${v.today}건${v.fails ? `, 실패 ${v.fails}건` : ""}. 전체 기록은 아래 "일지" 탭에 있어요.</p></div>`;
@@ -192,7 +194,7 @@
       <div class="tm-week">${p.marks.map((m, i) => `<span class="m-${m === "o" ? "o" : m === "x" ? "x" : "n"}">${"월화수목금토일"[i]}</span>`).join("")}</div>
       <div class="tm-stats">${p.stats.map(([n, l]) => stat(n, l)).join("")}</div>
       ${p.note ? `<div class="tm-bub k-${p.team} wide"><b>업무 노트에 최근 적은 것</b><br>${esc(p.note)}</div>` : ""}
-      ${kv("이번 달 경비", p.cap == null ? "구독에 포함" : `${usd(p.cost)} / 한도 ${usd(p.cap)}`)}
+      ${kv("이번 달 경비", p.cap == null ? "구독에 포함" : `${usd(p.cost)} <span class="tm-meta">(세 팀 합계 한도 $${p.cap})</span>`)}
       ${kv("사장 평가", `칭찬 ${p.good} · 주의 ${p.bad}${p.last && p.last.text ? `<br><span class="tm-meta">${md(p.last.at)} ${esc(p.last.text)}</span>` : ""}`)}
       <label class="tm-hide" for="tmRate${p.team}">평가 내용</label><input class="tm-in" id="tmRate${p.team}" type="text" maxlength="200" placeholder="평가를 적으면 이 팀의 다음 일감에 붙습니다">
       <div class="tm-btns"><button type="button" class="tm-btn" data-act="rate" data-k="${p.team}" data-good="1">칭찬 남기기</button><button type="button" class="tm-btn" data-act="rate" data-k="${p.team}" data-good="0">주의 주기</button>
@@ -241,7 +243,11 @@
         <p class="tm-meta">출퇴근 시각은 없습니다. 사장 말에는 조사팀·검수팀이 바로 답하고, 작성팀은 다음 확인 때 답합니다.</p></section>
       <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}${num("daily", "하루에 맡길 글", 1, "편")}${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
         <div class="tm-set"><span>발행 한도·간격</span><span class="tm-meta">기존 블로그 설정을 따름 <a href="#blog/chan">보기</a></span></div></section>
-      <section class="tm-card">${h2("경비", "팀마다")}${num("day_cap", "하루 한도", 0.05, "달러")}${num("month_cap", "한 달 한도", 1, "달러")}<p class="tm-meta">한도를 넘으면 그 팀은 그날(그달) 부르지 않습니다. 작성팀은 Claude 구독 안에서 일해 따로 들지 않습니다.</p></section>
+      <section class="tm-card">${h2("경비", `이번 달 ${usd(v.money.month)} / $${v.money.cap}`)}
+        <div class="tm-bar"><i style="width:${Math.min(100, v.money.month / v.money.cap * 100)}%"></i></div>
+        ${num("total_cap", "한 달 총 한도(세 팀 합계)", 1, "달러")}${num("day_cap", "팀마다 하루 한도", 0.05, "달러")}
+        <p class="tm-meta">총 한도에 닿으면 다음 달까지 조사팀·검수팀을 부르지 않습니다. 한 번 부를 때의 최악 비용을 미리 빼 보고, 넘을 것 같으면 부르지 않습니다. 작성팀은 Claude 구독 안에서 일해 따로 들지 않습니다.</p>
+        <a class="tm-btn" href="#team/cost">경비 장부 보기</a></section>
       <section class="tm-card">${h2("연결", "키는 이 노트북에만 저장")}
         <div class="tm-key"><div class="tm-row"><b>작성팀 연결 <button type="button" class="tm-q" data-act="help" data-k="A">도움말</button></b>${pill("예약 작업으로 근무", "ok")}</div><span class="tm-meta">키가 필요 없습니다. Claude 구독 안에서 일합니다.</span></div>
         ${key("B")}${txt("b_model", "검수팀 모델")}${num("b_in", "읽기 값(100만 글자당)", 0.05, "달러")}${num("b_out", "쓰기 값(100만 글자당)", 0.05, "달러")}
@@ -275,7 +281,31 @@
       <p><b>보안</b> 키는 이 노트북에만 저장되고 화면에는 끝 4자리만 보입니다. 조사팀에 보내는 것은 글감 제목·갈래, 업무 노트, 회의 때의 글 제목과 조회수뿐입니다. 내 사진이나 가계부 같은 개인 자료는 보내지 않습니다. 무료 등급에서 보낸 내용을 구글이 어떻게 쓰는지는 구글 약관에서 확인해 주세요.</p>`],
   };
 
-  const VIEW = { office, drafts, draft, appr, meet, report, log: logView, co, people, stats, lib, admin, trail };
+  function costView(v) {
+    const c = v.cost, mx = Math.max(0.0001, ...c.days.map((d) => d.B + d.C));
+    const team = (k) => { const t = c.teams[k]; return `<section class="tm-card"><div class="tm-row"><b>${seal(k)} ${NAME[k]}</b>${pill(t.ready && t.ready !== "업무 중지 중" ? t.ready : "부를 수 있음", t.ready && t.ready !== "업무 중지 중" ? "bad" : "ok")}</div>
+      <div class="tm-stats">${stat(usd(t.today), `오늘 / 하루 한도 $${t.day_cap}`)}${stat(usd(t.month), "이번 달")}</div>
+      ${kv("부른 횟수", `오늘 ${t.calls_today}번 (하루 ${c.limits.calls_day}번까지) · 이번 달 ${t.calls_month}번`)}${kv("쓴 토큰", `읽기 ${t.tin.toLocaleString()} · 쓰기 ${t.tout.toLocaleString()}`)}
+      ${kv("모델과 값", `${esc(t.model)}<br><span class="tm-meta">100만 토큰당 읽기 $${t.p_in} · 쓰기 $${t.p_out}</span>`)}</section>`; };
+    return head("경비 장부", "팀을 부를 때마다 든 돈을 그 자리에서 적습니다.", pill(`${c.month_label} ${usd(c.month)}`, "lime") + pill(`남은 한도 ${usd(c.left)}`, "dk") + pill(`오늘 ${usd(c.today)}`, "dk"), "경비 장부") + `<div class="tm-body">
+      <section class="tm-card"><div class="tm-row"><span class="tm-meta">이번 달 쓴 돈 / 총 한도</span><span class="tm-meta">${c.pct}%</span></div>
+        <div class="tm-big">${usd(c.month)} <i>/ $${c.cap}</i></div><div class="tm-bar${c.pct >= 80 ? " hot" : ""}"><i style="width:${Math.min(100, c.pct)}%"></i></div>
+        <p class="tm-meta">화면은 20초마다 새로 읽습니다. 숫자는 호출 기록을 그때그때 더한 값입니다${c.check ? "" : " (팀별 합과 맞지 않는 기록이 있어요. 알려 주세요)"}.</p></section>
+      ${team("B")}${team("C")}
+      <section class="tm-card">${h2("날마다", "최근 14일")}${c.days.length ? `<div class="tm-cbars">${c.days.map((d) => `<div title="${d.day}"><span>${usd(d.B + d.C)}</span><i style="height:${Math.max(2, (d.B + d.C) / mx * 70)}px"></i><b>${Number(d.day.slice(8))}</b></div>`).join("")}</div>` : empty("아직 든 돈이 없어요.")}</section>
+      <section class="tm-card tm-list">${h2("무슨 일에 들었나", c.month_label)}${c.kinds.length ? c.kinds.map((k) => `<div><span><b>${esc(k.what)}</b><br><span class="tm-meta">${k.n}번</span></span><b>${usd(k.cost)}</b></div>`).join("") : empty("아직 없어요.")}</section>
+      <section class="tm-card tm-list">${h2("최근 호출", "20건")}${c.recent.length ? c.recent.map((r) => `<div><span>${seal(r.team)} <b>${esc(r.what)}</b><br><span class="tm-meta">${md(r.at)} ${hm(r.at)}${r.in != null ? ` · 읽기 ${r.in} · 쓰기 ${r.out}` : ""}${r.ok ? "" : " · 실패"}${r.assumed ? " · " + esc(r.assumed) : ""}</span></span><b>${usd(r.cost)}</b></div>`).join("") : empty("아직 부른 적이 없어요.")}</section>
+      <section class="tm-card">${h2("이 숫자를 믿는 법")}
+        <p class="tm-sub">이 장부는 각 회사가 답과 함께 알려 준 토큰 수에 총무의 값을 곱한 어림입니다. 실제 청구액은 각 회사 화면이 기준입니다.</p>
+        ${kv("넘기 전에 멈춤", "한 번 부를 때의 최악 비용을 미리 빼 보고, 총 한도나 하루 한도를 넘을 것 같으면 부르지 않습니다")}
+        ${kv("답 길이 상한", `한 번에 ${c.limits.out_max.toLocaleString()} 토큰까지. 부르는 쪽에도 같은 상한을 겁니다`)}
+        ${kv("횟수 상한", `팀마다 하루 ${c.limits.calls_day}번, 한 시간 ${c.limits.calls_hour}번`)}
+        ${kv("실패했을 때", `${c.limits.retry}분 쉬었다가 다시. 답을 못 받은 호출은 청구됐다고 보고 최악 비용으로 적습니다`)}
+        ${kv("가장 확실한 한도", "OpenAI는 선불 충전에 자동 충전을 꺼 두면 충전액 이상 나가지 않습니다. 구글은 결제 계정을 연결하지 않으면 무료 등급 안에서만 됩니다")}
+        <div class="tm-btns"><a class="tm-btn" href="https://platform.openai.com/usage" target="_blank" rel="noopener">OpenAI 실제 사용액</a><a class="tm-btn" href="https://aistudio.google.com/usage" target="_blank" rel="noopener">구글 실제 사용량</a></div></section></div>`;
+  }
+
+  const VIEW = { office, cost: costView, drafts, draft, appr, meet, report, log: logView, co, people, stats, lib, admin, trail };
   async function fetchView() {
     const s = T.sub;
     if (s === "trail") return Object.assign(await api("POST", "/api/team/trail", { id: Number(T.arg.post) }), { teams: {}, now: "" });

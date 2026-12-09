@@ -16,6 +16,9 @@ def ready(rt):
     t = rt.team
     t.power(True)
     t.db.set_setting("team_keys", {"B": "k" * 30, "C": "k" * 30})
+    t.inline = True                                # 테스트에서는 뒤에서 돌지 않고 그 자리에서, 실제 주소는 절대 부르지 않는다
+    t.call["B"] = fake({"say": "네"})
+    t.call["C"] = fake({"say": "네", "picks": []})
     return t
 
 
@@ -169,7 +172,6 @@ def test_caps_keys_orders_and_failures(env):
     assert "숫자를 한 번 더" in t._brief("B") and "B" in json.loads(rt.db.one("SELECT acks FROM tm_msgs WHERE id=?", (m["id"],))["acks"])
     assert "숫자를 한 번 더" not in t._brief("C")
     # 사장 말에는 조사팀·검수팀이 바로 답하고, '회의'라는 말이면 임시 회의가 열린다. 작성팀은 일감 확인 때 답한다
-    t.inline = True
     t.call["B"] = fake({"say": "표가 든 글은 숫자를 원문과 한 번 더 맞춰 보겠습니다."})
     t.call["C"] = fake({"say": "네, 내일 글감은 연말정산 위주로 보겠습니다.", "proposal": None})
     t.order("내일은 연말정산 글 위주로 갑시다")
@@ -192,7 +194,6 @@ def test_caps_keys_orders_and_failures(env):
     t.meeting("adhoc", "셋째")
     with pytest.raises(ValueError):
         t.meeting("adhoc", "넷째")
-    t.inline = False
 
     def boom(*a):
         raise RuntimeError("연결 오류 401: bad key")
@@ -243,3 +244,109 @@ def test_reports_meeting_and_views(env):
     app = __import__("moa.app", fromlist=["create_app"]).create_app(rt)
     c = app.test_client()
     assert c.get("/api/team/office").status_code in (200, 401)
+
+
+def test_cost_guards_total_cap_ledger_and_worst_case(env):
+    """경비 안전장치(v6.76): 총 한도는 '최악으로 나와도 안 넘을 때만' 부르고, 답을 못 읽어도·못 받아도 비용을 적고, 횟수 한도와 값 바닥이 있다."""
+    rt, _ = env
+    t = ready(rt)
+    now = t.view("co")["now"]
+    assert t.cfg()["total_cap"] == 20.0 and t.LIMITS["total_cap"][1] <= 50
+    for bad in ({"total_cap": 500}, {"total_cap": 0}, {"b_in": 0}, {"b_out": 0}, {"c_in": 0}, {"day_cap": 50}):      # 한도를 풀거나 값을 0으로 만들 수 없다
+        with pytest.raises(ValueError):
+            t.save_cfg(bad)
+    # 1) 답이 JSON이 아니어도 받은 만큼은 비용으로 적는다
+    t.call["B"] = lambda key, model, system, user: ("이건 JSON이 아님", 2000, 1000)
+    with pytest.raises(Off):
+        t._llm("B", "s", "u" * 100, "검수")
+    e = rt.db.one("SELECT * FROM tm_events WHERE team='B' ORDER BY id DESC")
+    assert e["ok"] == 0 and e["cost"] == pytest.approx(2000 * 2.0 / 1e6 + 1000 * 10.0 / 1e6)
+    # 2) 답을 못 받았으면(시간 초과) 청구됐다고 보고 최악 비용으로 적는다. 거절(4xx)은 0원
+    t._wait.clear()
+
+    def timeout(*a):
+        err = RuntimeError("연결 오류: timed out")
+        err.maybe_billed = True
+        raise err
+    t.call["B"] = timeout
+    with pytest.raises(Off):
+        t._llm("B", "s", "u" * 100, "검수")
+    e = rt.db.one("SELECT * FROM tm_events WHERE team='B' ORDER BY id DESC")
+    assert e["cost"] == pytest.approx(t.worst("B", "s", "u" * 100)) and "최악" in json.loads(e["detail"])["assumed"]
+    t._wait.clear()
+
+    def refused(*a):
+        raise RuntimeError("연결 오류 429: no credits")
+    t.call["B"] = refused
+    with pytest.raises(Off):
+        t._llm("B", "s", "u", "검수")
+    assert rt.db.one("SELECT cost FROM tm_events WHERE team='B' ORDER BY id DESC")["cost"] == 0
+    # 3) 사용량이 안 오면 0원이 아니라 글자 수로 어림한다
+    t._wait.clear()
+    t.call["C"] = lambda key, model, system, user: ('{"say":"네"}', 0, 0)
+    t._llm("C", "sys", "u" * 1000, "답")
+    e = rt.db.one("SELECT * FROM tm_events WHERE team='C' ORDER BY id DESC")
+    assert e["cost"] > 0 and "어림" in json.loads(e["detail"])["assumed"]
+    # 4) 장부: 화면 숫자 = 기록의 합
+    c = t.cost()
+    total = rt.db.one("SELECT SUM(cost) AS c FROM tm_events")["c"]
+    assert c["month"] == pytest.approx(total) and c["check"] and c["cap"] == 20.0 and c["left"] == pytest.approx(20.0 - total)
+    assert c["teams"]["B"]["calls_today"] == 3 and c["teams"]["C"]["calls_today"] == 1 and c["teams"]["B"]["tin"] == 2000
+    # 5) 총 한도: 남은 돈이 이번 호출의 최악 비용보다 적으면 부르지 않는다(넘긴 뒤에 멈추는 것이 아니라 넘기 전에)
+    called = []
+    t.call["C"] = lambda *a: called.append(1) or ('{"say":"네"}', 10, 10)
+    worst = t.worst("C", "s", "u")
+    rt.db.x("INSERT INTO tm_events(at,day,team,kind,what,cost) VALUES(?,?,?,?,?,?)", ("2026-01-01T00:00:00"[:0] + now, now[:10], "B", "work", "채움", 20.0 - total - worst / 2))
+    with pytest.raises(Off) as ex:
+        t._llm("C", "s", "u", "답")
+    assert "총 경비 한도" in str(ex.value) and not called and t.spent(None, True) <= 20.0
+    assert "한도" in t.ready("B") or t.spent(None, True) < 20.0
+    rt.db.x("DELETE FROM tm_events WHERE what='채움'")
+    # 6) 횟수 한도: 하루·한 시간
+    for _i in range(t.CALLS_HOUR):
+        rt.db.x("INSERT INTO tm_events(at,day,team,kind,what,cost,detail) VALUES(?,?,?,?,?,?,?)", (now, now[:10], "C", "work", "되풀이", 0.0, json.dumps({"req": "x"})))
+    assert "한 시간" in t.ready("C")
+    with pytest.raises(Off):
+        t._llm("C", "s", "u", "답")
+    assert not called
+
+
+def test_cost_alerts_lock_and_provider_caps(env, monkeypatch):
+    rt, _ = env
+    t = ready(rt)
+    now = t.view("co")["now"]
+    sent = []
+    rt.blog.notify = lambda msg, title, key=None, link=None: sent.append(key)
+    t.call["C"] = lambda *a: ('{"say":"네"}', 10, 10)
+    for amount in (10.5, 6.0, 3.4):                # 50% → 80% → (99.5%)
+        rt.db.x("INSERT INTO tm_events(at,day,team,kind,what,cost) VALUES(?,?,?,?,?,?)", (now, "2026-01-01"[:0] + now[:10], "B", "work", "채움", amount))
+        try:
+            t._llm("C", "s", "u", "답")
+        except Off:
+            pass
+        t._warn()
+    keys = [k for k in sent if k and ":cost:" in k]
+    assert [k.rsplit(":", 1)[1] for k in keys] == ["50", "80"] and len(set(keys)) == len(keys)       # 같은 문턱은 한 달에 한 번만
+    # 호출하는 동안 자물쇠가 걸려 있다(동시에 두 호출이 한도를 같이 통과하지 못한다)
+    rt.db.x("DELETE FROM tm_events WHERE what='채움'")
+    seen = []
+    t.call["C"] = lambda *a: seen.append(t._lock.locked()) or ('{"say":"네"}', 10, 10)
+    t._llm("C", "s", "u", "답")
+    assert seen == [True] and not t._lock.locked()
+    # 부르는 쪽에도 답 길이 상한을 건다
+    bodies = []
+    monkeypatch.setattr(type(t), "_post", staticmethod(lambda url, headers, body: bodies.append(body) or (
+        {"choices": [{"message": {"content": "{}"}}], "usage": {"prompt_tokens": 1, "completion_tokens": 2}} if "openai" in url
+        else {"candidates": [{"content": {"parts": [{"text": "{}"}]}}], "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 2, "thoughtsTokenCount": 3}})))
+    assert t._openai("k", "m", "s", "u") == ("{}", 1, 2) and bodies[-1]["max_completion_tokens"] == t.OUT_MAX
+    assert t._gemini("k", "m", "s", "u") == ("{}", 1, 5) and bodies[-1]["generationConfig"]["maxOutputTokens"] == t.OUT_MAX      # 생각하는 데 쓴 토큰도 쓰기 값으로 센다
+
+
+def test_every_api_call_goes_through_the_guard():
+    """새 기능이 한도 확인을 건너뛰고 팀을 직접 부르지 못하게: 부르는 곳은 _llm 한 곳뿐이다."""
+    import inspect
+    import re as _re
+    from moa import team as T
+    src = inspect.getsource(T)
+    assert len(_re.findall(r"self\.call\[", src)) == 1 and "self.call[team](" in inspect.getsource(T.Team._llm)
+    assert len(_re.findall(r"self\._openai\(|self\._gemini\(", src)) == 0

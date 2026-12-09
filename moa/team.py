@@ -43,8 +43,14 @@ def _hm(iso):
 class Team:
     DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
                 "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
-                "day_cap": 1.0, "month_cap": 30.0}
-    LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 20), "month_cap": (1, 300)}
+                "day_cap": 1.0, "total_cap": 20.0}
+    # 경비 안전장치(v6.76, 2026-12-09 사용자: "팀원 경비 총한도는 월 20달러, 실시간으로 정확하게 보이게, 투자 쪽 같은 사고가 없게 철저히"). 이 값들을 느슨하게 하지 않는다.
+    LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 5), "total_cap": (1, 50),
+              "b_in": (0.05, 100), "b_out": (0.2, 400), "c_in": (0.05, 100), "c_out": (0.2, 400)}      # 값을 0으로 넣어 한도를 무력하게 만들 수 없게 바닥을 둔다
+    OUT_MAX = 8000          # 한 번 부를 때 받을 수 있는 가장 긴 답(토큰). 부르는 쪽에도 이 상한을 건다 → 한 번의 최악 비용이 정해진다
+    CALLS_DAY = 60          # 팀마다 하루에 부를 수 있는 횟수(되풀이 호출 사고 막기)
+    CALLS_HOUR = 15         # 팀마다 한 시간에 부를 수 있는 횟수
+    WARN_AT = (50, 80, 100)
     RETRY_MIN = 30
     RESEARCH_MIN = 30
     DESK_MAX = 2            # 작성팀이 한 번 확인할 때 쓰는 글 수
@@ -53,6 +59,8 @@ class Team:
         self.rt, self.db, self.blog = rt, rt.db, rt.blog
         self.call = {"B": self._openai, "C": self._gemini}        # 테스트는 이 둘을 바꿔 끼운다
         self._wait = {}
+        import threading
+        self._lock = threading.Lock()               # 한 번에 한 호출만: 한도 확인과 기록 사이에 다른 호출이 끼어들지 못하게
         db = self.db
         db.x("""CREATE TABLE IF NOT EXISTS tm_events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, day TEXT NOT NULL, team TEXT NOT NULL,
                 kind TEXT NOT NULL, what TEXT NOT NULL, post INTEGER, doc INTEGER, ms INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
@@ -237,10 +245,27 @@ class Team:
         return "\n\n".join(out)
 
     # ---------- 팀 부르기(B·C) ----------
-    def spent(self, team, month=False):
+    def spent(self, team=None, month=False):
+        """경비 합계(달러). team이 없으면 세 팀 모두. 장부는 tm_events 한 곳이고 화면에서 지우거나 고칠 수 없다."""
         key = _now().strftime("%Y-%m" if month else "%Y-%m-%d")
-        r = self.db.one("SELECT COALESCE(SUM(cost),0) AS c FROM tm_events WHERE team=? AND day LIKE ?", (team, key + "%"))
+        if team:
+            r = self.db.one("SELECT COALESCE(SUM(cost),0) AS c FROM tm_events WHERE team=? AND day LIKE ?", (team, key + "%"))
+        else:
+            r = self.db.one("SELECT COALESCE(SUM(cost),0) AS c FROM tm_events WHERE day LIKE ?", (key + "%",))
         return float(r["c"])
+
+    def calls(self, team, hours=None):
+        """그 팀을 부른 횟수(성공·실패 모두). hours가 없으면 오늘."""
+        if hours:
+            return self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE team=? AND kind IN ('work','fail') AND detail LIKE '%\"req\"%' AND at >= ?",
+                               (team, _iso(_now() - timedelta(hours=hours))))["n"]
+        return self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE team=? AND kind IN ('work','fail') AND detail LIKE '%\"req\"%' AND day=?",
+                           (team, _now().strftime("%Y-%m-%d")))["n"]
+
+    def worst(self, team, system, user):
+        """이 호출 한 번의 최악 비용: 보낸 글자 수만큼의 토큰(한글은 글자 수보다 적게 나오므로 넉넉한 쪽) + 가장 긴 답."""
+        c, lo = self.cfg(), team.lower()
+        return (len(system) + len(user)) * c[lo + "_in"] / 1e6 + self.OUT_MAX * c[lo + "_out"] / 1e6
 
     @staticmethod
     def _post(url, headers, body):
@@ -256,19 +281,21 @@ class Team:
                 pass
             raise RuntimeError(f"연결 오류 {e.code}: {msg}")
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise RuntimeError(f"연결 오류: {e}")
+            err = RuntimeError(f"연결 오류: {e}")
+            err.maybe_billed = True                 # 요청은 갔는데 답을 못 받았을 수 있다 → 청구됐다고 보고 최악 비용으로 적는다
+            raise err
 
     def _openai(self, key, model, system, user):
         d = self._post("https://api.openai.com/v1/chat/completions", {"Authorization": "Bearer " + key},
                        {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                        "response_format": {"type": "json_object"}})
+                        "response_format": {"type": "json_object"}, "max_completion_tokens": self.OUT_MAX})
         u = d.get("usage") or {}
         return d["choices"][0]["message"]["content"], int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
 
     def _gemini(self, key, model, system, user):
         d = self._post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", {"x-goog-api-key": key},
                        {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": user}]}],
-                        "generationConfig": {"responseMimeType": "application/json"}})
+                        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": self.OUT_MAX}})
         u = d.get("usageMetadata") or {}
         text = "".join(p.get("text", "") for p in ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
         if not text:
@@ -284,34 +311,106 @@ class Team:
             return ""
         if not self._key(team):
             return "연결 키 없음"
+        if self.spent(None, True) >= c["total_cap"]:
+            return "이번 달 총 경비 한도에 닿음"
         if self.spent(team) >= c["day_cap"]:
             return "하루 경비 한도를 넘음"
-        if self.spent(team, True) >= c["month_cap"]:
-            return "이번 달 경비 한도를 넘음"
+        if self.calls(team) >= self.CALLS_DAY:
+            return "하루 호출 횟수 한도에 닿음"
+        if self.calls(team, hours=1) >= self.CALLS_HOUR:
+            return "한 시간 호출 횟수 한도에 닿음"
         if self._wait.get(team, 0) > time.time():
             return "연결 오류 뒤 쉬는 중"
         return ""
 
+    def _warn(self):
+        """총 한도의 50·80·100%에 한 번씩 알린다(달마다)."""
+        c, m = self.cfg(), _now().strftime("%Y-%m")
+        pct = 100 * self.spent(None, True) / c["total_cap"]
+        told = dict(self.db.get_setting("team_cost_warn") or {})
+        for w in self.WARN_AT:
+            if pct >= w and told.get(str(w)) != m:
+                told[str(w)] = m
+                self.db.set_setting("team_cost_warn", told)
+                self.blog.notify(f"이번 달 팀 경비가 총 한도의 {w}%를 넘었어요(${self.spent(None, True):.2f} / ${c['total_cap']:.0f})" + (". 다음 달까지 조사팀·검수팀을 부르지 않습니다" if w >= 100 else ""),
+                                 "블로그(팀) · 경비", key=f"team:cost:{m}:{w}", link="#team/cost")
+
     def _llm(self, team, system, user, what, post=None):
-        why = self.ready(team)
-        if why:
-            raise Off(why)
-        c, t0 = self.cfg(), time.time()
-        lo = team.lower()
-        try:
-            text, tin, tout = self.call[team](self._key(team), c[lo + "_model"], system, user)
-            data = extract_json(text)
-            if not isinstance(data, dict):
-                raise ValueError("답이 JSON 객체가 아니에요")
-        except Exception as e:
-            self._wait[team] = time.time() + self.RETRY_MIN * 60
-            self.log(team, "fail", what, post=post, ms=(time.time() - t0) * 1000, ok=False,
-                     detail={"req": user[:3000], "why": str(e)[:300], "did": f"{self.RETRY_MIN}분 쉬었다가 다시 합니다", "fix": "총무의 연결 상태와 모델 이름을 확인"})
-            self.blog.notify(f"{TEAMS[team]['name']}이 일을 못 했어요: {str(e)[:80]}", "블로그(팀) · 업무 실패", key=f"team:fail:{team}:{_now():%Y-%m-%d}", link="#team/log")
-            raise Off(str(e))
-        cost = tin * c[lo + "_in"] / 1e6 + tout * c[lo + "_out"] / 1e6
-        self.log(team, "work", what, post=post, ms=(time.time() - t0) * 1000, cost=cost, detail={"req": user[:6000], "resp": text[:6000], "in": tin, "out": tout})
-        return data
+        with self._lock:                            # 확인 → 호출 → 기록을 한 덩어리로(동시에 두 호출이 한도를 같이 통과하지 못하게)
+            why = self.ready(team)
+            if why:
+                raise Off(why)
+            c, t0, lo = self.cfg(), time.time(), team.lower()
+            worst = self.worst(team, system, user)
+            if self.spent(None, True) + worst > c["total_cap"]:      # 이번 호출이 최악으로 나와도 총 한도를 넘지 않을 때만 부른다
+                raise Off("이번 달 총 경비 한도에 닿음")
+            if self.spent(team) + worst > c["day_cap"]:
+                raise Off("하루 경비 한도를 넘음")
+            price = lambda tin, tout: tin * c[lo + "_in"] / 1e6 + tout * c[lo + "_out"] / 1e6      # noqa: E731
+            text, tin, tout = "", 0, 0
+            try:
+                text, tin, tout = self.call[team](self._key(team), c[lo + "_model"], system, user)
+            except Exception as e:
+                billed = bool(getattr(e, "maybe_billed", False))
+                self._wait[team] = time.time() + self.RETRY_MIN * 60
+                self.log(team, "fail", what, post=post, ms=(time.time() - t0) * 1000, ok=False, cost=worst if billed else 0.0,
+                         detail={"call": 1, "req": user[:3000], "why": str(e)[:300], "did": f"{self.RETRY_MIN}분 쉬었다가 다시 합니다", "fix": "총무의 연결 상태와 모델 이름을 확인",
+                                 "assumed": "답을 받지 못해 청구됐을 수 있어 최악 비용으로 적음" if billed else ""})
+                self.blog.notify(f"{TEAMS[team]['name']}이 일을 못 했어요: {str(e)[:80]}", "블로그(팀) · 업무 실패", key=f"team:fail:{team}:{_now():%Y-%m-%d}", link="#team/log")
+                self._warn()
+                raise Off(str(e))
+            assumed = ""
+            if tin <= 0 and tout <= 0:              # 사용량이 안 왔다 → 0원으로 적지 않고 글자 수로 넉넉히 어림한다
+                tin, tout, assumed = len(system) + len(user), max(1, len(text)), "사용량이 오지 않아 글자 수로 어림함"
+            cost = price(tin, tout)                 # 답을 받았으면 내용이 쓸모없어도 비용은 적는다
+            try:
+                data = extract_json(text)
+                if not isinstance(data, dict):
+                    raise ValueError("답이 JSON 객체가 아니에요")
+            except Exception as e:
+                self._wait[team] = time.time() + self.RETRY_MIN * 60
+                self.log(team, "fail", what, post=post, ms=(time.time() - t0) * 1000, ok=False, cost=cost,
+                         detail={"call": 1, "req": user[:3000], "resp": text[:3000], "in": tin, "out": tout, "why": f"답을 읽지 못함: {str(e)[:200]}",
+                                 "did": f"{self.RETRY_MIN}분 쉬었다가 다시 합니다", "fix": "답이 잘렸으면 모델을 바꾸거나 알려 주세요", "assumed": assumed})
+                self._warn()
+                raise Off(f"답을 읽지 못함: {str(e)[:120]}")
+            self.log(team, "work", what, post=post, ms=(time.time() - t0) * 1000, cost=cost,
+                     detail={"call": 1, "req": user[:6000], "resp": text[:6000], "in": tin, "out": tout, "assumed": assumed})
+            self._warn()
+            return data
+
+    def cost(self):
+        """경비 장부: 총 한도와 쓴 돈, 팀별·날짜별·일 종류별, 최근 호출. 모든 숫자는 tm_events에서 그때그때 더한다."""
+        c, now = self.cfg(), _now()
+        m, d = now.strftime("%Y-%m"), now.strftime("%Y-%m-%d")
+        rows = self.db.q("SELECT id, at, day, team, kind, what, cost, ok, detail FROM tm_events WHERE day LIKE ? AND team IN ('B','C') AND kind IN ('work','fail') ORDER BY id", (m + "%",))
+        teams, days, kinds, recent = {}, {}, {}, []
+        for k in ("B", "C"):
+            teams[k] = {"today": 0.0, "month": 0.0, "calls_today": 0, "calls_month": 0, "tin": 0, "tout": 0, "ready": self.ready(k), "day_cap": c["day_cap"],
+                        "model": c[k.lower() + "_model"], "p_in": c[k.lower() + "_in"], "p_out": c[k.lower() + "_out"]}
+        for r in rows:
+            det = json.loads(r["detail"] or "{}")
+            if "req" not in det:                     # 팀을 실제로 부른 기록만(보낸 요청이 남아 있는 줄)
+                continue
+            t = teams[r["team"]]
+            t["month"] += r["cost"]
+            t["calls_month"] += 1
+            t["tin"] += int(det.get("in") or 0)
+            t["tout"] += int(det.get("out") or 0)
+            if r["day"] == d:
+                t["today"] += r["cost"]
+                t["calls_today"] += 1
+            dd = days.setdefault(r["day"], {"day": r["day"], "B": 0.0, "C": 0.0})
+            dd[r["team"]] += r["cost"]
+            kk = kinds.setdefault(r["what"].split(":")[0][:20], {"what": r["what"].split(":")[0][:20], "n": 0, "cost": 0.0})
+            kk["n"] += 1
+            kk["cost"] += r["cost"]
+            recent.append({"id": r["id"], "at": r["at"], "team": r["team"], "what": r["what"], "cost": r["cost"], "ok": bool(r["ok"]), "in": det.get("in"), "out": det.get("out"), "assumed": det.get("assumed") or ""})
+        month = self.spent(None, True)
+        return {"cap": c["total_cap"], "month": month, "left": max(0.0, c["total_cap"] - month), "pct": round(100 * month / c["total_cap"], 1), "today": self.spent(),
+                "teams": teams, "days": sorted(days.values(), key=lambda x: x["day"])[-14:], "kinds": sorted(kinds.values(), key=lambda x: -x["cost"]),
+                "recent": recent[::-1][:20], "limits": {"out_max": self.OUT_MAX, "calls_day": self.CALLS_DAY, "calls_hour": self.CALLS_HOUR, "retry": self.RETRY_MIN, "day_cap": c["day_cap"]},
+                "month_label": f"{now.month}월", "check": abs(month - sum(t["month"] for t in teams.values())) < 1e-9}
 
     # ---------- 조사팀: 주제 고르기 ----------
     def _today_works(self):
@@ -856,7 +955,10 @@ class Team:
         a, c, day = args or {}, self.cfg(), _now().strftime("%Y-%m-%d")
         if tab == "log" and not a.get("day"):       # 오늘 일지를 열면 그때까지의 실패는 본 것으로 친다
             self.db.set_setting("team_seen_fail", (self.db.one("SELECT COALESCE(MAX(id),0) AS m FROM tm_events")["m"]))
-        base = {"open": c["open"], "teams": TEAMS, "now": _iso(), "badges": self.badges(), "solo": self.blog.solo_on()}
+        base = {"open": c["open"], "teams": TEAMS, "now": _iso(), "badges": self.badges(), "solo": self.blog.solo_on(),
+                "money": {"month": self.spent(None, True), "cap": c["total_cap"]}}
+        if tab == "cost":
+            return dict(base, cost=self.cost())
         if tab == "office":
             docs = self.db.q("SELECT id, no, kind, title FROM tm_docs WHERE state='open' ORDER BY id DESC")
             rep = self.db.one("SELECT day FROM tm_reports WHERE seen=0 ORDER BY day DESC")
@@ -923,7 +1025,7 @@ class Team:
                 note = self.db.one("SELECT text FROM tm_notes WHERE team=? AND off=0 ORDER BY id DESC", (k,))
                 hours = {"A": "상시. 한 시간마다 일감을 확인(예약 작업)", "B": "상시. 원고가 올라오면 바로", "C": "상시. 글감이 모이면 30분 안에"}[k]
                 out.append(dict(TEAMS[k], team=k, no=f"{k}-001", joined=first, hours=hours, marks=marks, stats=stats, note=note["text"] if note else "",
-                                cost=round(self.spent(k, True), 3), cap=c["month_cap"] if k != "A" else None, ready=self.ready(k),
+                                cost=round(self.spent(k, True), 4), cap=c["total_cap"] if k != "A" else None, ready=self.ready(k),
                                 good=sum(1 for r in rv if r["good"]), bad=sum(1 for r in rv if not r["good"]), last=dict(rv[0]) if rv else None))
             return dict(base, people=out)
         if tab == "stats":

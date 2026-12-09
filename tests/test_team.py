@@ -168,6 +168,31 @@ def test_caps_keys_orders_and_failures(env):
     assert m["no"].startswith("지시 제") and json.loads(m["tos"]) == ["B"]
     assert "숫자를 한 번 더" in t._brief("B") and "B" in json.loads(rt.db.one("SELECT acks FROM tm_msgs WHERE id=?", (m["id"],))["acks"])
     assert "숫자를 한 번 더" not in t._brief("C")
+    # 사장 말에는 조사팀·검수팀이 바로 답하고, '회의'라는 말이면 임시 회의가 열린다. 작성팀은 일감 확인 때 답한다
+    t.inline = True
+    t.call["B"] = fake({"say": "표가 든 글은 숫자를 원문과 한 번 더 맞춰 보겠습니다."})
+    t.call["C"] = fake({"say": "네, 내일 글감은 연말정산 위주로 보겠습니다.", "proposal": None})
+    t.order("내일은 연말정산 글 위주로 갑시다")
+    said = [(x["who"], x["text"]) for x in rt.db.q("SELECT who, text FROM tm_msgs ORDER BY id")]
+    assert ("C", "네, 내일 글감은 연말정산 위주로 보겠습니다.") in said and ("B", "표가 든 글은 숫자를 원문과 한 번 더 맞춰 보겠습니다.") in said
+    last = rt.db.one("SELECT * FROM tm_msgs WHERE no IS NOT NULL ORDER BY id DESC")
+    assert set(json.loads(last["acks"])) == {"B", "C"}
+    d = t.desk()
+    assert [x["id"] for x in d["msgs"]][0] == last["id"]
+    t.reply("확인했습니다. 다음 원고부터 반영합니다.", msg=last["id"])
+    assert "A" in json.loads(rt.db.one("SELECT acks FROM tm_msgs WHERE id=?", (last["id"],))["acks"]) and last["id"] not in [x["id"] for x in t.desk()["msgs"]]
+    t.order("회의합시다")
+    mt = rt.db.one("SELECT * FROM tm_meet WHERE kind='adhoc'")
+    md_ = json.loads(mt["data"])
+    assert md_["topic"] == "회의합시다" and [x["team"] for x in md_["talks"]] == ["A", "C", "B"] and md_["talks"][0]["auto"]
+    assert t.desk()["meets"][0]["id"] == mt["id"]
+    t.reply("표 위치 기준을 정하면 그대로 쓰겠습니다.", meet=mt["id"])
+    assert not t.desk()["meets"] and json.loads(rt.db.one("SELECT data FROM tm_meet WHERE id=?", (mt["id"],))["data"])["talks"][-1]["team"] == "A"
+    t.meeting("adhoc", "둘째")
+    t.meeting("adhoc", "셋째")
+    with pytest.raises(ValueError):
+        t.meeting("adhoc", "넷째")
+    t.inline = False
 
     def boom(*a):
         raise RuntimeError("연결 오류 401: bad key")

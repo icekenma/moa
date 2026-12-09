@@ -19,7 +19,7 @@ TEAMS = {"A": {"name": "작성팀", "boss": "클로드 팀장", "model": "Claude
          "B": {"name": "검수팀", "boss": "지피티 팀장", "model": "ChatGPT", "seal": "검", "job": "사실 확인, 제목, 통과와 반려 결정"},
          "C": {"name": "조사팀", "boss": "제미나이 팀장", "model": "Gemini", "seal": "조", "job": "검색 흐름 조사, 주제 제안, 근거 자료"}}
 RULES = ["가 보지 않은 곳을 가 본 것처럼 쓰지 않는다.", "남의 사진을 쓰지 않는다.", "발행은 30분 이상 띄우고 하루 한도까지만.",
-         "검수팀이 반려한 글은 발행하지 않고 결재에 올린다.", "경비가 하루 한도를 넘으면 그날은 퇴근한다.", "비밀번호와 연결 키는 팀이 다루지 않는다. 사장이 직접 넣는다."]
+         "검수팀이 반려한 글은 발행하지 않고 결재에 올린다.", "경비가 하루 한도를 넘으면 그날은 그 팀을 부르지 않는다.", "비밀번호와 연결 키는 팀이 다루지 않는다. 사장이 직접 넣는다."]
 ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "조회방법", "일정·적용일", "대처요령", "변경점 정리"]
 CATS = [c for _, _, cs in NAVER_MENU for c in cs]
 POOL_H = 48             # 조사팀이 보는 글감: 최근 이만큼 사이에 모은 것
@@ -47,7 +47,7 @@ class Team:
     LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 20), "month_cap": (1, 300)}
     RETRY_MIN = 30
     RESEARCH_MIN = 30
-    DESK_MAX = 2            # 작성팀이 한 번 출근에 쓰는 글 수
+    DESK_MAX = 2            # 작성팀이 한 번 확인할 때 쓰는 글 수
 
     def __init__(self, rt):
         self.rt, self.db, self.blog = rt, rt.db, rt.blog
@@ -177,8 +177,10 @@ class Team:
             raise ValueError("지시할 말을 적어 주세요")
         tos = [k for k, v in TEAMS.items() if v["name"] in t] or list(TEAMS)
         no = self._no("tm_msgs", "지시", "AND no IS NOT NULL")
-        self.say("boss", t, no=no, tos=tos)
+        mid = self.say("boss", t, no=no, tos=tos)
         self.log("S", "order", f"{no}: {t[:60]}")
+        if self.cfg()["open"]:
+            self._spawn(self._respond, mid)         # 조사팀·검수팀은 바로 답한다(몇 초 걸려서 뒤에서)
         return self.view("office")
 
     def _orders(self, team, ack=True):
@@ -283,7 +285,7 @@ class Team:
         if not self._key(team):
             return "연결 키 없음"
         if self.spent(team) >= c["day_cap"]:
-            return "하루 경비 한도를 넘어 퇴근"
+            return "하루 경비 한도를 넘음"
         if self.spent(team, True) >= c["month_cap"]:
             return "이번 달 경비 한도를 넘음"
         if self._wait.get(team, 0) > time.time():
@@ -539,13 +541,21 @@ class Team:
         return {"ok": True}
 
     def desk(self):
-        """작성팀(예약 작업)이 출근해서 읽는 일감: 블로그(팀)이 맡긴 글 요청. 답은 기존 주소(/api/blog/ask/<번호>/answer)로 올린다."""
+        """작성팀(예약 작업)이 확인할 때 읽는 일감: 블로그(팀)이 맡긴 글 요청. 답은 기존 주소(/api/blog/ask/<번호>/answer)로 올린다."""
         if not self.cfg()["open"]:
             return {"open": False, "asks": []}
         rows = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT ?", (self.DESK_MAX,))
-        if rows:
-            self.log("A", "work", f"출근해서 일감 {len(rows)}건을 받음")
-        return {"open": True, "asks": [{"id": r["id"], "title": r["title"], "prompt": r["prompt"]} for r in rows],
+        cut = _iso(_now() - timedelta(days=2))
+        msgs = [{"id": m["id"], "at": m["at"], "text": m["text"]} for m in self.db.q("SELECT * FROM tm_msgs WHERE no IS NOT NULL AND at >= ? ORDER BY id DESC LIMIT 10", (cut,))
+                if "A" in json.loads(m["tos"] or "[]") and "A" not in json.loads(m["acks"] or "{}")][:3]
+        meets = []
+        for m in self.db.q("SELECT * FROM tm_meet WHERE kind IN ('weekly','adhoc') AND at >= ? ORDER BY id DESC LIMIT 3", (_iso(_now() - timedelta(days=1)),)):
+            d = json.loads(m["data"] or "{}")
+            if not any(x["team"] == "A" and not x.get("auto") for x in d.get("talks", [])):
+                meets.append({"id": m["id"], "topic": d.get("topic") or "주간 회의", "said": [f"{TEAMS[x['team']]['name']}: {x['text']}" for x in d.get("talks", []) if x.get("text")]})
+        if rows or msgs or meets:
+            self.log("A", "work", f"일감 확인: 글 {len(rows)}건, 사장 말 {len(msgs)}건, 회의 {len(meets)}건")
+        return {"open": True, "asks": [{"id": r["id"], "title": r["title"], "prompt": r["prompt"]} for r in rows], "msgs": msgs, "meets": meets[:1],
                 "left": self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE stage='draft'")["n"]}
 
     # ---------- 결재 ----------
@@ -630,19 +640,34 @@ class Team:
         self.db.x("INSERT OR REPLACE INTO tm_reports(day,at,data,seen) VALUES(?,?,?,0)", (day, _iso(), json.dumps(data, ensure_ascii=False)))
         self.log("S", "report", "일일 업무 보고")
 
+    ADHOC_MAX = 3           # 하루에 여는 임시 회의 수(경비 때문에)
+
     def weekly(self):
-        """주간 회의: 지난 7일 숫자를 놓고 조사팀·검수팀이 한 번씩 말한다(작성팀 몫은 숫자 보고). 제안은 기안으로 결재에 올린다."""
-        cmp_, talks, props = self.compare(7), [], []
+        return self.meeting("weekly")
+
+    def meeting(self, kind="weekly", topic=""):
+        """회의: 지난 7일 숫자(와 임시 회의면 사장이 낸 안건)를 놓고 조사팀·검수팀이 한 번씩 말한다. 작성팀은 숫자 보고를 먼저 올리고, 발언은 다음 확인 때 덧붙인다.
+        제안은 기안으로 결재에 올린다."""
+        day = _now().strftime("%Y-%m-%d")
+        if kind == "adhoc":
+            if not self.cfg()["open"]:
+                raise ValueError("업무 중지 중에는 회의를 열 수 없어요")
+            if self.db.one("SELECT COUNT(*) AS n FROM tm_meet WHERE kind='adhoc' AND day=?", (day,))["n"] >= self.ADHOC_MAX:
+                raise ValueError(f"임시 회의는 하루 {self.ADHOC_MAX}번까지예요")
+        topic = str(topic or "").strip()[:300]
+        cmp_, talks, props, q = self.compare(7), [], [], self._queue()
         facts = (f"지난 7일. 블로그(팀): 발행 {cmp_['team']['n']}편, 편당 조회 {cmp_['team']['views']}, 고쳐 쓴 횟수 편당 {cmp_['team']['rewrites']}, 반려 {cmp_['team']['rejected']}편. "
-                 f"기존 블로그: 발행 {cmp_['solo']['n']}편, 편당 조회 {cmp_['solo']['views']}.")
+                 f"기존 블로그: 발행 {cmp_['solo']['n']}편, 편당 조회 {cmp_['solo']['views']}. 지금: 작성 중 {q['draft']}편, 검수 대기 {q['review']}편, 고쳐 쓰는 중 {q['rewrite']}편, 발행 대기 {q['passed']}편.")
         top = sorted([r for r in cmp_["rows"] if r["views"] is not None], key=lambda r: -r["views"])[:5]
         facts += " 많이 읽힌 글: " + ("; ".join(f"{r['title']}({r['views']}회, {'팀' if r['origin'] == 'team' else '기존'})" for r in top) or "아직 숫자 없음")
-        talks.append({"team": "A", "text": f"지난주 보고드립니다. {facts}"})
+        talks.append({"team": "A", "text": f"숫자 보고드립니다. {facts}", "auto": 1})
         fmt = '답 형식: {"say":"회의에서 할 말 두세 문장","proposal":{"title":"제안 제목","why":"근거","note":"승인되면 모든 글에 적용할 기준 한 문장"} 또는 null}'
+        head = (f"사장이 소집한 임시 회의다. 안건: 「{topic}」\n안건이 막연하면(예: 그냥 회의하자) 지금 편집부에서 가장 먼저 정해야 할 것을 스스로 안건으로 올린다.\n" if kind == "adhoc" else "주간 회의다.\n")
         for k, sys_ in (("C", SYS_C), ("B", SYS_B)):
             try:
                 said = "\n".join(f"{TEAMS[t['team']]['name']}: {t['text']}" for t in talks)
-                d = self._llm(k, sys_, f"주간 회의다. 지금까지 나온 말:\n{said}\n\n{self._brief(k)}\n\n숫자를 근거로 무엇을 바꿀지 말한다. 근거 없는 추측은 추측이라고 밝힌다. 앞사람 말에 동의하지 않으면 반론한다.\n{fmt}", "주간 회의 발언")
+                d = self._llm(k, sys_, f"{head}지금까지 나온 말:\n{said}\n\n{self._brief(k)}\n\n맡은 일({TEAMS[k]['job']})의 눈으로 말한다. 숫자를 근거로 무엇을 바꿀지 말하고, 근거 없는 추측은 추측이라고 밝힌다. "
+                              f"앞사람 말에 동의하지 않으면 반론한다. 글이 아직 적어 숫자가 모자라면 그렇다고 말한다.\n{fmt}", "임시 회의 발언" if kind == "adhoc" else "주간 회의 발언")
                 talks.append({"team": k, "text": str(d.get("say") or "")[:500]})
                 pr = d.get("proposal")
                 if isinstance(pr, dict) and pr.get("title"):
@@ -654,13 +679,77 @@ class Team:
             self.doc("proposal", str(pr["title"])[:120], k, {"why": str(pr.get("why") or "")[:400], "note": str(pr.get("note") or "")[:200]})
             decisions.append(f"{TEAMS[k]['name']} 제안 「{str(pr['title'])[:60]}」을 결재에 올린다.")
         m = _now().strftime("%m")
-        n = self.db.one("SELECT COUNT(*) AS n FROM tm_meet WHERE kind='weekly' AND substr(at,6,2)=?", (m,))["n"] + 1
-        self.db.x("INSERT INTO tm_meet(no,kind,day,at,data) VALUES(?,?,?,?,?)",
-                  (f"회의록 제{m}-{n:02d}호", "weekly", _now().strftime("%Y-%m-%d"), _iso(),
-                   json.dumps({"facts": facts, "talks": talks, "decisions": decisions, "stats": cmp_["team"]}, ensure_ascii=False)))
-        self.log("S", "meet", "주간 회의")
+        n = self.db.one("SELECT COUNT(*) AS n FROM tm_meet WHERE kind IN ('weekly','adhoc') AND substr(at,6,2)=?", (m,))["n"] + 1
+        mid = self.db.x("INSERT INTO tm_meet(no,kind,day,at,data) VALUES(?,?,?,?,?)",
+                        (f"회의록 제{m}-{n:02d}호", kind, day, _iso(),
+                         json.dumps({"topic": topic, "facts": facts, "talks": talks, "decisions": decisions, "stats": cmp_["team"]}, ensure_ascii=False)))
+        name = "임시 회의" if kind == "adhoc" else "주간 회의"
+        self.log("S", "meet", name + (f": {topic[:60]}" if topic else ""))
+        self.say("S", f"{name}를 열었습니다. 조사팀·검수팀 발언과 결정은 회의 탭에 있습니다." + (f" 기안 {len(decisions)}건을 결재에 올렸습니다." if decisions else ""))
         if decisions:
-            self.blog.notify(f"주간 회의에서 기안 {len(decisions)}건이 올라왔어요", "블로그(팀) · 결재", key=f"team:weekly:{_now():%Y-%m-%d}", link="#team/appr")
+            self.blog.notify(f"{name}에서 기안 {len(decisions)}건이 올라왔어요", "블로그(팀) · 결재", key=f"team:meet:{mid}", link="#team/appr")
+        return mid
+
+    # ---------- 사장 말에 답하기 ----------
+    def _spawn(self, fn, *a):
+        if getattr(self, "inline", False):          # 테스트는 그 자리에서
+            return fn(*a)
+        import threading
+        threading.Thread(target=fn, args=a, daemon=True).start()
+
+    def _respond(self, mid):
+        """사장이 메신저에 쓴 말에 조사팀·검수팀이 바로 답한다(작성팀은 예약 작업이라 다음 확인 때). '회의'라는 말이 있으면 임시 회의를 연다."""
+        try:
+            m = self.db.one("SELECT * FROM tm_msgs WHERE id=?", (mid,))
+            tos, text, q = json.loads(m["tos"] or "[]"), m["text"], self._queue()
+            state = f"지금 편집부: 작성 중 {q['draft']}편, 검수 대기 {q['review']}편, 고쳐 쓰는 중 {q['rewrite']}편, 발행 대기 {q['passed']}편."
+            meet = "회의" in text
+            if meet:
+                try:
+                    self.meeting("adhoc", text)
+                except ValueError as e:
+                    self.say("S", str(e))
+            for k, sys_ in (("C", SYS_C), ("B", SYS_B)):
+                if k not in tos or meet:            # 회의를 열었으면 발언은 회의록에 있다(읽은 것으로는 적는다)
+                    if k in tos and meet:
+                        self._orders(k)
+                    continue
+                try:
+                    d = self._llm(k, sys_, f"사장이 사내 메신저에 이렇게 말했다: 「{text}」\n{state}\n\n{self._brief(k)}\n\n{TEAMS[k]['boss']}으로서 두 문장 안으로 답한다. "
+                                  f"맡은 일({TEAMS[k]['job']}) 안에서 무엇을 어떻게 하겠다고 구체적으로 말한다. 할 수 없는 일은 할 수 없다고 말한다. 없는 사실을 지어내지 않는다.\n"
+                                  '답 형식: {"say":"..."}', "사장 말에 답함")
+                    if str(d.get("say") or "").strip():
+                        self.say(k, str(d["say"]).strip()[:400])
+                except Off as e:
+                    self.say("S", f"{TEAMS[k]['name']}을 지금 부를 수 없습니다({e}).")
+        except Exception as e:
+            self.db.log("system", "error", f"블로그(팀) 답하기 오류: {e}", _iso())
+
+    def reply(self, text, msg=None, meet=None):
+        """작성팀(예약 작업)이 올리는 답: 사장 말에 대한 답(msg) 또는 회의 발언(meet)."""
+        t = str(text or "").strip()[:500]
+        if len(t) < 2:
+            raise ValueError("답이 비어 있어요")
+        if meet:
+            m = self.db.one("SELECT * FROM tm_meet WHERE id=? AND kind IN ('weekly','adhoc')", (int(meet),))
+            if not m:
+                raise ValueError("없는 회의예요")
+            d = json.loads(m["data"] or "{}")
+            if any(x["team"] == "A" and not x.get("auto") for x in d.get("talks", [])):
+                raise ValueError("이미 발언했어요")
+            d.setdefault("talks", []).append({"team": "A", "text": t, "late": _iso()})
+            self.db.x("UPDATE tm_meet SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), m["id"]))
+            self.log("A", "work", "회의에 발언을 덧붙임")
+            return {"ok": True}
+        m = self.db.one("SELECT * FROM tm_msgs WHERE id=? AND no IS NOT NULL", (int(msg or 0),))
+        if not m:
+            raise ValueError("없는 지시예요")
+        acks = json.loads(m["acks"] or "{}")
+        acks["A"] = _iso()
+        self.db.x("UPDATE tm_msgs SET acks=? WHERE id=?", (json.dumps(acks), m["id"]))
+        self.say("A", t)
+        self.log("A", "work", "사장 말에 답함")
+        return {"ok": True}
 
     # ---------- 실적: 기존 블로그와 견주기 ----------
     def compare(self, days=30):
@@ -720,7 +809,7 @@ class Team:
         self._last = time.time()
         day, hm = n.strftime("%Y-%m-%d"), n.strftime("%H:%M")
         self.track()
-        if hm >= c["c_time"] and self._today_works() < int(c["daily"]) and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:
+        if self._today_works() < int(c["daily"]) and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
             self._res_at = time.time()              # 글감은 낮에 선별이 끝나야 생긴다 → 하루 몫이 찰 때까지 30분마다 다시 본다(글감이 없으면 조사팀을 부르지 않는다)
             self.research()
         for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
@@ -752,8 +841,8 @@ class Team:
         stage = {"A": ("draft", "rewrite"), "B": ("review",), "C": ()}[k]
         cur = self.db.one(f"SELECT id, title, stage, round, post_id FROM tm_work WHERE stage IN ({','.join('?' * len(stage))}) ORDER BY id LIMIT 1", stage) if stage else None
         why = self.ready(k)
-        state = ("일 못 함" if why and k != "A" and why != "업무 중지 중" else "업무 중지" if why else
-                 {"A": "초안 쓰는 중", "B": "검수 중", "C": "조사 중"}[k] if cur else "퇴근" if ev and k == "C" else "기다리는 중")
+        state = ("부를 수 없음" if why and k != "A" and why != "업무 중지 중" else "업무 중지" if why else
+                 {"A": "초안 쓰는 중", "B": "검수 중", "C": "조사 중"}[k] if cur else "대기 중")
         return {"team": k, "state": state, "why": why, "busy": bool(cur) and not why, "work": dict(cur) if cur else None,
                 "first": _hm(ev[0]["at"]) if ev else "", "last": _hm(ev[-1]["at"]) if ev else "", "n": len(ev), "last_what": ev[-1]["what"] if ev else ""}
 
@@ -771,11 +860,10 @@ class Team:
             docs = self.db.q("SELECT id, no, kind, title FROM tm_docs WHERE state='open' ORDER BY id DESC")
             rep = self.db.one("SELECT day FROM tm_reports WHERE seen=0 ORDER BY day DESC")
             msgs = [dict(m, tos=json.loads(m["tos"] or "[]"), acks=json.loads(m["acks"] or "{}")) for m in self.db.q("SELECT * FROM tm_msgs ORDER BY id DESC LIMIT 30")][::-1]
-            sched = [{"t": c["c_time"], "what": "조사팀 출근", "k": "nocand"}, {"t": c["standup"], "what": "아침 조회", "k": "standup"}, {"t": c["report"], "what": "일일 업무 보고", "k": "report"}]
+            sched = [{"t": c["standup"], "what": "아침 조회", "k": "standup"}, {"t": c["report"], "what": "일일 업무 보고", "k": "report"}]
             done = self.db.get_setting("team_done") or {}
             for s in sched:
                 s["done"] = done.get(s["k"]) == day
-            sched[0]["done"] = bool(self.db.one("SELECT id FROM tm_events WHERE day=? AND team='C'", (day,)))
             pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"]
             return dict(base, desks=[self._desk(k) for k in ("A", "B", "C")], docs=[dict(d) for d in docs], report=rep["day"] if rep else None, msgs=msgs, sched=sched,
                         pub=pub, cap=self.blog.cfg().get("publish_cap"), fails=self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND ok=0", (day,))["n"],
@@ -832,7 +920,7 @@ class Team:
                          "B": [(n("pass") + n("review") + n("reject"), "이번 주 검수"), (n("reject"), "반려")], "C": [(n("pick"), "이번 주 제안"), (n("fail"), "실패")]}[k]
                 rv = self.db.q("SELECT good, text, at FROM tm_reviews WHERE team=? ORDER BY id DESC", (k,))
                 note = self.db.one("SELECT text FROM tm_notes WHERE team=? AND off=0 ORDER BY id DESC", (k,))
-                hours = {"A": "예약 작업 시각 " + (str(self.db.get_setting("blog_auto_times") or "") or "블로그 설정을 따름"), "B": "원고가 올라올 때마다", "C": f"매일 {c['c_time']}"}[k]
+                hours = {"A": "상시. 한 시간마다 일감을 확인(예약 작업)", "B": "상시. 원고가 올라오면 바로", "C": "상시. 글감이 모이면 30분 안에"}[k]
                 out.append(dict(TEAMS[k], team=k, no=f"{k}-001", joined=first, hours=hours, marks=marks, stats=stats, note=note["text"] if note else "",
                                 cost=round(self.spent(k, True), 3), cap=c["month_cap"] if k != "A" else None, ready=self.ready(k),
                                 good=sum(1 for r in rv if r["good"]), bad=sum(1 for r in rv if not r["good"]), last=dict(rv[0]) if rv else None))

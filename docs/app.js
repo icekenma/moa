@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261209.1412";
+const UI_VERSION = "261209.1731";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -805,7 +805,7 @@ const APPS = [{ id: "ledger", name: "가계부", desc: "가계부, 자산, 투�
 function addApp(a) { if (!APPS.some((x) => x.id === a.id)) APPS.push(a); }
 const appOf = (sec) => APPS.find((a) => a.secs.includes(sec)) || null;
 // 앱 차례(첫 화면 타일·위쪽 바로가기 줄이 같이 쓴다): 블로그가 메인. 여기 없는 앱은 뒤에 등록된 차례대로 붙는다.
-const APP_ORDER = ["blog", "gather", "ledger", "fire", "health", "photo", "remote"];
+const APP_ORDER = ["blog", "team", "gather", "ledger", "fire", "health", "photo", "remote"];
 const appsInOrder = () => { const rank = (a) => { const i = APP_ORDER.indexOf(a.id); return i < 0 ? APP_ORDER.length : i; };
   return APPS.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]); };
 // 위쪽 바로가기 줄(v6.34): 어느 화면에서든 다른 앱으로 바로 간다. 첫 화면(#world)에는 타일이 있으니 띄우지 않는다.

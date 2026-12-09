@@ -1,0 +1,180 @@
+# -*- coding: utf-8 -*-
+"""블로그(팀): 조사 → 작성(기존 요청) → 검수 → 발행 대기열, 반려는 결재로, 기록·경비·한도."""
+import json
+
+import pytest
+
+from moa.team import Off
+from tests.test_blog import article_answer, env, triage_answer  # noqa: F401
+
+
+def ready(rt):
+    b = rt.blog
+    b.collect()
+    tri = next(a for a in b.asks() if a["kind"] == "triage")
+    b.answer(tri["id"], triage_answer(tri["prompt"]))
+    t = rt.team
+    t.power(True)
+    t.db.set_setting("team_keys", {"B": "k" * 30, "C": "k" * 30})
+    return t
+
+
+def fake(reply, calls=None):
+    def fn(key, model, system, user):
+        if calls is not None:
+            calls.append(user)
+        r = reply(user) if callable(reply) else reply
+        return json.dumps(r, ensure_ascii=False), 1000, 500
+    return fn
+
+
+def draft(rt, t):
+    for a in [x for x in rt.blog.asks() if x["kind"] == "article"]:
+        rt.blog.answer(a["id"], article_answer(a["ref"]))
+    t.track()
+
+
+def test_closed_company_does_nothing(env):
+    rt, _ = env
+    t = rt.team
+    assert t.cfg()["open"] is False
+    t.tick()
+    assert not rt.db.q("SELECT id FROM tm_events")
+    with pytest.raises(Off):
+        t._llm("B", "s", "u", "x")
+
+
+def test_pipeline_pass_marks_origin_and_logs(env):
+    rt, _ = env
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    seen = []
+    t.call["C"] = fake({"say": "오늘은 지원금 글을 올립니다.", "picks": [{"issue_id": ids[0], "why": "검색이 늘어남", "points": ["대상", "기간"]}]}, seen)
+    t.save_cfg({"daily": 1})
+    assert t.research()["picked"] == 1
+    ask = next(a for a in rt.blog.asks() if a["kind"] == "article")
+    assert "조사팀 메모" in ask["prompt"] and "검색이 늘어남" in ask["prompt"]
+    draft(rt, t)
+    w = rt.db.one("SELECT * FROM tm_work")
+    assert w["stage"] == "review" and w["round"] == 1
+    p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))
+    assert p["origin"] == "team"
+    for a in [x for x in rt.blog.asks() if x["kind"] == "naver"]:      # 자동 보강 요청이 열렸으면 닫아 둔다
+        rt.blog.cancel(a["id"])
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), p["id"]))
+    t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": "표는 첫 화면 안에 둔다."})
+    assert t.review(rt.db.one("SELECT * FROM tm_work")) == "passed"
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (p["id"],))["status"] in ("approved", "published", "publishing", "failed")
+    assert rt.db.one("SELECT text FROM tm_notes")["text"].startswith("표는")
+    ev = rt.db.q("SELECT team, kind, cost, detail FROM tm_events WHERE post=?", (p["id"],))
+    assert {"draft", "work", "pass", "queue"} <= {e["kind"] for e in ev}
+    b = next(e for e in ev if e["team"] == "B" and e["kind"] == "work")
+    assert b["cost"] == pytest.approx(1000 * 2.0 / 1e6 + 500 * 10.0 / 1e6) and "resp" in json.loads(b["detail"])
+    v = t.view("draft", {"id": w["id"]})
+    assert v["work"]["checks"]["facts"] is True and v["events"]
+    assert t.compare(30)["team"]["rejected"] == 0
+    assert t.trail(p["id"])["origin"] == "team"
+
+
+def test_review_rewrite_then_reject_goes_to_approval(env):
+    rt, _ = env
+    t = ready(rt)
+    t.save_cfg({"daily": 1, "rounds": 1})
+    t.call["C"] = fake({"picks": []})
+    t.research()                                  # 조사팀이 아무것도 못 골라도 선별 점수 순으로 맡긴다
+    draft(rt, t)
+    w = rt.db.one("SELECT * FROM tm_work")
+    pid = w["post_id"]
+    for a in [x for x in rt.blog.asks() if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    bad = {"pass": False, "checks": {"rule": True, "voice": True, "title": True, "facts": False}, "comments": [{"where": "2문단", "say": "금액 출처가 없습니다"}], "summary": "출처 보강 필요"}
+    t.call["B"] = fake(bad)
+    assert t.review(w) == "rewrite"
+    ask = next(a for a in rt.blog.asks() if a["kind"] == "naver")
+    assert "검수팀 의견" in ask["prompt"] and "금액 출처" in ask["prompt"]
+    rt.blog.cancel(ask["id"])                      # 작성팀이 고쳐 올린 것으로 친다
+    t.track()
+    w = rt.db.one("SELECT * FROM tm_work")
+    assert w["stage"] == "review" and w["round"] == 2
+    assert t.review(w) == "rejected"
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,))["status"] == "pending"      # 반려한 글은 나가지 않는다
+    d = rt.db.one("SELECT * FROM tm_docs")
+    assert d["kind"] == "reject" and d["no"].startswith("보고 제")
+    with pytest.raises(ValueError):
+        t.decide(d["id"], "publish")                # 검수팀이 반려한 글은 결재에서도 그대로 내보낼 수 없다
+    t.decide(d["id"], "discard", "다음에")
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,))["status"] == "rejected"
+    assert rt.db.one("SELECT stage FROM tm_work")["stage"] == "dropped"
+
+
+def test_old_auto_approve_skips_team_posts(env):
+    rt, _ = env
+    t = ready(rt)
+    t.save_cfg({"daily": 1})
+    t.call["C"] = fake({"picks": []})
+    t.research()
+    draft(rt, t)
+    pid = rt.db.one("SELECT post_id FROM tm_work")["post_id"]
+    for a in [x for x in rt.blog.asks() if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=?, created='2026-01-01T00:00:00' WHERE id=?", (json.dumps({"level": "pass", "flags": []}), pid))
+    rt.blog.cfg = lambda _c=rt.blog.cfg(): dict(_c, auto_approve=True)
+    assert rt.blog._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,)))      # 기존 자동 승인이라면 승인했을 글
+    rt.blog.auto_approve_due()
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,))["status"] == "pending"
+
+
+def test_caps_keys_orders_and_failures(env):
+    rt, _ = env
+    t = ready(rt)
+    with pytest.raises(ValueError):
+        t.set_key("B", "short")
+    with pytest.raises(ValueError):
+        t.set_key("A", "x" * 40)
+    with pytest.raises(ValueError):
+        t.save_cfg({"day_cap": 999})
+    assert t.view("admin")["keys"]["B"] == "…kkkk"          # 화면에는 끝 4자리만
+    t.order("검수팀, 표가 들어간 글은 숫자를 한 번 더 봐 주세요.")
+    m = rt.db.one("SELECT * FROM tm_msgs WHERE no IS NOT NULL")
+    assert m["no"].startswith("지시 제") and json.loads(m["tos"]) == ["B"]
+    assert "숫자를 한 번 더" in t._brief("B") and "B" in json.loads(rt.db.one("SELECT acks FROM tm_msgs WHERE id=?", (m["id"],))["acks"])
+    assert "숫자를 한 번 더" not in t._brief("C")
+
+    def boom(*a):
+        raise RuntimeError("연결 오류 401: bad key")
+    t.call["B"] = boom
+    with pytest.raises(Off):
+        t._llm("B", "s", "u", "검수")
+    e = rt.db.one("SELECT * FROM tm_events WHERE ok=0")
+    assert "401" in json.loads(e["detail"])["why"] and t.ready("B") == "연결 오류 뒤 쉬는 중"
+    t._wait.clear()
+    rt.db.x("INSERT INTO tm_events(at,day,team,kind,what,cost) VALUES(?,?,?,?,?,?)", (t.view("co")["now"], t.view("co")["now"][:10], "B", "work", "x", 5.0))
+    assert "한도" in t.ready("B")
+    with pytest.raises(ValueError):
+        t.note_add("S", "남의 사진도 출처만 적으면 쓴다")
+    t.note_add("S", "제목은 22자 안쪽으로 쓴다")
+    t.rate("B", True, "반려 사유가 분명함")
+    assert t.view("people")["people"][1]["good"] == 1
+
+
+def test_reports_meeting_and_views(env):
+    rt, _ = env
+    t = ready(rt)
+    t.standup()
+    t.report()
+    t.call["C"] = fake({"say": "연말정산 검색이 늘 것입니다.", "proposal": {"title": "연말정산 주제 미리 잡기", "why": "1월에 몰림", "note": "마감 있는 제도는 2주 전에 올린다."}})
+    t.call["B"] = fake({"say": "제목이 깁니다.", "proposal": None})
+    t.weekly()
+    meets = t.view("meet")["meets"]
+    assert {m["kind"] for m in meets} == {"weekly", "standup"}
+    wk = next(m for m in meets if m["kind"] == "weekly")
+    assert [x["team"] for x in wk["data"]["talks"]] == ["A", "C", "B"] and wk["no"].startswith("회의록 제")
+    d = rt.db.one("SELECT * FROM tm_docs WHERE kind='proposal'")
+    t.decide(d["id"], "approve", "좋습니다")
+    assert rt.db.one("SELECT text FROM tm_notes WHERE src LIKE '기안%'")["text"].startswith("마감 있는")
+    assert t.view("report")["report"]["data"]["teams"][0]["team"] == "A"
+    for tab in ("office", "drafts", "appr", "log", "people", "stats", "lib", "admin", "co"):
+        assert t.view(tab)["teams"]["A"]["boss"] == "클로드 팀장"
+    app = __import__("moa.app", fromlist=["create_app"]).create_app(rt)
+    c = app.test_client()
+    assert c.get("/api/team/office").status_code in (200, 401)

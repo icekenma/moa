@@ -16,7 +16,7 @@
     <path d="M14 46l26-14 22 10 34-26" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="96" cy="16" r="5" fill="#fff"/></svg>`;
 
   const apps = appsInOrder;            // 앱 차례는 app.js의 APP_ORDER 한 곳(위쪽 바로가기 줄과 같다)
-  const tiles = (live) => apps().map((a, i) => tile(a, (live || {})[a.id], i === 0)).join("");
+  const tiles = (live) => apps().map((a) => tile(a, (live || {})[a.id], false)).join("");      // v6.65: 맨 위 큰 타일을 반으로 줄이고 그 옆에 블로그(팀)
 
   const tile = (a, d, main) => {
     const t = a.tile || {}, lines = (a.live ? a.live(d) : []).filter(Boolean);

@@ -1477,6 +1477,10 @@ def create_app(rt, updater=None):
         except Exception:
             out["blog"] = None
         try:
+            out["team"] = rt.team.brief()
+        except Exception:
+            out["team"] = None
+        try:
             out["gather"] = rt.gather.brief()
         except Exception:
             out["gather"] = None
@@ -1985,6 +1989,23 @@ def create_app(rt, updater=None):
     @app.post("/api/blog/mascot/<key>/frames")
     def blog_mascot_frames(key):
         return _blog(rt.blog.mascot_frames, key, body().get("frames") or [])
+
+    # ---------- 블로그(팀): 조사·작성·검수 세 팀(moa/team.py) ----------
+    @app.get("/api/team/<tab>")
+    def team_view(tab):
+        return _blog(rt.team.view, tab, request.args.to_dict())
+
+    @app.post("/api/team/<act>")
+    def team_act(act):
+        b, t = body(), rt.team
+        fn = {"order": lambda: t.order(b.get("text")), "power": lambda: t.power(b.get("on")), "cfg": lambda: t.save_cfg(b.get("cfg") or {}),
+              "key": lambda: t.set_key(b.get("team"), b.get("key")), "decide": lambda: t.decide(b.get("id"), b.get("action"), b.get("opinion")),
+              "pass": lambda: t.pass_by_boss(b.get("id")), "hold": lambda: t.hold(b.get("id")), "rate": lambda: t.rate(b.get("team"), b.get("good"), b.get("text")),
+              "note": lambda: t.note_add("S", b.get("text"), "사장이 직접 적음"), "note_set": lambda: t.note_set(b.get("id"), b.get("pin"), b.get("off")),
+              "trail": lambda: t.trail(b.get("id"))}.get(act)
+        if not fn:
+            return jsonify({"error": "없는 동작이에요"}), 404
+        return _blog(fn)
 
     @app.put("/api/blog/voice")
     def blog_voice():

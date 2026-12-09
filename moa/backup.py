@@ -282,7 +282,7 @@ class Backup:
                         _set(user, path, "")
                 conn.execute("INSERT INTO settings(key,value) VALUES('user',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                              (json.dumps(user, ensure_ascii=False),))
-                conn.execute("DELETE FROM settings WHERE key IN ('access_token','auth','blog_keys')")
+                conn.execute("DELETE FROM settings WHERE key IN ('access_token','auth','blog_keys','team_keys')")
                 conn.execute("INSERT INTO settings(key,value) VALUES('backup_keyless','true') ON CONFLICT(key) DO UPDATE SET value='true'")
                 try:
                     conn.execute("DELETE FROM auth_sessions")

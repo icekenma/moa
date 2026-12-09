@@ -1,0 +1,778 @@
+"""블로그(팀) — 세 팀이 글을 나눠 맡는 편집부(v6.65).
+
+조사팀(C, Gemini API) → 작성팀(A, Claude 예약 작업: 기존 '대화창 요청'을 그대로 쓴다) → 검수팀(B, OpenAI API) → 자동 발행.
+글 자체는 기존 블로그(moa/blog.py)의 bl_posts 한 줄이고, 여기서는 누가 언제 무엇을 했는지(tm_*)만 더 적는다.
+지킬 것: 발행 간격·하루 한도·검수 규칙은 blog.py 것을 그대로 따른다(여기서 풀지 않는다). 검수팀이 반려한 글은 발행하지 않고 결재에 올린다.
+연결 키는 서버 DB에만 두고 화면에는 끝 4자리만 보낸다. 팀별 하루·월 경비 한도를 넘으면 그 팀은 그날 부르지 않는다. '업무 중지'면 아무것도 하지 않는다.
+"""
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+
+from .blog import _iso, _now, extract_json
+
+TEAMS = {"A": {"name": "작성팀", "boss": "클로드 팀장", "model": "Claude", "seal": "작", "job": "초안, 삽화, 수달 캐릭터, 발행"},
+         "B": {"name": "검수팀", "boss": "지피티 팀장", "model": "ChatGPT", "seal": "검", "job": "사실 확인, 제목, 통과와 반려 결정"},
+         "C": {"name": "조사팀", "boss": "제미나이 팀장", "model": "Gemini", "seal": "조", "job": "검색 흐름 조사, 주제 제안, 근거 자료"}}
+RULES = ["가 보지 않은 곳을 가 본 것처럼 쓰지 않는다.", "남의 사진을 쓰지 않는다.", "발행은 30분 이상 띄우고 하루 한도까지만.",
+         "검수팀이 반려한 글은 발행하지 않고 결재에 올린다.", "경비가 하루 한도를 넘으면 그날은 퇴근한다.", "비밀번호와 연결 키는 팀이 다루지 않는다. 사장이 직접 넣는다."]
+CHECKS = [("rule", "회사 규정"), ("voice", "글투"), ("title", "제목"), ("facts", "사실과 출처")]
+STAGES = {"draft": "작성 중", "review": "검수 중", "rewrite": "고쳐 쓰는 중", "passed": "발행 대기", "published": "발행됨", "rejected": "반려, 결재 올림", "dropped": "버림"}
+
+SYS_C = ("너는 한국어 생활 정보 블로그 편집부의 조사팀장이다. 검색하는 사람이 지금 궁금해할 주제를 고르고 근거를 든다. "
+         "모르는 숫자·날짜는 지어내지 말고 '확인 필요'라고 적는다. 반드시 JSON 한 덩어리로만 답한다.")
+SYS_B = ("너는 한국어 생활 정보 블로그 편집부의 검수팀장이다. 작성팀 원고를 독자 눈으로 엄격하게 본다. 칭찬하지 말고 고칠 점만 짧게 적는다. "
+         "원고에 없는 사실을 지어내 요구하지 않는다. 반드시 JSON 한 덩어리로만 답한다.")
+
+
+class Off(Exception):
+    """팀을 부르지 못한 사정(업무 중지·키 없음·한도·연결 오류)."""
+
+
+def _hm(iso):
+    return (iso or "")[11:16]
+
+
+class Team:
+    DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
+                "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
+                "day_cap": 1.0, "month_cap": 30.0}
+    LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 20), "month_cap": (1, 300)}
+    RETRY_MIN = 30
+
+    def __init__(self, rt):
+        self.rt, self.db, self.blog = rt, rt.db, rt.blog
+        self.call = {"B": self._openai, "C": self._gemini}        # 테스트는 이 둘을 바꿔 끼운다
+        self._wait = {}
+        db = self.db
+        db.x("""CREATE TABLE IF NOT EXISTS tm_events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, day TEXT NOT NULL, team TEXT NOT NULL,
+                kind TEXT NOT NULL, what TEXT NOT NULL, post INTEGER, doc INTEGER, ms INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
+                ok INTEGER NOT NULL DEFAULT 1, detail TEXT)""")
+        db.x("CREATE INDEX IF NOT EXISTS ix_tm_events ON tm_events(day, team)")
+        db.x("""CREATE TABLE IF NOT EXISTS tm_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL,
+                post INTEGER, no TEXT, tos TEXT, acks TEXT)""")
+        db.x("""CREATE TABLE IF NOT EXISTS tm_work(id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL, ask_id INTEGER, post_id INTEGER,
+                stage TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 0, title TEXT, why TEXT, points TEXT, checks TEXT, comments TEXT,
+                created TEXT NOT NULL, updated TEXT NOT NULL)""")
+        db.x("""CREATE TABLE IF NOT EXISTS tm_docs(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
+                by TEXT NOT NULL, body TEXT, state TEXT NOT NULL DEFAULT 'open', created TEXT NOT NULL, decided TEXT, opinion TEXT)""")
+        db.x("CREATE TABLE IF NOT EXISTS tm_meet(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT, kind TEXT NOT NULL, day TEXT NOT NULL, at TEXT NOT NULL, data TEXT, seen INTEGER NOT NULL DEFAULT 0)")
+        db.x("CREATE TABLE IF NOT EXISTS tm_reports(day TEXT PRIMARY KEY, at TEXT NOT NULL, data TEXT, seen INTEGER NOT NULL DEFAULT 0)")
+        db.x("""CREATE TABLE IF NOT EXISTS tm_notes(id INTEGER PRIMARY KEY AUTOINCREMENT, team TEXT NOT NULL, text TEXT NOT NULL, src TEXT, at TEXT NOT NULL,
+                pin INTEGER NOT NULL DEFAULT 0, off INTEGER NOT NULL DEFAULT 0)""")
+        db.x("CREATE TABLE IF NOT EXISTS tm_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, team TEXT NOT NULL, good INTEGER NOT NULL, text TEXT, at TEXT NOT NULL)")
+        if not any(r["name"] == "origin" for r in db.q("PRAGMA table_info(bl_posts)")):      # 글이 어느 쪽에서 나왔나: solo(기존 블로그) / team(블로그(팀))
+            db.x("ALTER TABLE bl_posts ADD COLUMN origin TEXT NOT NULL DEFAULT 'solo'")
+
+    # ---------- 설정 ----------
+    def cfg(self):
+        c = dict(self.DEFAULTS)
+        c.update({k: v for k, v in (self.db.get_setting("team_cfg") or {}).items() if k in c})
+        return c
+
+    def save_cfg(self, patch):
+        c = self.cfg()
+        for k, v in (patch or {}).items():
+            if k not in self.DEFAULTS or k == "open":
+                continue
+            d = self.DEFAULTS[k]
+            if k in ("c_time", "standup", "report", "weekly"):
+                if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
+                    raise ValueError("시각은 07:00처럼 넣어 주세요")
+                c[k] = str(v)
+            elif isinstance(d, str):
+                if not re.fullmatch(r"[A-Za-z0-9._\-]{2,60}", str(v).strip()):
+                    raise ValueError("모델 이름을 다시 확인해 주세요")
+                c[k] = str(v).strip()
+            else:
+                try:
+                    n = float(v)
+                except (TypeError, ValueError):
+                    raise ValueError("숫자로 넣어 주세요")
+                lo, hi = self.LIMITS.get(k, (0, 1000))
+                if not lo <= n <= hi:
+                    raise ValueError(f"{lo}~{hi} 사이로 넣어 주세요")
+                c[k] = int(n) if isinstance(d, int) else n
+        self.db.set_setting("team_cfg", c)
+        return self.view("admin")
+
+    def set_key(self, team, key):
+        if team not in ("B", "C"):
+            raise ValueError("연결 키는 검수팀·조사팀만 써요")
+        k, key = dict(self.db.get_setting("team_keys") or {}), str(key or "").strip()
+        if key and len(key) < 20:
+            raise ValueError("키가 너무 짧아요. 다시 확인해 주세요")
+        if key:
+            k[team] = key
+        else:
+            k.pop(team, None)
+        self.db.set_setting("team_keys", k)
+        self._wait.pop(team, None)
+        self.log("S", "admin", f"{TEAMS[team]['name']} 연결 키를 {'넣음' if key else '지움'}")
+        return self.view("admin")
+
+    def _key(self, team):
+        return (self.db.get_setting("team_keys") or {}).get(team) or ""
+
+    def power(self, on):
+        c = self.cfg()
+        c["open"] = bool(on)
+        self.db.set_setting("team_cfg", c)
+        self.log("S", "admin", "업무 시작" if on else "전 직원 업무 중지")
+        self.say("boss", "업무를 시작합니다." if on else "지금부터 모든 업무를 멈춥니다.")
+        return self.view("admin")
+
+    # ---------- 기록 ----------
+    def log(self, team, kind, what, post=None, doc=None, ms=0, cost=0.0, ok=True, detail=None):
+        at = _iso()
+        return self.db.x("INSERT INTO tm_events(at,day,team,kind,what,post,doc,ms,cost,ok,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                         (at, at[:10], team, kind, str(what)[:200], post, doc, int(ms), float(cost), 1 if ok else 0,
+                          json.dumps(detail, ensure_ascii=False) if detail else None))
+
+    def say(self, who, text, post=None, no=None, tos=None):
+        return self.db.x("INSERT INTO tm_msgs(at,who,text,post,no,tos,acks) VALUES(?,?,?,?,?,?,?)",
+                         (_iso(), who, str(text)[:600], post, no, json.dumps(tos) if tos else None, json.dumps({}) if tos else None))
+
+    def _no(self, table, label, where=""):
+        m = _now().strftime("%m")
+        n = self.db.one(f"SELECT COUNT(*) AS n FROM {table} WHERE substr(created_or_at,6,2)=? {where}".replace(
+            "created_or_at", "at" if table in ("tm_msgs", "tm_meet") else "created"), (m,))["n"] + 1
+        return f"{label} 제{m}-{n:02d}호"
+
+    def order(self, text):
+        """사장 지시: 이름이 불린 팀(없으면 세 팀 모두)의 다음 일감에 붙는다. 팀이 실제로 읽은 때를 '확인'으로 적는다."""
+        t = str(text or "").strip()
+        if len(t) < 2:
+            raise ValueError("지시할 말을 적어 주세요")
+        tos = [k for k, v in TEAMS.items() if v["name"] in t] or list(TEAMS)
+        no = self._no("tm_msgs", "지시", "AND no IS NOT NULL")
+        self.say("boss", t, no=no, tos=tos)
+        self.log("S", "order", f"{no}: {t[:60]}")
+        return self.view("office")
+
+    def _orders(self, team, ack=True):
+        """그 팀이 아직 따라야 할 사장 지시(7일 안, 최근 5개). 읽은 것으로 적는다."""
+        cut, out = _iso(_now() - timedelta(days=7)), []
+        for m in self.db.q("SELECT * FROM tm_msgs WHERE no IS NOT NULL AND at >= ? ORDER BY id DESC LIMIT 12", (cut,)):
+            tos, acks = json.loads(m["tos"] or "[]"), json.loads(m["acks"] or "{}")
+            if team not in tos:
+                continue
+            out.append(m["text"])
+            if ack and team not in acks:
+                acks[team] = _iso()
+                self.db.x("UPDATE tm_msgs SET acks=? WHERE id=?", (json.dumps(acks), m["id"]))
+        return out[:5]
+
+    def notes(self, n=12):
+        return self.db.q("SELECT * FROM tm_notes WHERE off=0 ORDER BY pin DESC, id DESC LIMIT ?", (n,))
+
+    def note_add(self, team, text, src=""):
+        t = str(text or "").strip()[:200]
+        if len(t) < 4:
+            raise ValueError("노트 내용을 적어 주세요")
+        if any(w in t for w in ("가 본 것처럼", "남의 사진", "비밀번호", "한도 없이")):       # 회사 규정과 어긋나는 말은 노트가 되지 못한다
+            raise ValueError("회사 규정과 어긋나는 노트는 적을 수 없어요")
+        self.db.x("INSERT INTO tm_notes(team,text,src,at) VALUES(?,?,?,?)", (team, t, src, _iso()))
+        return self.view("lib")
+
+    def note_set(self, nid, pin=None, off=None):
+        if pin is not None:
+            self.db.x("UPDATE tm_notes SET pin=? WHERE id=?", (1 if pin else 0, int(nid)))
+        if off is not None:
+            self.db.x("UPDATE tm_notes SET off=? WHERE id=?", (1 if off else 0, int(nid)))
+        return self.view("lib")
+
+    def rate(self, team, good, text=""):
+        if team not in TEAMS:
+            raise ValueError("없는 팀이에요")
+        self.db.x("INSERT INTO tm_reviews(team,good,text,at) VALUES(?,?,?,?)", (team, 1 if good else 0, str(text or "").strip()[:200], _iso()))
+        self.log("S", "rate", f"{TEAMS[team]['name']}에 {'칭찬' if good else '주의'}: {str(text or '')[:40]}")
+        return self.view("people")
+
+    def _brief(self, team):
+        """일감에 붙이는 회사 안내: 업무 노트, 사장 지시, 최근 사장 평가."""
+        out = []
+        ns = [n["text"] for n in self.notes()]
+        if ns:
+            out.append("■ 업무 노트(편집부가 쌓은 기준, 꼭 지킨다)\n" + "\n".join(f"- {x}" for x in ns))
+        od = self._orders(team)
+        if od:
+            out.append("■ 사장 지시\n" + "\n".join(f"- {x}" for x in od))
+        rv = self.db.q("SELECT good, text FROM tm_reviews WHERE team=? AND text<>'' ORDER BY id DESC LIMIT 3", (team,))
+        if rv:
+            out.append("■ 사장 평가\n" + "\n".join(f"- ({'칭찬' if r['good'] else '주의'}) {r['text']}" for r in rv))
+        return "\n\n".join(out)
+
+    # ---------- 팀 부르기(B·C) ----------
+    def spent(self, team, month=False):
+        key = _now().strftime("%Y-%m" if month else "%Y-%m-%d")
+        r = self.db.one("SELECT COALESCE(SUM(cost),0) AS c FROM tm_events WHERE team=? AND day LIKE ?", (team, key + "%"))
+        return float(r["c"])
+
+    @staticmethod
+    def _post(url, headers, body):
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=dict({"Content-Type": "application/json"}, **headers), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="replace")[:300]
+            try:
+                msg = (json.loads(msg).get("error") or {}).get("message") or msg
+            except ValueError:
+                pass
+            raise RuntimeError(f"연결 오류 {e.code}: {msg}")
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise RuntimeError(f"연결 오류: {e}")
+
+    def _openai(self, key, model, system, user):
+        d = self._post("https://api.openai.com/v1/chat/completions", {"Authorization": "Bearer " + key},
+                       {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                        "response_format": {"type": "json_object"}})
+        u = d.get("usage") or {}
+        return d["choices"][0]["message"]["content"], int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+
+    def _gemini(self, key, model, system, user):
+        d = self._post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", {"x-goog-api-key": key},
+                       {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": user}]}],
+                        "generationConfig": {"responseMimeType": "application/json"}})
+        u = d.get("usageMetadata") or {}
+        text = "".join(p.get("text", "") for p in ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+        if not text:
+            raise RuntimeError("답이 비어 있어요")
+        return text, int(u.get("promptTokenCount") or 0), int(u.get("candidatesTokenCount") or 0) + int(u.get("thoughtsTokenCount") or 0)
+
+    def ready(self, team):
+        """지금 그 팀을 부를 수 있나. 못 부르면 이유."""
+        c = self.cfg()
+        if not c["open"]:
+            return "업무 중지 중"
+        if team == "A":
+            return ""
+        if not self._key(team):
+            return "연결 키 없음"
+        if self.spent(team) >= c["day_cap"]:
+            return "하루 경비 한도를 넘어 퇴근"
+        if self.spent(team, True) >= c["month_cap"]:
+            return "이번 달 경비 한도를 넘음"
+        if self._wait.get(team, 0) > time.time():
+            return "연결 오류 뒤 쉬는 중"
+        return ""
+
+    def _llm(self, team, system, user, what, post=None):
+        why = self.ready(team)
+        if why:
+            raise Off(why)
+        c, t0 = self.cfg(), time.time()
+        lo = team.lower()
+        try:
+            text, tin, tout = self.call[team](self._key(team), c[lo + "_model"], system, user)
+            data = extract_json(text)
+            if not isinstance(data, dict):
+                raise ValueError("답이 JSON 객체가 아니에요")
+        except Exception as e:
+            self._wait[team] = time.time() + self.RETRY_MIN * 60
+            self.log(team, "fail", what, post=post, ms=(time.time() - t0) * 1000, ok=False,
+                     detail={"req": user[:3000], "why": str(e)[:300], "did": f"{self.RETRY_MIN}분 쉬었다가 다시 합니다", "fix": "총무의 연결 상태와 모델 이름을 확인"})
+            self.blog.notify(f"{TEAMS[team]['name']}이 일을 못 했어요: {str(e)[:80]}", "블로그(팀) · 업무 실패", key=f"team:fail:{team}:{_now():%Y-%m-%d}", link="#team/log")
+            raise Off(str(e))
+        cost = tin * c[lo + "_in"] / 1e6 + tout * c[lo + "_out"] / 1e6
+        self.log(team, "work", what, post=post, ms=(time.time() - t0) * 1000, cost=cost, detail={"req": user[:6000], "resp": text[:6000], "in": tin, "out": tout})
+        return data
+
+    # ---------- 조사팀: 주제 고르기 ----------
+    def _today_works(self):
+        return self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE created LIKE ?", (_now().strftime("%Y-%m-%d") + "%",))["n"]
+
+    def research(self):
+        c = self.cfg()
+        need = int(c["daily"]) - self._today_works()
+        cands = [i for i in self.db.q("SELECT id, title, title_s, keyword, category, angle, score FROM bl_issues WHERE status='accepted' ORDER BY score DESC, id DESC LIMIT 15")
+                 if not self.blog.own.meta(i["id"])]            # 내 사진·소비 기록이 드는 글감은 사장이 직접 보는 기존 블로그에 둔다
+        if need <= 0 or not cands:
+            self.log("C", "work", "오늘 맡길 글감이 없음" if not cands else "오늘 몫을 이미 채움")
+            return {"picked": 0}
+        picks = []
+        try:
+            lst = "\n".join(f"- issue_id {i['id']} | {i['title_s'] or i['title']} | 키워드 {i['keyword'] or ''} | 갈래 {i['category'] or ''} | 점수 {i['score'] or 0}" for i in cands)
+            extra = self._brief("C")
+            data = self._llm("C", SYS_C, f"오늘 날짜 {_now():%Y-%m-%d}. 아래 글감 가운데 지금 검색하는 사람이 가장 많을 것 {need}개를 고른다.\n{lst}\n\n"
+                             + (extra + "\n\n" if extra else "") +
+                             '답 형식: {"say":"편집부에 한두 문장으로 보고","picks":[{"issue_id":번호,"why":"고른 이유 한 문장","points":["글에 꼭 들어가야 할 것","독자가 궁금해할 것","확인이 필요한 것"]}]}',
+                             f"글감 {len(cands)}건 가운데 {need}건 고르기")
+            ids = {i["id"] for i in cands}
+            for x in data.get("picks") or []:
+                try:
+                    iid = int(x.get("issue_id"))
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if iid in ids and iid not in [p[0] for p in picks]:
+                    picks.append((iid, str(x.get("why") or "")[:200], [str(p)[:160] for p in (x.get("points") or [])][:6]))
+            if data.get("say"):
+                self.say("C", data["say"])
+        except Off as e:
+            self.log("S", "note", f"조사팀을 부르지 못해 선별 점수 순으로 골랐음({e})")
+        if not picks:
+            picks = [(i["id"], "선별 점수가 높은 순서", []) for i in cands]
+        n = sum(1 for iid, why, pts in picks[:need] if self.assign(iid, why, pts))
+        return {"picked": n}
+
+    def assign(self, iid, why="", points=None):
+        iss = self.db.one("SELECT id, title, title_s FROM bl_issues WHERE id=?", (int(iid),))
+        if not iss:
+            return None
+        try:
+            aid = self.blog.request_articles([iss["id"]])["asks"][0]
+        except ValueError as e:
+            self.log("C", "note", f"글감을 맡기지 못함: {e}")
+            return None
+        title, points = iss["title_s"] or iss["title"], points or []
+        extra = "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (why or "없음") + "".join(f"\n- {p}" for p in points)
+        b = self._brief("A")
+        self.db.x("UPDATE bl_asks SET prompt = prompt || ?, meta=? WHERE id=?", (extra + ("\n\n" + b if b else ""), json.dumps({"team": 1}), aid))
+        wid = self.db.x("INSERT INTO tm_work(issue_id,ask_id,stage,title,why,points,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                        (iss["id"], aid, "draft", title, why, json.dumps(points, ensure_ascii=False), _iso(), _iso()))
+        self.log("C", "pick", f"주제 제안: {title}", detail={"why": why, "points": points})
+        self.log("A", "assign", f"초안 맡음: {title}")
+        return wid
+
+    # ---------- 원고 따라가기 ----------
+    def _set(self, w, **kv):
+        kv["updated"] = _iso()
+        self.db.x("UPDATE tm_work SET " + ", ".join(f"{k}=?" for k in kv) + " WHERE id=?", (*kv.values(), w["id"]))
+
+    def _open_ask(self, pid):
+        return self.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (pid,))
+
+    def track(self):
+        for w in self.db.q("SELECT * FROM tm_work WHERE stage='draft'"):
+            p = self.db.one("SELECT id, title FROM bl_posts WHERE issue_id=? ORDER BY id DESC", (w["issue_id"],))
+            if p:
+                self.db.x("UPDATE bl_posts SET origin='team' WHERE id=?", (p["id"],))
+                self._set(w, post_id=p["id"], stage="review", round=1, title=p["title"])
+                self.log("A", "draft", "1차 원고 올림", post=p["id"])
+                self.say("A", f"「{p['title']}」 초안 올렸습니다. 검수 부탁드립니다.", post=p["id"])
+                continue
+            a = self.db.one("SELECT status, result FROM bl_asks WHERE id=?", (w["ask_id"],))
+            if not a or a["status"] in ("cancelled", "done"):
+                self._set(w, stage="dropped", why=(w["why"] or "") + " · 글이 되지 못함: " + str((a or {}).get("result") or "요청이 취소됨")[:120] if a else "요청이 사라짐")
+                self.log("A", "note", f"글이 되지 못함: {w['title']}", ok=False)
+        for w in self.db.q("SELECT * FROM tm_work WHERE stage='rewrite'"):
+            if not self._open_ask(w["post_id"]):
+                self._set(w, stage="review", round=w["round"] + 1)
+                self.log("A", "draft", f"{w['round'] + 1}차 원고 올림", post=w["post_id"])
+        for w in self.db.q("SELECT * FROM tm_work WHERE stage IN ('passed','review','rejected')"):
+            p = self.db.one("SELECT status, url, naver, error FROM bl_posts WHERE id=?", (w["post_id"],))
+            if not p:
+                self._set(w, stage="dropped")
+            elif p["status"] == "published" and w["stage"] != "published":
+                self._set(w, stage="published")
+                self.log("P", "publish", f"「{w['title']}」 발행", post=w["post_id"], detail={"url": p["url"]})
+            elif p["status"] in ("rejected", "expired") and w["stage"] != "rejected":
+                self._set(w, stage="dropped")
+            elif p["status"] == "failed" and w["stage"] == "passed" and not self.db.one("SELECT id FROM tm_events WHERE post=? AND team='P' AND ok=0", (w["post_id"],)):
+                self.log("P", "fail", f"「{w['title']}」 발행 실패", post=w["post_id"], ok=False, detail={"why": p["error"] or "", "did": "글은 그대로 두고 사장에게 알림", "fix": "기존 블로그의 글 화면에서 다시 발행"})
+                self.blog.notify(f"발행에 실패했어요: {w['title']}", "블로그(팀) · 발행 실패", key=f"team:pubfail:{w['post_id']}", link="#team/log")
+
+    def _text(self, p):
+        nv = json.loads(p["naver"] or "null")
+        c = nv or json.loads(p["content"] or "{}")
+        out = [f"제목: {c.get('title') or p['title']}", str(c.get("intro") or "")]
+        for s in c.get("sections") or []:
+            out.append("## " + str(s.get("heading") or s.get("title") or ""))
+            for k in ("body", "lines", "paragraphs", "bullets", "items"):
+                v = s.get(k)
+                out.append(v if isinstance(v, str) else "\n".join(str(x) for x in v) if isinstance(v, list) else "")
+        return "\n".join(x for x in out if x)[:14000]
+
+    def review(self, w):
+        p = self.blog.post_row(w["post_id"])
+        if p["status"] != "pending":
+            return None
+        chk, res = json.loads(p["chk"] or "{}"), json.loads(p["research"] or "{}")
+        facts = "\n".join(f"- {f.get('text') or f.get('fact') or ''} ({f.get('source') or f.get('url') or ''})" for f in (res.get("facts") or [])[:25])
+        extra = self._brief("B")
+        data = self._llm("B", SYS_B, f"{w['round']}차 원고다. 네 가지를 본다: 회사 규정(rule), 글투(voice), 제목(title), 사실과 출처(facts).\n"
+                         "회사 규정:\n" + "\n".join(f"- {r}" for r in RULES[:2]) +
+                         f"\n글투 기준(사장 글투):\n{self.blog.voice()[:1500] or '정해진 글투 없음. 쉬운 말, 짧은 문장.'}\n"
+                         "제목 기준: 검색 결과에서 잘리지 않게 짧고, 무엇을 알려 주는지 분명하게.\n"
+                         f"사실 기준: 원고의 숫자·날짜·금액은 아래 확인된 사실 안에 있어야 한다.\n확인된 사실:\n{facts or '- 없음'}\n\n"
+                         + (extra + "\n\n" if extra else "") + f"원고:\n{self._text(p)}\n\n"
+                         '답 형식: {"pass":true/false,"checks":{"rule":true/false,"voice":true/false,"title":true/false,"facts":true/false},'
+                         '"comments":[{"where":"원고의 어느 부분(짧게 인용)","say":"무엇을 어떻게 고칠지"}],"summary":"한 문장 결론","note":"앞으로 모든 글에 적용할 기준이 새로 생겼으면 한 문장, 없으면 빈 문자열"}',
+                         f"{w['round']}차 원고 검수", post=p["id"])
+        checks = {k: bool((data.get("checks") or {}).get(k, True)) for k, _ in CHECKS}
+        com = [{"where": str(x.get("where") or "")[:120], "say": str(x.get("say") or "")[:300]} for x in (data.get("comments") or []) if isinstance(x, dict) and x.get("say")][:6]
+        flags = [f["msg"] for f in chk.get("flags", [])] if p["level"] != "pass" else []
+        ok = bool(data.get("pass")) and all(checks.values()) and not flags
+        hist = json.loads(w["comments"] or "[]") + [{"round": w["round"], "at": _iso(), "pass": ok, "summary": str(data.get("summary") or "")[:200], "items": com, "auto": flags}]
+        self._set(w, checks=json.dumps(checks), comments=json.dumps(hist, ensure_ascii=False))
+        note = str(data.get("note") or "").strip()
+        if note and not self.db.one("SELECT id FROM tm_notes WHERE text=?", (note[:200],)):
+            try:
+                self.db.x("INSERT INTO tm_notes(team,text,src,at) VALUES(?,?,?,?)", ("B", note[:200], f"원고 #{p['id']} 검수", _iso()))
+            except Exception:
+                pass
+        if ok and not self.blog._auto_ok(p):
+            # 검수는 통과했지만 기존 블로그의 자동 승인 조건(같은 주제 글, 채점 기준, 내 자료)에 걸린 글: 자동으로 내보내지 않고 사장이 본다
+            self._set(w, stage="rejected")
+            did = self.doc("reject", p["title"], "B", {"post": p["id"], "hold": 1, "why": "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래).", "items": [], "rounds": w["round"]})
+            self.log("B", "reject", "검수 통과, 자동 발행 조건에 걸려 결재에 올림", post=p["id"], doc=did)
+            self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그(팀) · 결재", key=f"team:hold:{p['id']}", link="#team/appr")
+            return "rejected"
+        if ok:
+            try:
+                msg = self.blog.approve(p["id"])["msg"]
+            except ValueError as e:
+                msg = f"발행 대기열에 올리지 못함: {e}"
+            self._set(w, stage="passed")
+            self.log("B", "pass", f"{w['round']}차 원고 통과", post=p["id"])
+            self.log("P", "queue", f"발행 대기열에 올림: {msg}"[:200], post=p["id"])
+            self.say("B", f"「{p['title']}」 통과입니다. 발행 대기열에 올렸습니다.", post=p["id"])
+            return "passed"
+        tips = [f"{x['where']}: {x['say']}" if x["where"] else x["say"] for x in com] + flags
+        if w["round"] <= int(self.cfg()["rounds"]):
+            self.blog.request_naver(p["id"], "검수팀 의견\n" + "\n".join(f"- {t}" for t in tips))
+            self._set(w, stage="rewrite")
+            self.log("B", "review", f"{w['round']}차 원고에 의견 {len(tips)}건", post=p["id"])
+            self.say("B", f"작성팀, 「{p['title']}」에 의견 {len(tips)}건입니다. {str(data.get('summary') or '')[:120]}", post=p["id"])
+            return "rewrite"
+        self._set(w, stage="rejected")
+        did = self.doc("reject", p["title"], "B", {"post": p["id"], "why": str(data.get("summary") or "")[:300], "items": tips[:6], "rounds": w["round"]})
+        self.log("B", "reject", f"{w['round']}번 봤지만 통과시키지 못해 결재에 올림", post=p["id"], doc=did)
+        self.say("B", f"「{p['title']}」은 {w['round']}번 고쳤지만 통과시키지 못했습니다. 규정 제4조에 따라 발행하지 않고 결재에 올립니다.", post=p["id"])
+        self.blog.notify(f"검수팀이 반려했어요: {p['title']}", "블로그(팀) · 결재", key=f"team:reject:{p['id']}", link="#team/appr")
+        return "rejected"
+
+    def pass_by_boss(self, wid):
+        """검수팀 없이 사장이 직접 통과(검수팀 미연결일 때의 길). 기존 블로그의 승인과 같다."""
+        w = self.db.one("SELECT * FROM tm_work WHERE id=?", (int(wid),))
+        if not w or not w["post_id"] or w["stage"] not in ("review", "rejected"):
+            raise ValueError("지금 통과시킬 수 있는 원고가 아니에요")
+        msg = self.blog.approve(w["post_id"])["msg"]
+        self._set(w, stage="passed")
+        self.log("S", "pass", "사장이 직접 통과시킴", post=w["post_id"])
+        return {"msg": msg}
+
+    def hold(self, wid):
+        """이 글 발행 멈춤: 아직 나가지 않은 글을 반려 상태로 돌린다(이미 나간 글은 네이버에서 직접)."""
+        w = self.db.one("SELECT * FROM tm_work WHERE id=?", (int(wid),))
+        if not w or not w["post_id"]:
+            raise ValueError("멈출 원고가 없어요")
+        self.blog.reject(w["post_id"], "블로그(팀)에서 발행 멈춤")
+        self._set(w, stage="dropped")
+        self.log("S", "hold", "사장이 발행을 멈춤", post=w["post_id"])
+        return {"ok": True}
+
+    # ---------- 결재 ----------
+    def doc(self, kind, title, by, body):
+        label = {"reject": "보고", "proposal": "기안", "request": "요청"}[kind]
+        m = _now().strftime("%m")
+        n = self.db.one("SELECT COUNT(*) AS n FROM tm_docs WHERE kind=? AND substr(created,6,2)=?", (kind, m))["n"] + 1
+        return self.db.x("INSERT INTO tm_docs(no,kind,title,by,body,created) VALUES(?,?,?,?,?,?)",
+                         (f"{label} 제{m}-{n:02d}호", kind, str(title)[:120], by, json.dumps(body, ensure_ascii=False), _iso()))
+
+    def decide(self, did, action, opinion=""):
+        d = self.db.one("SELECT * FROM tm_docs WHERE id=?", (int(did),))
+        if not d or d["state"] != "open":
+            raise ValueError("이미 처리한 문서예요")
+        body, op = json.loads(d["body"] or "{}"), str(opinion or "").strip()[:300]
+        if d["kind"] == "reject":
+            w = self.db.one("SELECT * FROM tm_work WHERE post_id=?", (body.get("post"),))
+            if action == "rewrite":
+                self.blog.request_naver(body["post"], "사장 결재 의견\n- " + (op or body.get("why") or "검수팀 의견대로 다시 쓸 것"))
+                if w:
+                    self._set(w, stage="rewrite", round=0)
+                state = "returned"
+            elif action == "publish" and body.get("hold"):      # 검수는 통과한 글을 사장이 직접 승인(사람 승인)
+                self.blog.approve(body["post"])
+                if w:
+                    self._set(w, stage="passed")
+                state = "approved"
+            elif action == "discard":
+                self.blog.reject(body["post"], "결재에서 버림")
+                if w:
+                    self._set(w, stage="dropped")
+                state = "rejected"
+            else:
+                raise ValueError("다시 쓰게 하거나 버릴 수 있어요")
+        else:
+            if action not in ("approve", "reject", "return"):
+                raise ValueError("승인·반려·보완 가운데 골라 주세요")
+            state = {"approve": "approved", "reject": "rejected", "return": "returned"}[action]
+            if action == "approve" and body.get("note"):
+                try:
+                    self.db.x("INSERT INTO tm_notes(team,text,src,at) VALUES(?,?,?,?)", (d["by"], str(body["note"])[:200], d["no"] + " 승인", _iso()))
+                except Exception:
+                    pass
+        self.db.x("UPDATE tm_docs SET state=?, decided=?, opinion=? WHERE id=?", (state, _iso(), op, d["id"]))
+        word = {"approved": "승인", "rejected": "반려", "returned": "보완 지시"}[state]
+        self.log("S", "decide", f"{d['no']} {word}: {d['title']}"[:200], doc=d["id"])
+        self.say("boss", f"{d['no']} 「{d['title']}」 {word}." + (f" {op}" if op else ""))
+        return self.view("appr")
+
+    # ---------- 조회·보고·회의(사실만으로 만든다) ----------
+    def _day_facts(self, day):
+        out = {}
+        for k in TEAMS:
+            ev = self.db.q("SELECT kind, what, ok, cost, at FROM tm_events WHERE day=? AND team=? ORDER BY id", (day, k))
+            n = lambda *kinds: sum(1 for e in ev if e["kind"] in kinds)       # noqa: E731
+            done = {"A": f"초안·고쳐 쓰기 {n('draft')}건", "B": f"검수 {n('pass', 'review', 'reject')}편, 통과 {n('pass')}편, 반려 {n('reject')}편",
+                    "C": f"주제 제안 {n('pick')}건"}[k]
+            fails = [e for e in ev if not e["ok"]]
+            out[k] = {"done": done if ev else "기록 없음", "miss": (fails[-1]["what"] + " 실패" if fails else "없음"), "n": len(ev),
+                      "cost": round(sum(e["cost"] for e in ev), 4), "first": _hm(ev[0]["at"]) if ev else "", "last": _hm(ev[-1]["at"]) if ev else ""}
+        return out
+
+    def _queue(self):
+        return {s: self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE stage=?", (s,))["n"] for s in ("draft", "review", "rewrite", "passed")}
+
+    def standup(self):
+        day, y = _now().strftime("%Y-%m-%d"), (_now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        f, q = self._day_facts(y), self._queue()
+        plan = {"C": f"글감 {self.cfg()['daily']}건 고르기", "A": f"작성 {q['draft']}편, 고쳐 쓰기 {q['rewrite']}편", "B": f"검수 대기 {q['review']}편"}
+        rows = [{"team": k, "y": f[k]["done"], "t": plan[k], "b": self.ready(k) or (f[k]["miss"] if f[k]["miss"] != "없음" else "없음")} for k in ("C", "A", "B")]
+        self.db.x("INSERT INTO tm_meet(kind,day,at,data) VALUES(?,?,?,?)", ("standup", day, _iso(), json.dumps({"rows": rows}, ensure_ascii=False)))
+        self.log("S", "meet", "아침 조회")
+
+    def report(self):
+        day = _now().strftime("%Y-%m-%d")
+        f, q = self._day_facts(day), self._queue()
+        nxt = {"A": f"작성 {q['draft']}편, 고쳐 쓰기 {q['rewrite']}편 이어서", "B": f"검수 대기 {q['review']}편", "C": "내일 아침 글감 고르기"}
+        pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"]
+        rej = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='reject'", (day,))["n"]
+        data = {"sum": f"발행 {pub}편, 반려 {rej}편", "pub": pub, "cost": round(sum(v["cost"] for v in f.values()), 4),
+                "teams": [dict(f[k], team=k, next=nxt[k]) for k in ("A", "B", "C")]}
+        self.db.x("INSERT OR REPLACE INTO tm_reports(day,at,data,seen) VALUES(?,?,?,0)", (day, _iso(), json.dumps(data, ensure_ascii=False)))
+        self.log("S", "report", "일일 업무 보고")
+
+    def weekly(self):
+        """주간 회의: 지난 7일 숫자를 놓고 조사팀·검수팀이 한 번씩 말한다(작성팀 몫은 숫자 보고). 제안은 기안으로 결재에 올린다."""
+        cmp_, talks, props = self.compare(7), [], []
+        facts = (f"지난 7일. 블로그(팀): 발행 {cmp_['team']['n']}편, 편당 조회 {cmp_['team']['views']}, 고쳐 쓴 횟수 편당 {cmp_['team']['rewrites']}, 반려 {cmp_['team']['rejected']}편. "
+                 f"기존 블로그: 발행 {cmp_['solo']['n']}편, 편당 조회 {cmp_['solo']['views']}.")
+        top = sorted([r for r in cmp_["rows"] if r["views"] is not None], key=lambda r: -r["views"])[:5]
+        facts += " 많이 읽힌 글: " + ("; ".join(f"{r['title']}({r['views']}회, {'팀' if r['origin'] == 'team' else '기존'})" for r in top) or "아직 숫자 없음")
+        talks.append({"team": "A", "text": f"지난주 보고드립니다. {facts}"})
+        fmt = '답 형식: {"say":"회의에서 할 말 두세 문장","proposal":{"title":"제안 제목","why":"근거","note":"승인되면 모든 글에 적용할 기준 한 문장"} 또는 null}'
+        for k, sys_ in (("C", SYS_C), ("B", SYS_B)):
+            try:
+                said = "\n".join(f"{TEAMS[t['team']]['name']}: {t['text']}" for t in talks)
+                d = self._llm(k, sys_, f"주간 회의다. 지금까지 나온 말:\n{said}\n\n{self._brief(k)}\n\n숫자를 근거로 무엇을 바꿀지 말한다. 근거 없는 추측은 추측이라고 밝힌다. 앞사람 말에 동의하지 않으면 반론한다.\n{fmt}", "주간 회의 발언")
+                talks.append({"team": k, "text": str(d.get("say") or "")[:500]})
+                pr = d.get("proposal")
+                if isinstance(pr, dict) and pr.get("title"):
+                    props.append((k, pr))
+            except Off as e:
+                talks.append({"team": k, "text": "", "absent": str(e)[:80]})
+        decisions = []
+        for k, pr in props[:2]:
+            self.doc("proposal", str(pr["title"])[:120], k, {"why": str(pr.get("why") or "")[:400], "note": str(pr.get("note") or "")[:200]})
+            decisions.append(f"{TEAMS[k]['name']} 제안 「{str(pr['title'])[:60]}」을 결재에 올린다.")
+        m = _now().strftime("%m")
+        n = self.db.one("SELECT COUNT(*) AS n FROM tm_meet WHERE kind='weekly' AND substr(at,6,2)=?", (m,))["n"] + 1
+        self.db.x("INSERT INTO tm_meet(no,kind,day,at,data) VALUES(?,?,?,?,?)",
+                  (f"회의록 제{m}-{n:02d}호", "weekly", _now().strftime("%Y-%m-%d"), _iso(),
+                   json.dumps({"facts": facts, "talks": talks, "decisions": decisions, "stats": cmp_["team"]}, ensure_ascii=False)))
+        self.log("S", "meet", "주간 회의")
+        if decisions:
+            self.blog.notify(f"주간 회의에서 기안 {len(decisions)}건이 올라왔어요", "블로그(팀) · 결재", key=f"team:weekly:{_now():%Y-%m-%d}", link="#team/appr")
+
+    # ---------- 실적: 기존 블로그와 견주기 ----------
+    def compare(self, days=30):
+        cut, views = _iso(_now() - timedelta(days=int(days))), {}
+        try:
+            views = self.blog.stats.by_pid()
+        except Exception:
+            pass
+        rows, grp = [], {k: {"n": 0, "views": [], "rewrites": 0, "first": 0, "rejected": 0} for k in ("team", "solo")}
+        for p in self.db.q("SELECT id, title, origin, status, level, rewrites, created, published, url, naver FROM bl_posts WHERE created >= ? ORDER BY id DESC", (cut,)):
+            o = "team" if p["origin"] == "team" else "solo"
+            g = grp[o]
+            if p["status"] == "rejected":
+                g["rejected"] += 1
+            if p["status"] != "published":
+                continue
+            v = (views.get(p["id"]) or {}).get("views")
+            nv = json.loads(p["naver"] or "null") or {}
+            w = self.db.one("SELECT round FROM tm_work WHERE post_id=?", (p["id"],)) if o == "team" else None
+            rw = max(0, (w["round"] - 1) if w else int(p["rewrites"] or 0))
+            g["n"] += 1
+            g["rewrites"] += rw
+            g["first"] += 1 if rw == 0 else 0
+            if v is not None:
+                g["views"].append(v)
+            rows.append({"id": p["id"], "title": p["title"], "origin": o, "published": p["published"], "views": v, "rewrites": rw, "url": nv.get("url") or p["url"]})
+        out = {"days": int(days), "rows": rows}
+        for k, g in grp.items():
+            out[k] = {"n": g["n"], "views": round(sum(g["views"]) / len(g["views"])) if g["views"] else None, "counted": len(g["views"]),
+                      "rewrites": round(g["rewrites"] / g["n"], 1) if g["n"] else 0, "first": round(100 * g["first"] / g["n"]) if g["n"] else None, "rejected": g["rejected"]}
+        return out
+
+    def trail(self, pid):
+        """글 한 편의 이력(어느 쪽 글이든): 블로그(팀) 기록 + 글 자체의 시각."""
+        p = self.blog.post_row(pid)
+        ev = [{"at": e["at"], "team": e["team"], "what": e["what"], "ok": bool(e["ok"])} for e in self.db.q("SELECT * FROM tm_events WHERE post=? ORDER BY id", (p["id"],))]
+        base = [{"at": p["created"], "team": "A", "what": "글이 만들어짐", "ok": True}]
+        if p["approved"]:
+            base.append({"at": p["approved"], "team": "S" if dict(p).get("origin") != "team" else "B", "what": "승인", "ok": True})
+        if p["published"]:
+            base.append({"at": p["published"], "team": "P", "what": "발행", "ok": True})
+        return {"id": p["id"], "origin": dict(p).get("origin") or "solo", "events": sorted(ev or base, key=lambda e: e["at"])}
+
+    # ---------- 1분마다 ----------
+    def _once(self, kind, key):
+        d = dict(self.db.get_setting("team_done") or {})
+        if d.get(kind) == key:
+            return False
+        d[kind] = key
+        self.db.set_setting("team_done", d)
+        return True
+
+    def tick(self):
+        c, n = self.cfg(), _now()
+        if not c["open"] or time.time() - getattr(self, "_last", 0) < 50:
+            return
+        self._last = time.time()
+        day, hm = n.strftime("%Y-%m-%d"), n.strftime("%H:%M")
+        self.track()
+        if hm >= c["c_time"] and self._once("research", day):
+            self.research()
+        for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
+            if self._open_ask(w["post_id"]) or self.ready("B"):
+                continue
+            try:
+                self.review(w)
+            except Off:
+                pass
+            break                                   # 한 번에 한 편만(나머지는 다음 1분에)
+        if hm >= c["standup"] and self._once("standup", day):
+            self.standup()
+        if hm >= c["report"] and self._once("report", day):
+            self.report()
+        if n.weekday() == 0 and hm >= c["weekly"] and self._once("weekly", day):
+            self.weekly()
+
+    # ---------- 화면 ----------
+    def brief(self):
+        c = self.cfg()
+        docs = self.db.one("SELECT COUNT(*) AS n FROM tm_docs WHERE state='open'")["n"]
+        q = self._queue()
+        pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (_now().strftime("%Y-%m-%d"),))["n"]
+        return {"open": c["open"], "docs": docs, "doing": q["draft"] + q["review"] + q["rewrite"], "pub": pub}
+
+    def _desk(self, k):
+        day = _now().strftime("%Y-%m-%d")
+        ev = self.db.q("SELECT at, what, kind, ok FROM tm_events WHERE day=? AND team=? ORDER BY id", (day, k))
+        stage = {"A": ("draft", "rewrite"), "B": ("review",), "C": ()}[k]
+        cur = self.db.one(f"SELECT id, title, stage, round, post_id FROM tm_work WHERE stage IN ({','.join('?' * len(stage))}) ORDER BY id LIMIT 1", stage) if stage else None
+        why = self.ready(k)
+        state = ("일 못 함" if why and k != "A" and why != "업무 중지 중" else "업무 중지" if why else
+                 {"A": "초안 쓰는 중", "B": "검수 중", "C": "조사 중"}[k] if cur else "퇴근" if ev and k == "C" else "기다리는 중")
+        return {"team": k, "state": state, "why": why, "busy": bool(cur) and not why, "work": dict(cur) if cur else None,
+                "first": _hm(ev[0]["at"]) if ev else "", "last": _hm(ev[-1]["at"]) if ev else "", "n": len(ev), "last_what": ev[-1]["what"] if ev else ""}
+
+    def _work_row(self, w):
+        p = self.db.one("SELECT status, level, published, url, naver FROM bl_posts WHERE id=?", (w["post_id"],)) if w["post_id"] else None
+        return {"id": w["id"], "post": w["post_id"], "title": w["title"], "stage": w["stage"], "label": STAGES.get(w["stage"], w["stage"]), "round": w["round"],
+                "created": w["created"], "updated": w["updated"], "published": p["published"] if p else None}
+
+    def view(self, tab, args=None):
+        a, c, day = args or {}, self.cfg(), _now().strftime("%Y-%m-%d")
+        base = {"open": c["open"], "teams": TEAMS, "now": _iso()}
+        if tab == "office":
+            docs = self.db.q("SELECT id, no, kind, title FROM tm_docs WHERE state='open' ORDER BY id DESC")
+            rep = self.db.one("SELECT day FROM tm_reports WHERE seen=0 ORDER BY day DESC")
+            msgs = [dict(m, tos=json.loads(m["tos"] or "[]"), acks=json.loads(m["acks"] or "{}")) for m in self.db.q("SELECT * FROM tm_msgs ORDER BY id DESC LIMIT 30")][::-1]
+            sched = [{"t": c["c_time"], "what": "조사팀 출근", "k": "research"}, {"t": c["standup"], "what": "아침 조회", "k": "standup"}, {"t": c["report"], "what": "일일 업무 보고", "k": "report"}]
+            done = self.db.get_setting("team_done") or {}
+            for s in sched:
+                s["done"] = done.get(s["k"]) == day
+            pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"]
+            return dict(base, desks=[self._desk(k) for k in ("A", "B", "C")], docs=[dict(d) for d in docs], report=rep["day"] if rep else None, msgs=msgs, sched=sched,
+                        pub=pub, cap=self.blog.cfg().get("publish_cap"), fails=self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND ok=0", (day,))["n"],
+                        a_times=str(self.db.get_setting("blog_auto_times") or ""))
+        if tab == "drafts":
+            ws = [self._work_row(w) for w in self.db.q("SELECT * FROM tm_work ORDER BY id DESC LIMIT 60")]
+            return dict(base, works=ws, count={s: sum(1 for w in ws if w["stage"] == s) for s in STAGES}, b_ready=self.ready("B"))
+        if tab == "draft":
+            w = self.db.one("SELECT * FROM tm_work WHERE id=?", (int(a.get("id") or 0),))
+            if not w:
+                raise ValueError("없는 원고예요")
+            p = self.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],)) if w["post_id"] else None
+            ev = [dict(e, detail=None) for e in self.db.q("SELECT id, at, team, kind, what, ms, cost, ok FROM tm_events WHERE post=? ORDER BY id", (w["post_id"],))] if w["post_id"] else []
+            return dict(base, work=dict(self._work_row(w), why=w["why"], points=json.loads(w["points"] or "[]"), checks=json.loads(w["checks"] or "null"),
+                                        comments=json.loads(w["comments"] or "[]")), checks=CHECKS, text=self._text(p) if p else "", level=p["level"] if p else None,
+                        status=p["status"] if p else None, events=ev, b_ready=self.ready("B"), rounds=c["rounds"])
+        if tab == "appr":
+            rows = [dict(d, body=json.loads(d["body"] or "{}")) for d in self.db.q("SELECT * FROM tm_docs ORDER BY (state='open') DESC, id DESC LIMIT 40")]
+            return dict(base, docs=rows, own=self.blog.brief().get("asks", 0))
+        if tab == "meet":
+            ms = [dict(m, data=json.loads(m["data"] or "{}")) for m in self.db.q("SELECT * FROM tm_meet ORDER BY id DESC LIMIT 12")]
+            return dict(base, meets=ms, weekly=c["weekly"], standup=c["standup"])
+        if tab == "report":
+            r = self.db.one("SELECT * FROM tm_reports WHERE day=?", (a["day"],)) if a.get("day") else self.db.one("SELECT * FROM tm_reports ORDER BY day DESC")
+            if r:
+                self.db.x("UPDATE tm_reports SET seen=1 WHERE day=?", (r["day"],))
+            return dict(base, report=dict(r, data=json.loads(r["data"] or "{}")) if r else None, days=[x["day"] for x in self.db.q("SELECT day FROM tm_reports ORDER BY day DESC LIMIT 14")])
+        if tab == "log":
+            d = a.get("day") or day
+            sql, arg = "SELECT * FROM tm_events WHERE day=?", [d]
+            if a.get("team") in ("A", "B", "C", "P", "S"):
+                sql, arg = sql + " AND team=?", arg + [a["team"]]
+            if a.get("fail"):
+                sql += " AND ok=0"
+            if a.get("q"):
+                sql, arg = sql + " AND (what LIKE ? OR post = ?)", arg + [f"%{a['q']}%", int(a["q"]) if str(a["q"]).isdigit() else -1]
+            ev = [dict(e, detail=json.loads(e["detail"] or "null")) for e in self.db.q(sql + " ORDER BY id DESC LIMIT 200", arg)]
+            allv = self.db.q("SELECT team, ok, cost FROM tm_events WHERE day=?", (d,))
+            return dict(base, day=d, events=ev, count={k: sum(1 for e in allv if e["team"] == k) for k in ("A", "B", "C", "P", "S")}, total=len(allv),
+                        fails=sum(1 for e in allv if not e["ok"]), cost=round(sum(e["cost"] for e in allv), 4))
+        if tab == "people":
+            mon = _now() - timedelta(days=_now().weekday())
+            out = []
+            for k in ("A", "B", "C"):
+                marks = []
+                for i in range(7):
+                    dd = (mon + timedelta(days=i)).strftime("%Y-%m-%d")
+                    ev = self.db.q("SELECT ok FROM tm_events WHERE day=? AND team=?", (dd, k))
+                    marks.append("-" if not ev else "o" if any(e["ok"] for e in ev) else "x")
+                first = self.db.one("SELECT MIN(day) AS d FROM tm_events WHERE team=?", (k,))["d"]
+                wk = (mon.strftime("%Y-%m-%d"),)
+                n = lambda kind: self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE team=? AND kind=? AND day>=?", (k, kind, *wk))["n"]      # noqa: E731
+                stats = {"A": [(n("draft"), "이번 주 원고"), (self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE kind='publish' AND day>=?", wk)["n"], "발행")],
+                         "B": [(n("pass") + n("review") + n("reject"), "이번 주 검수"), (n("reject"), "반려")], "C": [(n("pick"), "이번 주 제안"), (n("fail"), "실패")]}[k]
+                rv = self.db.q("SELECT good, text, at FROM tm_reviews WHERE team=? ORDER BY id DESC", (k,))
+                note = self.db.one("SELECT text FROM tm_notes WHERE team=? AND off=0 ORDER BY id DESC", (k,))
+                hours = {"A": "예약 작업 시각 " + (str(self.db.get_setting("blog_auto_times") or "") or "블로그 설정을 따름"), "B": "원고가 올라올 때마다", "C": f"매일 {c['c_time']}"}[k]
+                out.append(dict(TEAMS[k], team=k, no=f"{k}-001", joined=first, hours=hours, marks=marks, stats=stats, note=note["text"] if note else "",
+                                cost=round(self.spent(k, True), 3), cap=c["month_cap"] if k != "A" else None, ready=self.ready(k),
+                                good=sum(1 for r in rv if r["good"]), bad=sum(1 for r in rv if not r["good"]), last=dict(rv[0]) if rv else None))
+            return dict(base, people=out)
+        if tab == "stats":
+            return dict(base, cmp=self.compare(int(a.get("days") or 30)))
+        if tab == "lib":
+            ms = {}
+            try:
+                ms = self.blog.mascot_state()
+            except Exception:
+                pass
+            return dict(base, notes=[dict(n) for n in self.db.q("SELECT * FROM tm_notes ORDER BY off, pin DESC, id DESC LIMIT 60")], voice=bool(self.blog.voice()), mascot=ms)
+        if tab == "admin":
+            keys = {k: (("…" + self._key(k)[-4:]) if self._key(k) else "") for k in ("B", "C")}
+            bc = self.blog.cfg()
+            return dict(base, cfg=c, keys=keys, ready={k: self.ready(k) for k in TEAMS}, spent={k: round(self.spent(k, True), 3) for k in ("B", "C")},
+                        today={k: round(self.spent(k), 3) for k in ("B", "C")}, rules=RULES, limits=self.LIMITS,
+                        blog={"cap": bc.get("publish_cap"), "naver_cap": bc.get("naver_cap"), "gap": bc.get("gap_min") or bc.get("naver_gap_min")},
+                        a_times=str(self.db.get_setting("blog_auto_times") or ""))
+        if tab == "co":
+            first = self.db.one("SELECT MIN(day) AS d FROM tm_events")["d"]
+            total = self.db.one("SELECT COUNT(*) AS n FROM bl_posts WHERE origin='team' AND status='published'")["n"]
+            return dict(base, since=first, total=total, cost=round(sum(self.spent(k, True) for k in ("B", "C")), 3),
+                        fails=self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND ok=0", (day,))["n"],
+                        today=self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=?", (day,))["n"],
+                        notes=self.db.one("SELECT COUNT(*) AS n FROM tm_notes WHERE off=0")["n"], bad=[k for k in ("B", "C") if self.ready(k) not in ("", "업무 중지 중")])
+        raise ValueError("없는 화면이에요")

@@ -1860,7 +1860,7 @@ class Blog:
             return 0
         n, cut = 0, _iso(_now() - timedelta(minutes=self.AUTO_WAIT_MIN))
         for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' AND created <= ? ORDER BY score DESC, id", (cut,)):
-            if not self._auto_ok(p) or self._art_wait(p):
+            if not self._auto_ok(p) or self._art_wait(p) or dict(p).get("origin") == "team":      # 블로그(팀) 글은 검수팀이 통과시킬 때만 나간다(moa/team.py)
                 continue
             try:
                 r = self.approve(p["id"], naver=bool(c["auto_approve_naver"]))
@@ -2347,7 +2347,7 @@ class Blog:
         c = json.loads(p["content"] or "{}")
         chk = json.loads(p["chk"] or "{}")
         nv = json.loads(p["naver"] or "null")
-        return {"id": p["id"], "title": p["title"], "keyword": p["keyword"], "angle": p["angle"], "score": p["score"], "status": p["status"],
+        return {"id": p["id"], "title": p["title"], "keyword": p["keyword"], "angle": p["angle"], "score": p["score"], "status": p["status"], "origin": dict(p).get("origin") or "solo",
                 "level": p["level"], "flags": chk.get("flags", [])[:3], "nflags": len(chk.get("flags", [])), "bottom": c.get("bottom_line", [])[:3],
                 "created": p["created"], "approved": p["approved"], "published": p["published"], "url": p["url"], "target": p["target"],
                 "error": p["error"], "grade": self._grades.get(int(p["id"])), "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn"))}), "chan": json.loads(p["chan"] or "{}")}

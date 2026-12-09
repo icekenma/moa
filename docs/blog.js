@@ -213,7 +213,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 안 올림", "wait");
     return `<a class="bl-post${p.thumb ? " has-th" : ""} st-${p.status}" href="#blog/post?id=${p.id}">
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
-      <div class="bl-pt">${pill(st, sc)}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
+      <div class="bl-pt">${pill(st, sc)}${pill(p.origin === "team" ? "팀" : "기존", p.origin === "team" ? "o-team" : "o-solo")}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
       ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그스팟 발행 ${whenLeft(p.eta.blog)}${p.eta.after_naver ? " (네이버 뒤)" : ""}</small>` : ""}
       ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
@@ -275,7 +275,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const chRow = (k, name, body) => `<div class="bl-ch"><div class="bl-chh"><b>${name}</b>${cd[k] ? pill(`${md(cd[k].at)} 올림`, "done") : ""}
       <button type="button" class="bl-tg" data-mark="${k}" aria-pressed="${!!cd[k]}">${cd[k] ? "올림 취소" : "올렸어요"}</button></div>${body}</div>`;
     return `<section class="bl-dhead">
-        <div class="bl-pt">${pill(st, sc)}${pill(lv, lc)}${p.keyword ? `<span class="bl-when">키워드 ${esc(p.keyword)}</span>` : ""}</div>
+        <div class="bl-pt">${pill(st, sc)}<a href="#team/trail?post=${p.id}" style="text-decoration:none">${pill(p.origin === "team" ? "팀 글 · 이력" : "기존 글 · 이력", p.origin === "team" ? "o-team" : "o-solo")}</a>${pill(lv, lc)}${p.keyword ? `<span class="bl-when">키워드 ${esc(p.keyword)}</span>` : ""}</div>
         <h1>${esc(p.title)}</h1>
         ${p.url ? `<a class="bl-url" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>` : pub && p.target === "local" ? `<small>테스트 저장으로 발행됨(노트북 data/blog_out)</small>` : ""}
         ${p.error ? `<p class="bl-err">${esc(p.error)}</p>` : ""}

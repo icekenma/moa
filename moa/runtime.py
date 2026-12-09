@@ -61,6 +61,8 @@ class Runtime:
         self.fire = Fire(self)            # 파이어(일찍 은퇴) 계획 — 개인 자료는 DB에만
         from .blog import Blog
         self.blog = Blog(self, data_dir)  # 블로그(이슈형 반자동 블로그) — 대화창으로 글을 받는다(API 안 씀)
+        from .team import Team
+        self.team = Team(self)            # 블로그(팀): 조사·작성·검수 세 팀이 글을 나눠 맡는다(글은 블로그의 것, 여기는 누가 무엇을 했는지)
         from .gather import Gather
         self.gather = Gather(self, data_dir)        # 수집: Ego Lite로 원하는 정보를 모아 표로(읽기만, 자동은 하루 한 번까지)
         from .rulebt import RuleBT
@@ -285,6 +287,10 @@ class Runtime:
                             self.blog.tick()  # 블로그: 하루 한 번 수집·만료·발행 대기열(1분에 한 번)
                         except Exception as e:
                             self.db.log("system", "error", f"블로그 오류: {e}", datetime.now().isoformat(timespec="seconds"))
+                        try:
+                            self.team.tick()  # 블로그(팀): 원고 따라가기·검수·조회·보고(1분에 한 번, 업무 중지면 아무것도 안 함)
+                        except Exception as e:
+                            self.db.log("system", "error", f"블로그(팀) 오류: {e}", datetime.now().isoformat(timespec="seconds"))
                         try:
                             self.gather.tick()  # 수집: 정해 둔 시각이 지난 것 하나씩(1분에 한 번)
                         except Exception as e:

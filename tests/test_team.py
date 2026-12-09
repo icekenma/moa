@@ -589,3 +589,37 @@ def test_topic_both_splits_the_day(env):
     assert t.research()["picked"] == 2
     links = [r["link"] for r in rt.db.q("SELECT link FROM bl_issues WHERE source='팀' ORDER BY id")]
     assert len(links) == 2 and sum(1 for x in links if x.startswith("team:compare:")) == 1                 # 맛집 1 + 생활 이슈 1
+
+
+def test_team_uses_what_the_gather_app_collected(env):
+    """수집 앱 자료 활용(v6.86): 조사팀은 가게 정보·모은 글 수를 보고 고르고, 비워 두면 모은 글이 많은 가게로 채우고, 작성팀 요청문에 가게 정보·되풀이된 말·모은 글 주소가 참고로 붙는다."""
+    rt, _ = env
+    t = ready(rt)
+    g = rt.gather
+    jid = g.add({"kind": "auto", "cfg": {"sector": "food", "picks": ["korean/불고기"], "regions": [{"sido": "서울", "sub": "강남구"}], "per": 2, "stores": 3, "every": 12}})["id"]
+    tk = g.auto.targets(g._job(jid))[0]
+    sid = {}
+    for i, (name, visit) in enumerate((("가집", 120), ("나집", 3400), ("다집", 50))):
+        sid[name] = rt.db.x("INSERT INTO ga_stores(job_id,tkey,kind,name,cat,addr,rank,visit,blogn,found_ts) VALUES(?,?,?,?,?,?,?,?,?,?)", (jid, tk["key"], "store", name, "한식", f"서울 강남구 가나로 {i + 1}", i, visit, 10, "t"))
+    for i in range(4):                             # 나집: 글 4편(주차가 4편에 나옴), 가집: 글 1편
+        d = {"title": f"나집 글 {i}", "link": f"https://blog.example/n/{i}", "sid": sid["나집"], "store": "나집", "body": "주차는 건물 뒤에 됩니다. 예약은 전화로." if i < 3 else "주차 가능"}
+        rt.db.x("INSERT INTO ga_rows(job_id,key,data,first_run,last_run,first_ts,last_ts) VALUES(?,?,?,1,1,'t','t')", (jid, f"n{i}", json.dumps(d, ensure_ascii=False)))
+    rt.db.x("INSERT INTO ga_rows(job_id,key,data,first_run,last_run,first_ts,last_ts) VALUES(?,?,?,1,1,'t','t')", (jid, "g0", json.dumps({"title": "가집 글", "link": "https://blog.example/g/0", "sid": sid["가집"], "body": "x"})))
+    bad = rt.db.x("INSERT INTO ga_jobs(name, kind, cfg, sched, created) VALUES('깨진 것', 'auto', ?, '{}', 't')", (json.dumps({"sector": "food"}),))      # 못 읽는 자동수집이 있어도 나머지는 본다
+    fs = t.food_stores()
+    assert bad and len(fs) == 1 and fs[0]["what"] == "불고기" and fs[0]["shops"] == ["나집", "가집", "다집"]          # 모은 글이 많은 순서
+    info = fs[0]["info"]["나집"]
+    assert info["posts"] == 4 and info["said"] == {"주차": 4, "예약": 3} and info["visit"] == 3400 and len(info["links"]) == 4
+    tid = g.add({"kind": "topic", "cfg": {"query": "강남 불고기 점심"}})["id"] if False else rt.db.x("INSERT INTO ga_jobs(name, kind, cfg, sched, created) VALUES('강남 불고기 점심', 'topic', '{}', '{}', 't')")
+    rt.db.x("INSERT INTO ga_rows(job_id,key,data,first_run,last_run,first_ts,last_ts) VALUES(?,?,?,1,1,'t','t')", (tid, "t0", json.dumps({"title": "강남 불고기 점심 특선 모음", "link": "https://blog.example/t/0"})))
+    assert t.gather_topics()[0]["name"] == "강남 불고기 점심" and t.gather_refs("강남 불고기")[0]["link"].endswith("/t/0") and t.gather_refs("없는 낱말 조합") == []
+    t.save_cfg({"topic": "food", "daily": 1})
+    seen = []
+    t.call["C"] = fake({"say": "", "picks": [{"area": fs[0]["area"], "what": "불고기", "shops": [], "note": "주차", "why": "수집 글이 많음", "points": []}]}, seen)
+    assert t.research()["picked"] == 1
+    assert "나집(리뷰 3,400 · 수집 글 4편)" in seen[0] and "수집해 둔 주제" in seen[0] and "강남 불고기 점심 (글 1편)" in seen[0]
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE source='팀'")
+    assert "견줄 가게: 나집, 가집, 다집" in iss["summary"]                                                   # 조사팀이 비워 둬도 수집해 둔 가게로 채운다
+    pr = next(a for a in rt.blog.asks(team=True) if a["kind"] == "article")["prompt"]
+    assert "■ 수집 자료" in pr and "[나집] 분류 한식 · 주소 서울 강남구 가나로 2 · 방문자 리뷰 3,400건" in pr and "여러 글(3편 이상)에 나온 말: 주차(4편), 예약(3편)" in pr
+    assert "https://blog.example/n/3" in pr and "문장을 옮기지 않고" in pr and "남의 사진은 쓰지 않는다" in pr

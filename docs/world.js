@@ -40,6 +40,7 @@
           <a class="wd-set" href="#settings" aria-label="설정">${GEAR}</a>
           <p class="wd-date">${now.getMonth() + 1}월 ${now.getDate()}일 ${DOW[now.getDay()]}요일</p>
           <h1 class="wd-mark">우석World</h1>
+          <img class="wd-otter" src="mascot/other.webp" alt="" width="92" height="100" decoding="async">
         </header>
         <nav class="wd-apps" id="wdApps" aria-label="앱" ${many ? "data-many" : ""}>${tiles(live)}</nav></div>
         <section class="wd-todo" id="wdTodo" hidden></section>

@@ -121,3 +121,11 @@ html.has-dock .px-app{height:calc(100dvh - var(--dock-full))}
 .wd-fit .wd-todo{margin-top:6px}
 .wd-fit .wd-foot{padding:22px 0 calc(18px + var(--safe-b))}
 @media (max-height:780px){.wd-fit .wd-apps[data-many] .wd-app:not(.wd-main) .wd-desc{display:none}.wd-fit .wd-apps[data-many] .wd-name{font-size:21px}.wd-fit .wd-apps[data-many] .wd-main .wd-name{font-size:28px}.wd-fit .wd-head{padding:12px 0 12px}.wd-fit .wd-mark{font-size:38px}}
+
+/* v6.63 수달 캐릭터(기준이): 머리말 오른쪽 아래에 한 번 올라와 선다. 누르는 것이 아니라 꾸밈이다 */
+.wd-otter{position:absolute;right:46px;bottom:14px;height:100px;width:auto;pointer-events:none;filter:drop-shadow(0 8px 10px rgba(16,36,58,.18));transform-origin:50% 100%;animation:wd-otter .7s cubic-bezier(.3,1.4,.4,1) .35s both}
+.wd-fit .wd-otter{height:84px;bottom:8px}
+@keyframes wd-otter{from{opacity:0;transform:translateY(18px) scale(.9)}to{opacity:1;transform:none}}
+@media (max-height:780px){.wd-fit .wd-otter{height:66px;bottom:6px}}
+@media (max-width:359px){.wd-otter{display:none}}
+@media (prefers-reduced-motion:reduce){.wd-otter{animation:none}}

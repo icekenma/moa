@@ -4349,3 +4349,11 @@ html .rp-k .rp-step>.rp-in{flex:0 0 auto;margin:0}
 .sc-res li span{justify-self:end;font-weight:700;font-size:12px}
 .sc-res li.ok span{color:#1F9D63}.sc-res li.no span{color:#D9482B}
 .sc-res li p{grid-column:1/-1;margin:0;font-size:12.5px;opacity:.85;overflow-wrap:anywhere}
+
+/* v6.63 빈 화면 안내 그림을 수달 캐릭터로: 가계부·파이어는 저금통, 리모콘은 휴대폰, 나머지는 돋보기를 든 수달 */
+:root{--otter:url(mascot/other.webp)}
+:root[data-app=ledger],:root[data-app=fire]{--otter:url(mascot/finance.webp)}
+:root[data-app=remote]{--otter:url(mascot/tech.webp)}
+.empty:not(.loading):not(.small):not(.sm)::before{width:54px;height:58px;border-radius:0;box-shadow:none;background:var(--otter) center/contain no-repeat}
+.bl-empty::before,.ga-empty::before,.fi-empty::before{content:"";display:block;width:54px;height:58px;margin:0 auto 8px;background:var(--otter) center/contain no-repeat}
+.ga-empty::before{margin:0 0 4px}

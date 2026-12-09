@@ -1110,3 +1110,36 @@ def test_fish_fetch_saves_only_fish_results(env, tmp_path):
     r = b.fish_fetch([u, "https://example.com/a.mp4", "https://platform.r2.fish.audio/tasks/../../x/0.mp4"])
     assert [f["ok"] for f in r["files"]] == [True, False, False] and r["files"][0]["name"] == "17128edc-0.mp4"
     assert os.path.isfile(os.path.join(str(tmp_path), "fish", "17128edc-0.mp4"))
+
+
+def test_new_category_gets_its_own_mascot(env, tmp_path):
+    """v6.60 새 갈래가 생기면 캐릭터 할 일에 오르고, 그림·영상 주소를 넘기면 앱이 받아 딱지를 만들고, 화면이 보낸 장면으로 움짤을 만든다."""
+    import base64, io
+    from PIL import Image, ImageDraw
+    from moa import blog_cards as BC
+    rt, _ = env
+    b = rt.blog
+    rt.data_dir = str(tmp_path)
+    old, BC.MASCOT_EXTRA = BC.MASCOT_EXTRA, str(tmp_path / "mascot")
+    try:
+        assert b.mascot_state()["todo"] == []
+        rt.db.set_setting("naver_menu", {"menu": [{"name": "반려동물", "cats": ["pet"]}]})
+        assert [t["key"] for t in b.mascot_state()["todo"]] == ["pet"] and BC.mascot_key("pet") == "other"
+        im = Image.new("RGB", (400, 400), (249, 245, 233)); ImageDraw.Draw(im).ellipse([120, 100, 280, 320], fill=(70, 50, 45))
+        buf = io.BytesIO(); im.save(buf, "JPEG"); jpg = buf.getvalue()
+
+        class R:
+            ok, status_code = True, 200
+            def __init__(self, c): self.content = c
+        b.http = lambda method, url, **k: R(jpg if url.endswith(".jpg") else b"\\x00mp4" * 50)
+        u = "https://platform.r2.fish.audio/tasks/2026-12-09/" + "ab" * 16
+        with pytest.raises(ValueError):
+            b.mascot_add("tax", u + "/0.jpg", u + "/0.mp4")
+        assert b.mascot_add("pet", u + "/0.jpg", u.replace("ab", "cd") + "/0.mp4")["ok"]
+        st = b.mascot_state()
+        assert st["pending"] == ["pet"] and st["todo"] == [] and BC.mascot_key("pet") == "pet" and BC.mascot_gif("pet").endswith("gijun-other.gif")
+        fr = ["data:image/jpeg;base64," + base64.b64encode(jpg).decode()] * 12
+        assert b.mascot_frames("pet", fr)["frames"] == 12 and BC.mascot_gif("pet").endswith("gijun-pet.gif") and b.mascot_state()["pending"] == []
+        assert b.naver_img(1, "gijun-pet.gif").endswith("gijun-pet.gif")
+    finally:
+        BC.MASCOT_EXTRA = old

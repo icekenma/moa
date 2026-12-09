@@ -773,6 +773,35 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     nvImgs();
     if (B.sheet) { if (B.sub === "chan") showSheet(); else closeSheet(); }
   }
+  // 갈래별 캐릭터(v6.60): 서버가 받아 둔 영상에서 장면을 뽑아 보내면 서버가 움짤로 만든다(서버에는 영상을 푸는 도구가 없어서 화면이 대신 한다)
+  let mascotBusy = false;
+  async function mascotBuild() {
+    if (mascotBusy) return [];
+    mascotBusy = true;
+    const done = [];
+    try {
+      const st = await GET("/api/blog/mascot");
+      for (const key of st.pending || []) {
+        const res = await fetch(apiBase() + `/api/blog/mascot/${key}/video`, { headers: authHeaders() });
+        if (!res.ok) continue;
+        const v = document.createElement("video");
+        v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(await res.blob());
+        await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no; setTimeout(no, 15000); });
+        const c = document.createElement("canvas"); c.width = c.height = 360;
+        const g = c.getContext("2d"), frames = [];
+        for (let t = 0; t < Math.min(v.duration, 6) - 0.05 && frames.length < 60; t += 0.1) {
+          await new Promise((ok) => { v.onseeked = ok; v.currentTime = t; setTimeout(ok, 1500); });
+          g.drawImage(v, 0, 0, 360, 360);
+          frames.push(c.toDataURL("image/jpeg", 0.86));
+        }
+        URL.revokeObjectURL(v.src);
+        done.push(await api("POST", `/api/blog/mascot/${key}/frames`, { frames }));
+      }
+    } finally { mascotBusy = false; }
+    return done;
+  }
+  window.blogMascotBuild = mascotBuild;
+
   async function reload(full) {
     B.v = await GET("/api/blog");
     if (full) B.picks = null;
@@ -1031,6 +1060,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         sheet.addEventListener("close", () => { B.sheet = null; });
         window.addEventListener("hashchange", () => { if (B.sheet) closeSheet(); });
       }
+      mascotBuild().catch(() => {});          // 새로 받은 갈래별 캐릭터 영상이 있으면 움짤로 만든다(뒤에서, 한 번)
       B.sheet = null;
       B.post = null;
       if (B.sub === "post") B.post = await GET(`/api/blog/post/${Number(h.params.get("id"))}`);

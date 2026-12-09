@@ -20,12 +20,49 @@
   const host = () => $("#rmApp");
   const alive = () => { const h = host(); return !!h && h.isConnected; };
   function stopTimers() { clearInterval(R.poll); clearInterval(R.tick); R.poll = R.tick = 0; }
+
+  // 소리 듣기(v6.60): 노트북에서 나가는 소리를 조각으로 받아 이어 튼다. 누른 손길 안에서 소리 장치를 열어야 휴대폰이 틀어 준다
+  function soundOff() {
+    clearTimeout(R.sndT); R.sndT = 0; R.snd = false;
+    if (R.ctx) { try { R.ctx.close(); } catch (e) { /* 이미 닫힘 */ } R.ctx = null; }
+  }
+  async function soundSet(on) {
+    if (!on) { soundOff(); try { await api("POST", "/api/remote/audio", { on: false }); } catch (e) { /* 리모콘이 이미 꺼짐 */ } return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return toast("이 브라우저에서는 소리를 틀 수 없어요", true);
+    R.ctx = new AC();
+    try { await R.ctx.resume(); await api("POST", "/api/remote/audio", { on: true }); }
+    catch (e) { soundOff(); return toast(e.message || "소리를 켜지 못했어요", true); }
+    R.snd = true; R.seq = 0; R.next = 0;
+    note("소리 듣기를 켰어요. 노트북에서 소리가 날 때만 들려요(마이크 소리는 안 들려요).");
+    const pull = async () => {
+      if (!R.snd || !alive()) return soundOff();
+      try {
+        const res = await fetch(apiBase() + `/api/remote/audio?after=${R.seq}`, { headers: authHeaders(), cache: "no-store" });
+        if (!res.ok) throw new Error("끊김");
+        const buf = await res.arrayBuffer(), dv = new DataView(buf);
+        R.seq = dv.getUint32(0, true);
+        const rate = dv.getUint32(4, true) || 16000, n = (buf.byteLength - 8) >> 1;
+        if (n > 0 && R.ctx) {
+          const ab = R.ctx.createBuffer(1, n, rate), ch = ab.getChannelData(0);
+          for (let i = 0; i < n; i++) ch[i] = dv.getInt16(8 + i * 2, true) / 32768;
+          const src = R.ctx.createBufferSource(); src.buffer = ab; src.connect(R.ctx.destination);
+          const now = R.ctx.currentTime;
+          if (R.next < now + 0.05 || R.next > now + 1.5) R.next = now + 0.25;          // 처음이거나 밀렸으면 조금 뒤부터 다시 잇는다
+          src.start(R.next); R.next += n / rate;
+        }
+        R.fail = 0;
+      } catch (e) { R.fail = (R.fail || 0) + 1; if (R.fail >= 5) { soundOff(); const b = $("[data-a=sound]", host()); if (b) { b.setAttribute("aria-pressed", "false"); b.textContent = "소리 듣기"; } return note("소리가 끊겼어요. 다시 켜 주세요."); } }
+      R.sndT = setTimeout(pull, 180);
+    };
+    pull();
+  }
   function dropFrame() { if (R.url) { URL.revokeObjectURL(R.url); R.url = ""; } }
 
   const head = (chip) => `<header class="rm-head"><div><h1>화면 리모콘</h1><p>노트북 화면을 보고 누르기만 해요</p></div>${chip}</header>`;
 
   function drawOff(s) {
-    stopTimers(); dropFrame();
+    stopTimers(); dropFrame(); soundOff();
     const h = host();
     if (!s.ok) { h.innerHTML = head(`<span class="rm-chip">쓸 수 없음</span>`) + `<section class="rm-card"><h2>이 서버에서는 쓸 수 없어요</h2><p>화면 리모콘은 윈도우 노트북에서 도는 우석World에서만 돼요.</p></section>`; return; }
     h.innerHTML = head(`<span class="rm-chip">꺼짐</span>`) + `<form class="rm-card" id="rmStart" autocomplete="off">
@@ -47,6 +84,7 @@
         <div class="rm-seg" role="group" aria-label="크기">${ZOOMS.map(([z, t]) => `<button type="button" data-zoom="${z}" aria-pressed="${R.zoom === z}">${t}</button>`).join("")}</div>
         <div class="rm-seg" role="group" aria-label="누르는 방식"><button type="button" data-kind="tap" aria-pressed="${R.kind === "tap"}">한 번</button><button type="button" data-kind="double" aria-pressed="${R.kind === "double"}">두 번</button></div>
         <div class="rm-seg" role="group" aria-label="스크롤"><button type="button" data-scroll="-3" aria-label="위로 굴리기">▲</button><button type="button" data-scroll="3" aria-label="아래로 굴리기">▼</button></div>
+        <button type="button" class="rm-btn snd" data-a="sound" aria-pressed="${!!R.snd}">${R.snd ? "소리 끄기" : "소리 듣기"}</button>
         <button type="button" class="rm-btn off" data-a="stop">끄기</button>
       </div>
       ${s.monitors > 1 ? `<p class="rm-strip">모니터가 ${s.monitors}대예요. 여기에는 주 화면만 보여서, 다른 화면에 뜬 창은 보이지 않아요.</p>` : ""}
@@ -146,7 +184,8 @@
     if (b.dataset.zoom) { R.zoom = Number(b.dataset.zoom); $$("[data-zoom]", host()).forEach((x) => x.setAttribute("aria-pressed", String(Number(x.dataset.zoom) === R.zoom))); applyZoom(); R.gen += 1; frame(); }
     else if (b.dataset.kind) { R.kind = b.dataset.kind; $$("[data-kind]", host()).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.kind === R.kind))); }
     else if (b.dataset.scroll) { await api("POST", "/api/remote/scroll", { x: R.last.x, y: R.last.y, dy: Number(b.dataset.scroll) }); setTimeout(frame, 350); }
-    else if (b.dataset.a === "stop") { b.disabled = true; R.s = await api("POST", "/api/remote/stop", {}); drawOff(R.s); }
+    else if (b.dataset.a === "sound") { b.disabled = true; try { await soundSet(!R.snd); } finally { b.disabled = false; b.setAttribute("aria-pressed", String(!!R.snd)); b.textContent = R.snd ? "소리 끄기" : "소리 듣기"; } }
+    else if (b.dataset.a === "stop") { b.disabled = true; soundOff(); R.s = await api("POST", "/api/remote/stop", {}); drawOff(R.s); }
   }
 
   async function onSubmit(e) {

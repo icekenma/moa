@@ -502,19 +502,63 @@ MASCOT_OF = {"tax": "tax", "welfare": "welfare", "policy": "policy", "finance": 
              "consumer": "consumer", "food": "food", "recipe": "food"}          # 글 갈래 → 손에 든 것(v6.59). 그 밖은 돋보기(other)
 
 
-def mascot_key(cat):
-    return MASCOT_OF.get(str(cat or ""), "other")
+MASCOT_PLAIN = {"transport", "weather", "travel", "photo", "other", "diary", "gear", "memo", "compare", "usage"}      # 따로 만들지 않고 돋보기를 쓰는 갈래
+MASCOT_EXTRA = None                              # 나중에 받은 캐릭터를 두는 폴더(data/mascot). Blog 가 정해 준다(v6.60)
+MASCOT_PROMPT = ("참조 이미지의 수달 캐릭터와 똑같은 얼굴, 몸, 그림체, 자주색 목도리, 목도리 매듭의 기역(ㄱ) 모양 금색 핀을 그대로 유지한다. 캐릭터 한 마리만 화면 가운데에 정면으로 서 있다. "
+                 "바뀌는 점 한 가지: 손에 든 물건을 바꾼다. {물건} 굵은 외곽선의 단순한 납작 일러스트, 배경은 아무것도 없는 밝은 크림색, 발아래 옅은 그림자. 글자, 숫자, 로고, 말풍선 없음.")
+MASCOT_MOTION = ("수달 캐릭터가 제자리에 서서 손에 든 물건을 가볍게 두 번 들어 올려 보이고, 눈을 한 번 깜빡이며 고개를 살짝 끄덕인다. 마지막에는 처음 자세로 돌아온다. 손에 든 물건은 바뀌지 않는다. "
+                 "카메라는 고정, 확대나 이동 없음. 배경은 변하지 않는 밝은 크림색. 그림체와 외곽선, 색을 그대로 유지. 글자 없음, 소리 없음.")
+
+
+def _mascot_file(key, ext):
+    for d in (MASCOT_EXTRA, MASCOT_DIR):
+        if d and os.path.isfile(os.path.join(d, f"gijun-{key}.{ext}")):
+            return os.path.join(d, f"gijun-{key}.{ext}")
+    return None
+
+
+def mascot_key(cat, ext="png"):
+    """이 갈래의 캐릭터: 갈래 이름으로 받아 둔 것이 있으면 그것, 없으면 정해 둔 짝, 그것도 없으면 돋보기."""
+    cat = str(cat or "")
+    if re.fullmatch(r"[a-z_]{2,20}", cat) and _mascot_file(cat, ext):
+        return cat
+    return MASCOT_OF.get(cat, "other")
 
 
 def mascot_gif(cat=None):
-    f = os.path.join(MASCOT_DIR, f"gijun-{mascot_key(cat)}.gif")
-    return f if os.path.isfile(f) else None
+    return _mascot_file(mascot_key(cat, "gif"), "gif")
+
+
+def mascot_cut(src, dst):
+    """배경(밝은 크림색)을 걷어 낸 캐릭터 그림(png, 440px)을 만든다."""
+    from PIL import Image, ImageDraw, ImageFilter
+    raw = Image.open(src).convert("RGB")
+    im = raw.filter(ImageFilter.MedianFilter(3))
+    W, H = im.size
+    KEY, al = (255, 0, 255), None
+    for th in (30, 40, 50, 60):
+        m = im.copy()
+        for xy in ((0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1), (W // 2, 2), (2, H // 2), (W - 3, H // 2), (W // 2, H - 3)):
+            if m.getpixel(xy) != KEY:
+                ImageDraw.floodfill(m, xy, KEY, thresh=th)
+        from PIL import ImageChops
+        al = ImageChops.difference(m, Image.new("RGB", (W, H), KEY)).convert("L").point(lambda v: 255 if v else 0)
+        bb = al.getbbox()
+        if bb and (bb[2] - bb[0]) * (bb[3] - bb[1]) < W * H * 0.45:
+            break
+    al = al.filter(ImageFilter.GaussianBlur(1.2))
+    out = raw.convert("RGBA")
+    out.putalpha(al)
+    out = out.crop(al.getbbox() or (0, 0, W, H))
+    out.thumbnail((440, 440), Image.LANCZOS)
+    out.save(dst)
+    return dst
 
 
 def mascot_stamp(path, cat=None):
     """대표 그림 파일의 오른쪽 위에 캐릭터 딱지를 찍는다(그 자리에서 고쳐 쓴다). 갈래에 맞는 물건을 든 수달. 실패하면 그대로 둔다."""
-    src = os.path.join(MASCOT_DIR, f"gijun-{mascot_key(cat)}.png")
-    if not path or not os.path.isfile(path) or not os.path.isfile(src):
+    src = _mascot_file(mascot_key(cat), "png")
+    if not path or not os.path.isfile(path) or not src:
         return path
     from PIL import Image, ImageDraw
     im = Image.open(path).convert("RGB")

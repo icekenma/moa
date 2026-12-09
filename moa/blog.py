@@ -321,6 +321,8 @@ class Blog:
         self.ego = EgoLite(data_dir)
         self.own = Own(self)
         self.grade = Grade(self)
+        from . import blog_cards as _BC
+        _BC.MASCOT_EXTRA = os.path.join(data_dir or ".", "mascot")      # 나중에 받은 갈래별 캐릭터(v6.60)
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
         self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
@@ -1547,11 +1549,74 @@ class Blog:
                 out.append({"name": name, "ok": False, "msg": str(e)[:120]})
         return {"dir": os.path.abspath(d), "files": out}
 
+    # ---------- 갈래별 캐릭터 채우기(v6.60): 새 갈래가 생기면 예약 작업이 fish.audio에서 그림·영상을 만들어 주소를 넘기고, 앱이 받아 딱지·움짤로 만든다 ----------
+    def mascot_state(self):
+        from . import blog_cards as BC
+        names = dict(NAVER_SUBS)
+        names.update(FOCUS_CATS)
+        cats = set(names) | {c for _, _, cs in NAVER_MENU for c in cs}
+        for m in (self.db.get_setting("naver_menu") or {}).get("menu") or []:
+            cats |= {str(c) for c in (m.get("cats") if isinstance(m, dict) else (m[2] if len(m) > 2 else [])) or []}
+        cats |= {r["category"] for r in self.db.q("SELECT DISTINCT category FROM bl_issues WHERE category IS NOT NULL AND category != ''")}
+        cats = sorted(c for c in cats if re.fullmatch(r"[a-z_]{2,20}", str(c)))
+        have = [c for c in cats if BC._mascot_file(c, "gif") or c in BC.MASCOT_OF or c in BC.MASCOT_PLAIN]
+        d = BC.MASCOT_EXTRA
+        pending = sorted(c for c in cats if c not in BC.MASCOT_OF and os.path.isfile(os.path.join(d, f"gijun-{c}.mp4")) and not os.path.isfile(os.path.join(d, f"gijun-{c}.gif")))
+        todo = [{"key": c, "name": names.get(c, c)} for c in cats if c not in have and c not in pending]
+        return {"todo": todo, "pending": pending, "prompt": BC.MASCOT_PROMPT, "motion": BC.MASCOT_MOTION,
+                "how": "todo 의 갈래마다: fish.audio 에서 기록 검색 '기역'으로 수달 그림을 찾아 '참조로 사용' → prompt 의 {물건} 을 그 갈래에 어울리는 물건을 든 문장으로 바꿔 그림 1장(Nano Banana 2 Lite, 1:1) → 그 그림으로 '영상 만들기'(HeyGen Video, 5초, 480p, motion 글) → POST /api/blog/mascot {key, image, video}(결과물 주소). 내려받기 버튼은 누르지 않는다."}
+
+    def mascot_add(self, key, image, video):
+        from . import blog_cards as BC
+        key = str(key or "")
+        if not re.fullmatch(r"[a-z_]{2,20}", key):
+            raise ValueError("갈래 이름이 맞지 않아요")
+        if key in BC.MASCOT_OF or BC._mascot_file(key, "gif"):
+            raise ValueError("이미 캐릭터가 있는 갈래예요")
+        r = self.fish_fetch([image, video])
+        f = {x["name"].rsplit(".", 1)[-1]: x for x in r["files"] if x.get("ok")}
+        img = next((f[e] for e in ("jpg", "png", "webp") if e in f), None)
+        if not img or "mp4" not in f:
+            raise ValueError("그림과 영상을 받지 못했어요: " + "; ".join(str(x.get("msg") or "") for x in r["files"] if not x.get("ok")))
+        os.makedirs(BC.MASCOT_EXTRA, exist_ok=True)
+        BC.mascot_cut(os.path.join(r["dir"], img["name"]), os.path.join(BC.MASCOT_EXTRA, f"gijun-{key}.png"))
+        with open(os.path.join(r["dir"], f["mp4"]["name"]), "rb") as a, open(os.path.join(BC.MASCOT_EXTRA, f"gijun-{key}.mp4"), "wb") as b:
+            b.write(a.read())
+        return {"ok": True, "key": key, "next": "앱의 블로그 화면을 열면 움짤이 만들어져요(window.blogMascotBuild())"}
+
+    def mascot_video(self, key):
+        from . import blog_cards as BC
+        f = os.path.join(BC.MASCOT_EXTRA, f"gijun-{key}.mp4") if re.fullmatch(r"[a-z_]{2,20}", str(key or "")) else ""
+        if not f or not os.path.isfile(f):
+            raise ValueError("없는 영상이에요")
+        return f
+
+    def mascot_frames(self, key, frames):
+        """화면(브라우저)이 영상에서 뽑아 보낸 장면들로 움짤을 만든다(서버에는 영상 풀이 도구가 없어서). 장면은 jpeg data 주소, 80장까지."""
+        import base64
+        import io
+        from PIL import Image
+        from . import blog_cards as BC
+        self.mascot_video(key)
+        ims = []
+        for x in list(frames or [])[:80]:
+            x = str(x)
+            if not x.startswith("data:image/jpeg;base64,") or len(x) > 400_000:
+                continue
+            ims.append(Image.open(io.BytesIO(base64.b64decode(x.split(",", 1)[1]))).convert("RGB").resize((360, 360), Image.LANCZOS))
+        if len(ims) < 10:
+            raise ValueError("장면이 모자라요")
+        pal = ims[0].quantize(colors=64, method=Image.MEDIANCUT)
+        q = [im.quantize(palette=pal, dither=Image.NONE) for im in ims]
+        out = os.path.join(BC.MASCOT_EXTRA, f"gijun-{key}.gif")
+        q[0].save(out, save_all=True, append_images=q[1:], duration=100, loop=0, optimize=True)
+        return {"ok": True, "key": key, "frames": len(q), "bytes": os.path.getsize(out)}
+
     def naver_img(self, pid, name):
-        mm = re.fullmatch(r"gijun-([a-z]+)\.gif", str(name))          # 블로그 캐릭터 움짤(앱에 든 그림)
+        mm = re.fullmatch(r"gijun-([a-z_]+)\.gif", str(name))          # 블로그 캐릭터 움짤(앱에 든 그림 또는 나중에 받은 그림)
         if mm:
             from . import blog_cards as BC
-            return os.path.join(BC.MASCOT_DIR, name) if os.path.isfile(os.path.join(BC.MASCOT_DIR, name)) else ""
+            return BC._mascot_file(mm.group(1), "gif") or ""
         if not re.fullmatch(rf"p{int(pid)}-[a-z0-9-]+\.(png|jpg)", str(name)):
             raise ValueError("없는 그림이에요")
         return os.path.join(self.ego.dir, "img", name)

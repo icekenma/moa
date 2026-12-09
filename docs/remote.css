@@ -54,3 +54,9 @@ html[data-sec="remote"] main{padding:0;gap:0;max-width:none}
 .rm-foot{padding:0 4px;font-size:12px;color:var(--rm-ink2)}
 .rm-foot.bad{color:var(--rm-bad)}
 @media (prefers-reduced-motion:reduce){.rm-chip.on i,.rm-dot.go{animation:none}.rm-dot.go{opacity:1}}
+
+/* v6.60 소리 듣기 */
+.rm-btn.snd{min-height:40px}
+.rm-btn.snd[aria-pressed="true"]{background:var(--rm-live);border-color:var(--rm-live);color:#1A1405}
+.rm-btn.snd+.rm-btn.off{margin-left:0}
+.rm-btn.snd{margin-left:auto}

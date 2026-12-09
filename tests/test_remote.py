@@ -158,7 +158,7 @@ def test_no_keyboard_path():
         assert word not in code, word
     assert RM.KINDS == ("tap", "double", "right")
     js = open(os.path.join(root, "docs", "remote.js"), encoding="utf-8").read()
-    assert set(re.findall(r'"/api/remote/([a-z]+)', js)) <= {"tap", "scroll", "stop", "start"}
+    assert set(re.findall(r'"/api/remote/([a-z]+)', js)) <= {"tap", "scroll", "stop", "start", "audio"}          # audio = 소리 듣기 켜고 끄기(v6.60, 글자 입력 아님)
     assert "/api/remote/frame" in js
 
 
@@ -169,3 +169,38 @@ def test_fish_login_note_links_to_remote(env):
     n = len(sent)
     c.post("/api/blog/auto/log", json={"wrote": 1, "art": 1, "asks": 1, "note": ""})
     assert len(sent) == n
+
+
+def test_audio_only_while_armed_and_streams_chunks(env, monkeypatch):
+    """v6.60 소리 듣기: 리모콘이 켜져 있을 때만 켜지고, 조각 번호를 따라 이어 받는다. 끄면 멈춘다. 마이크를 여는 코드는 없다."""
+    import struct, time as _t
+    from moa import remote_audio as RA
+    rt, scr, c, sent = env
+    r = rt.remote
+    with pytest.raises(RM.RemoteError):
+        r.audio_set(True)                                   # 꺼져 있으면 못 켠다
+
+    class Src:
+        ch, bits, is_float, step, n = 2, 16, False, 3, 0
+        def open(self): return 16000
+        def read(self):
+            self.n += 1
+            return struct.pack("<4h", 100, 300, -50, 50) * 2400 if self.n < 40 else b""
+        def close(self): self.closed = True
+    src = Src()
+    r.audio = RA.Audio(source=lambda: src, keep=r.armed)
+    r.start(PW, "test")
+    assert r.audio_set(True)["audio"] is True
+    _t.sleep(0.6)
+    d = r.audio_read(0)
+    seq, rate = struct.unpack("<II", d[:8])
+    assert seq >= 1 and rate == 16000 and len(d) > 8 and struct.unpack("<h", d[8:10])[0] == 200      # 두 채널 평균
+    assert struct.unpack("<II", r.audio_read(seq)[:8])[0] >= seq
+    r.stop()
+    _t.sleep(0.15)
+    assert not r.audio.on() and r.state()["audio"] is False
+    with pytest.raises(RM.RemoteError):
+        r.audio_read(0)
+    assert RA.to_pcm16(struct.pack("<4f", 0.5, 0.5, 2.0, 2.0), 2, 32, True, 1) == struct.pack("<2h", 16383, 32767)
+    code = open(RA.__file__, encoding="utf-8").read()
+    assert "eCapture" not in code and "waveIn" not in code and "0x00020000" in code      # 되받기만, 마이크 길 없음

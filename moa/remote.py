@@ -120,6 +120,8 @@ class Remote:
         self._taps = 0
         self._last_tap = 0.0
         self._frame = (0.0, 0, b"")          # (찍은 시각, 너비, JPEG)
+        from .remote_audio import Audio
+        self.audio = Audio(keep=self.armed)   # 소리 듣기(v6.60): 리모콘이 켜져 있는 동안만 돈다
 
     # ---------- 상태 ----------
     def armed(self):
@@ -128,7 +130,7 @@ class Remote:
     def state(self):
         on = self.armed()
         return {"ok": self.screen is not None, "on": on, "left": max(0, int(self._until - time.time())) if on else 0,
-                "min": ARM_MIN, "taps": self._taps if on else 0, "tap_max": TAP_MAX, "monitors": self._monitors()}
+                "min": ARM_MIN, "taps": self._taps if on else 0, "tap_max": TAP_MAX, "monitors": self._monitors(), "audio": bool(on and self.audio.on())}
 
     def _monitors(self):
         try:
@@ -170,9 +172,30 @@ class Remote:
         with self._lock:
             self._until = 0.0
             self._frame = (0.0, 0, b"")
+        self.audio.stop()
         if was:
             self._log(f"화면 리모콘을 껐어요(누른 횟수 {self._taps})")
         return self.state()
+
+    # ---------- 소리(v6.60): 노트북에서 나가는 소리만(마이크 아님), 저장하지 않는다 ----------
+    def audio_set(self, on):
+        self._need()
+        from .remote_audio import AudioError
+        if on:
+            try:
+                self.audio.start()
+            except AudioError as e:
+                raise RemoteError(str(e))
+            self._log("화면 리모콘: 소리 듣기를 켰어요")
+        else:
+            self.audio.stop()
+        return self.state()
+
+    def audio_read(self, after=0):
+        self._need()
+        if not self.audio.on():
+            raise RemoteError(self.audio.error or "소리 듣기가 꺼져 있어요")
+        return self.audio.read(after)
 
     def _need(self):
         if self.screen is None:

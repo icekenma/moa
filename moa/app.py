@@ -1666,6 +1666,14 @@ def create_app(rt, updater=None):
     def remote_frame():
         return Response(rt.remote.frame(request.args.get("w")), mimetype="image/jpeg")
 
+    @app.post("/api/remote/audio")
+    def remote_audio_set():
+        return jsonify(rt.remote.audio_set(bool(body().get("on"))))
+
+    @app.get("/api/remote/audio")
+    def remote_audio():
+        return Response(rt.remote.audio_read(request.args.get("after")), mimetype="application/octet-stream", headers={"Cache-Control": "no-store"})
+
     @app.post("/api/remote/tap")
     def remote_tap():
         d = body()
@@ -1956,6 +1964,27 @@ def create_app(rt, updater=None):
     @app.post("/api/blog/fish")
     def blog_fish():
         return _blog(rt.blog.fish_fetch, body().get("urls") or [])
+
+    @app.get("/api/blog/mascot")
+    def blog_mascot():
+        return _blog(rt.blog.mascot_state)
+
+    @app.post("/api/blog/mascot")
+    def blog_mascot_add():
+        b = body()
+        return _blog(rt.blog.mascot_add, b.get("key"), b.get("image"), b.get("video"))
+
+    @app.get("/api/blog/mascot/<key>/video")
+    def blog_mascot_video(key):
+        try:
+            f = rt.blog.mascot_video(key)
+        except ValueError as e:
+            return jsonify(error=str(e)), 404
+        return send_from_directory(os.path.dirname(f), os.path.basename(f), max_age=0)
+
+    @app.post("/api/blog/mascot/<key>/frames")
+    def blog_mascot_frames(key):
+        return _blog(rt.blog.mascot_frames, key, body().get("frames") or [])
 
     @app.put("/api/blog/voice")
     def blog_voice():

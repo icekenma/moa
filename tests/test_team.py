@@ -451,7 +451,7 @@ def test_team_posts_get_red_scarf_and_red_frame(env, tmp_path, monkeypatch):
     assert rt.blog.naver_img(1, "gijunred-finance.gif") == gif and rt.blog.naver_img(1, "gijun-finance.gif").endswith("gijun-finance.gif")
     import inspect
     body = inspect.getsource(type(rt.blog).naver_blocks)
-    assert 'get("origin") == "team"' in body and "BC.frame(cover)" in body and "mascot_team(cat, \"gif\") if team else BC.mascot_gif(cat)" in body
+    assert 'get("origin") == "team"' in body and "BC.frame(cover)" in body and "mascot_team(mcat, \"gif\") if team else BC.mascot_gif(mcat)" in body
 
 
 def test_desk_does_not_hand_out_the_same_ask_twice(env):
@@ -683,3 +683,26 @@ def test_cover_text_has_no_missing_glyph_boxes():
     if f:
         assert BA.safe_text("위치·일정 확인", f) == "위치·일정 확인"
     assert BA.safe_text("", None) == "" and BA.safe_text("가·나", None) == "가·나"
+
+
+def test_food_posts_pick_a_mascot_by_cuisine(env, tmp_path, monkeypatch):
+    """맛집 업종별 캐릭터(v6.90): 그림과 움짤이 둘 다 있는 업종만 쓰고, 없으면 숟가락·포크 그대로. 다른 갈래 글에는 쓰지 않는다. 팀 글은 그 그림의 빨간 목도리판."""
+    import shutil
+    from moa import blog_cards as BC
+    rt, _ = env
+    monkeypatch.setattr(BC, "MASCOT_EXTRA", str(tmp_path))
+    assert [k for k, _, _, _ in BC.FOOD_KINDS] == ["food_sea", "food_chicken", "food_cafe", "food_noodle", "food_meat"]
+    assert BC.mascot_pick("food", "가나동 양꼬치 3곳 비교") == "food"                               # 아직 그림이 없으면 그대로
+    for k in ("food_meat", "food_noodle", "food_sea"):
+        shutil.copy(BC._mascot_file("food", "png"), tmp_path / f"gijun-{k}.png")
+        shutil.copy(BC._mascot_file("food", "gif"), tmp_path / f"gijun-{k}.gif")
+    pick = lambda t: BC.mascot_pick("food", t)      # noqa: E731
+    assert pick("가나동 양꼬치 3곳 비교") == "food_meat" and pick("다라역 칼국수 맛집") == "food_noodle" and pick("해물칼국수 3곳") == "food_sea"
+    assert pick("마바동 횟집 비교") == "food_sea" and pick("탕수육 맛집") == "food" and pick("회식 장소 추천") == "food"
+    assert pick("사아동 카페 3곳") == "food"                                                        # 카페 그림은 아직 없다
+    assert BC.mascot_pick("tax", "양꼬치 세금") == "tax" and BC.mascot_pick(None, "양꼬치") is None
+    assert BC.mascot_gif("food_meat").endswith("gijun-food_meat.gif") and BC.mascot_team("food_meat", "png").endswith("gijunred-food_meat.png")
+    st = rt.blog.mascot_state()
+    todo = {x["key"]: x for x in st["todo"]}
+    assert "food_cafe" in todo and "커피잔" in todo["food_cafe"]["item"] and "food_meat" not in todo
+    assert rt.blog.naver_img(1, "gijunred-food_meat.gif").endswith("gijunred-food_meat.gif")

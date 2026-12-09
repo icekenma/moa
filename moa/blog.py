@@ -1470,11 +1470,12 @@ class Blog:
                 photos = photos[1:]                                       # 대표에 쓴 사진은 본문에 다시 넣지 않는다
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
         mascot = bool(self.cfg().get("mascot"))
+        mcat = BC.mascot_pick(cat, f"{p['keyword'] or ''} {nv.get('title', '')}")      # 맛집 글은 업종별 캐릭터(v6.90)
         team = dict(p).get("origin") == "team"    # 블로그(팀) 글: 대표 그림에 빨간 테두리, 수달은 빨간 목도리(v6.81, 사용자: 기존 글과 구분되게)
         if team and cover:
             safe("팀 테두리", lambda: BC.frame(cover))
         if mascot and cover:
-            safe("캐릭터 딱지", lambda: BC.mascot_stamp(cover, cat, team=team))
+            safe("캐릭터 딱지", lambda: BC.mascot_stamp(cover, mcat, team=team))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
         chart = (self.own.meta(p["issue_id"]) or {}).get("chart")         # 내 기록 사용기의 그래프 자료(글감을 올릴 때 셈한 값)
@@ -1484,7 +1485,7 @@ class Blog:
         photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
         op = nv.get("onepage") or {}
         extra = {"onepage": safe("한 장 정리", lambda: BC.onepage(pre + "-onepage.png", op.get("title") or (p["keyword"] or "")[:14] + " 한 장 정리", op.get("items"), op.get("total"))) if op else None,
-                 "links": self.related(pid), "mascot": (BC.mascot_team(cat, "gif") if team else BC.mascot_gif(cat)) if mascot else None,
+                 "links": self.related(pid), "mascot": (BC.mascot_team(mcat, "gif") if team else BC.mascot_gif(mcat)) if mascot else None,
                  "key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
@@ -1581,11 +1582,14 @@ class Blog:
         for m in (self.db.get_setting("naver_menu") or {}).get("menu") or []:
             cats |= {str(c) for c in (m.get("cats") if isinstance(m, dict) else (m[2] if len(m) > 2 else [])) or []}
         cats |= {r["category"] for r in self.db.q("SELECT DISTINCT category FROM bl_issues WHERE category IS NOT NULL AND category != ''")}
+        names.update({k: n for k, n, _, _ in BC.FOOD_KINDS})      # 맛집 업종별 캐릭터(v6.90)
+        cats |= {k for k, _, _, _ in BC.FOOD_KINDS}
         cats = sorted(c for c in cats if re.fullmatch(r"[a-z_]{2,20}", str(c)))
         have = [c for c in cats if BC._mascot_file(c, "gif") or c in BC.MASCOT_OF or c in BC.MASCOT_PLAIN]
         d = BC.MASCOT_EXTRA
         pending = sorted(c for c in cats if c not in BC.MASCOT_OF and os.path.isfile(os.path.join(d, f"gijun-{c}.mp4")) and not os.path.isfile(os.path.join(d, f"gijun-{c}.gif")))
-        todo = [{"key": c, "name": names.get(c, c)} for c in cats if c not in have and c not in pending]
+        item = {k: it for k, _, it, _ in BC.FOOD_KINDS}
+        todo = [dict({"key": c, "name": names.get(c, c)}, **({"item": item[c]} if c in item else {})) for c in cats if c not in have and c not in pending]
         return {"todo": todo, "pending": pending, "prompt": BC.MASCOT_PROMPT, "motion": BC.MASCOT_MOTION,
                 "how": "todo 의 갈래마다: fish.audio 에서 기록 검색 '기역'으로 수달 그림을 찾아 '참조로 사용' → prompt 의 {물건} 을 그 갈래에 어울리는 물건을 든 문장으로 바꿔 그림 1장(Nano Banana 2 Lite, 1:1) → 그 그림으로 '영상 만들기'(HeyGen Video, 5초, 480p, motion 글) → POST /api/blog/mascot {key, image, video}(결과물 주소). 내려받기 버튼은 누르지 않는다."}
 

@@ -666,3 +666,20 @@ def test_team_posts_get_one_fish_art(env, tmp_path):
     assert t.cfg()["art"] is False and t.art_todo()["art"] == [] and t._art_waiting(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))) is False
     t.power(False)
     assert t.art_todo() == {"open": False, "art": []}
+
+
+def test_cover_text_has_no_missing_glyph_boxes():
+    """대표 그림 글자(v6.89): 제목 글꼴에 없는 가운뎃점 같은 글자가 네모로 찍히지 않게 바꾼다. 있는 글꼴에서는 그대로 둔다."""
+    from moa import blog_art as BA
+    for kind in ("black", "do", "jua"):
+        f = BA.font(kind, 100)
+        if not f:
+            continue
+        none = bytes(f.getmask("\uffff"))
+        out = BA.safe_text("위치·일정 확인", f)
+        assert out == "위치 일정 확인" and all(bytes(f.getmask(ch)) != none for ch in out if not ch.isspace())
+        assert BA.safe_text("가격—비교 2~3곳", f) == "가격-비교 2~3곳" and BA.safe_text("한글 ABC 123 %", f) == "한글 ABC 123 %"
+    f = BA.font("serif", 100)
+    if f:
+        assert BA.safe_text("위치·일정 확인", f) == "위치·일정 확인"
+    assert BA.safe_text("", None) == "" and BA.safe_text("가·나", None) == "가·나"

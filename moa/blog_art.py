@@ -52,6 +52,38 @@ def _plain(s):
     return re.sub(r"\*\*|__|`", "", str(s or "")).strip()
 
 
+_MISS = {}                                       # (글꼴 파일, 글자) → 그 글꼴에 없는 글자인가
+
+
+def safe_text(text, f):
+    """이 글꼴에 없는 글자를 바꾼다(v6.89). 제목용 글꼴에는 가운뎃점(·) 같은 문장 부호가 없어 네모(□)로 찍힌다
+    (2026-12-09 실제: 대표 그림에 '위치□일정 확인'). 가운뎃점·불릿은 빈칸으로, 긴 줄표는 '-'로, 그 밖에 없는 글자는 뺀다."""
+    if not f or not text:
+        return text
+    try:
+        none = bytes(f.getmask("\uffff"))        # 없는 글자를 찍으면 나오는 네모
+    except Exception:
+        return text
+    out = []
+    for ch in str(text):
+        if ch.isspace():
+            out.append(ch)
+            continue
+        key = (getattr(f, "path", ""), ch)
+        if key not in _MISS:
+            try:
+                _MISS[key] = bytes(f.getmask(ch)) == none      # 네모가 빈 그림인 글꼴도 있다(보이는 글자가 빈 그림이면 없는 글자다)
+            except Exception:
+                _MISS[key] = False
+        if not _MISS[key]:
+            out.append(ch)
+        elif ch in "·ㆍ・•∙‧‥…":
+            out.append(" ")
+        elif ch in "–—―~∼":
+            out.append("-")
+    return re.sub(r" {2,}", " ", "".join(out)).strip()
+
+
 def _dark(hexc):
     r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
     return (r * 299 + g * 587 + b * 114) / 1000 < 140
@@ -76,6 +108,9 @@ def cover(path, art, lines, seed=0, chip=""):
         t = src.resize((int(src.width * k) + 1, int(src.height * k) + 1))
         x0, y0 = (t.width - w) // 2, (t.height - h) // 2
         return t.crop((x0, y0, x0 + w, y0 + h))
+
+    lines = [x for x in (safe_text(x, font(th["font"], 100)) for x in lines) if x] or lines      # 제목 글꼴에 없는 글자(가운뎃점 등)가 네모로 찍히지 않게
+    chip = safe_text(chip, font("bold", 34)) if chip else chip
 
     def fit(text, size, width, kind=None):
         f = font(kind or th["font"], size)

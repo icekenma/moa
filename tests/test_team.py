@@ -786,20 +786,70 @@ def test_card_template_sets(env, tmp_path, monkeypatch):
     assert len(st) == 10 and not any(x["have"] for x in st) and "글자, 숫자, 로고" in st[0]["prompt"] and "{장식}" not in st[0]["prompt"]
     with pytest.raises(ValueError):
         rt.blog.cardbg_add("nope", "https://platform.r2.fish.audio/tasks/2026-12-09/" + "ab" * 16 + "/0.jpg")
+    from moa import blog_kit as K
     seed = next(i for i in range(20) if BA.theme(i)["name"] == "forest")
     BC.use_theme(seed)
-    assert BC.CARD.get("bg") is None
-    plain = BC._canvas(1200, 800)
-    assert len(set(plain.getdata() if hasattr(plain, "getdata") else [])) == 1
-    Image.new("RGB", (1500, 1000), (200, 30, 30)).save(tmp_path / "forest.jpg")
+    assert BC.CARD.get("bg") is None and BC.CARD["set"] == "forest"
+    if not K.Pen().ok:                                                                             # 글꼴이 없는 곳에서는 그리지 않는다
+        return
+    plain = K.Pen().open(600, 400).im
+    assert len(plain.getcolors(16) or []) == 1                                                     # 그림이 없으면 민무늬 종이
+    art = Image.new("RGB", (1500, 1000), (246, 244, 236))
+    for xy in ((0, 0), (1200, 0), (0, 700), (1200, 700)):
+        art.paste(Image.new("RGB", (300, 300), (200, 30, 30)), xy)
+    art.save(tmp_path / "forest.jpg")
     BC.use_theme(seed)
     assert BC.CARD["bg"].endswith("forest.jpg")
-    im = BC._canvas(1200, 800)
-    paper = plain.getpixel((600, 400))
-    assert im.getpixel((600, 400)) == paper and im.getpixel((600, 120)) == paper                 # 가운데와 위·아래 가운데는 종이색
-    r, g, b = im.getpixel((4, 4))
-    assert r > 150 and g < 90                                                                      # 귀퉁이에는 그림
+    im = K.Pen().open(600, 400).im                                                                 # 두 배로 그린다(1200×800)
+    near = lambda xy: all(abs(v - w) <= 4 for v, w in zip(im.getpixel(xy), (246, 244, 236)))      # noqa: E731
+    assert im.size == (1200, 800) and near((600, 400)) and near((600, 60))                         # 가운데와 제목 자리는 그림의 종이색
+    for xy in ((4, 4), (1195, 4), (4, 795), (1195, 795)):
+        r, g, b = im.getpixel(xy)
+        assert r > 150 and g < 90                                                                  # 네 귀퉁이에는 그림이 또렷하게
     f = BC.table(str(tmp_path / "t.png"), "한눈에 보기", [["계획", "제5차"], ["공개", "12월 8일"], ["확정", "연내"]])
     assert f and os.path.isfile(f)
     BC.use_theme(seed + 1)
     assert BC.CARD.get("bg") is None                                                               # 다른 테마에는 그 그림을 쓰지 않는다
+
+
+def test_card_kit_ten_looks(env, tmp_path, monkeypatch):
+    """카드 세트 10벌(v6.95, 사용자: "카드 본체까지 세트마다 다르게, 한 번 할 때 확실히"): 세트마다 제목 꾸밈·칸·딱지·점·체크·표가 다르고,
+    일곱 가지 카드와 그래프가 모든 세트에서 그려진다. 글자는 직접 그린다(그림 생성기에 맡기지 않는다)."""
+    from PIL import Image, ImageChops
+    from moa import blog_art as BA, blog_cards as BC, blog_flow as BF, blog_kit as K
+    monkeypatch.setattr(BC, "CARD_BG_DIR", str(tmp_path / "none"))
+    names = [t["name"] for t in BA.THEMES]
+    assert list(K.SETS) == names and set(K.TITLES) == set(names) and len({f.__name__ for f in K.TITLES.values()}) == 10
+    need = {"font", "paper", "head", "acc", "soft", "ink", "hot", "line", "sheet", "panel", "cap", "badge", "bfill", "bfg", "bullet", "bcol", "check", "bar", "table"}
+    assert all(need <= set(st) for st in K.SETS.values())
+    assert len({str(st["panel"]) for st in K.SETS.values()}) == 10 and len({str(st["table"]) for st in K.SETS.values()}) == 10      # 칸·표 모양이 세트마다 다르다
+    assert len({st["badge"] for st in K.SETS.values()}) >= 9 and len({st["bullet"] for st in K.SETS.values()}) >= 8
+    assert len({(st["head"], st["acc"]) for st in K.SETS.values()}) == 10
+    assert all(st["font"] in BA.DISPLAY for st in K.SETS.values())
+    src = open(K.__file__, encoding="utf-8").read()
+    assert "ai." not in src and "http" not in src                                                  # 그리는 데 AI·바깥 호출이 없다
+    if not K.Pen().ok:
+        return
+    made = {}
+    for seed in range(10):
+        BC.use_theme(seed)
+        name, pre = BC.CARD["set"], str(tmp_path / f"s{seed}")
+        files = [BC.table(pre + "t.png", "한눈에 보기", [["대상", "만 19~34세"], ["금액", "월 20만 원"], ["기한", "12월 31일"]]),
+                 BC.checklist(pre + "c.png", "준비물", ["신분증", "통장 사본", "임대차계약서"]),
+                 BC.key3(pre + "k.png", "핵심", [{"title": "대상", "points": ["청년"]}, {"title": "금액", "points": ["월 20만 원", "최대 12달"]}, {"title": "기한", "points": []}]),
+                 BC.onepage(pre + "o.png", "한 장 정리", [{"name": f"항목 {i}", "big": f"{i}0만 원", "lines": ["첫 줄", "둘째 줄"]} for i in range(1, 6)], {"label": "합계", "value": "150만 원", "note": "조건 확인"}),
+                 BC.compare(pre + "m.png", "한눈에 비교", ["구분", "가", "나", "다"], [["값", "1", "2", "3"], ["기한", "1월", "2월", "3월"]]),
+                 BC.oneline(pre + "1.png", "신청은 12월 31일까지"),
+                 BC.bars(pre + "b.png", "달마다", ["1월", "2월", "3월"], [3, 0, 5], "회"),
+                 BF.flow(pre + "f.png", "신청 흐름도", "순서대로", [{"title": f"단계 {i}", "desc": "확인", "icon": ic} for i, ic in enumerate(BF.ICONS[:4], 1)])]
+        assert all(f and os.path.isfile(f) for f in files), name
+        assert all(Image.open(f).size[0] == 1200 for f in files) and Image.open(files[-1]).size == (1200, 880)
+        made[name] = files
+    assert set(made) == set(names)                                                                 # 글 번호 열 개가 세트 열 개를 고루 쓴다
+    a, b = Image.open(made["navy"][0]).convert("RGB"), Image.open(made["paper"][0]).convert("RGB")
+    assert a.size != b.size or ImageChops.difference(a, b).getbbox()                               # 같은 내용이라도 세트가 다르면 그림이 다르다
+    long = BC.key3(str(tmp_path / "long.png"), "아주 긴 제목이 들어와도 두 줄로 나눠서 제목 자리 안에 넣는다는 것을 확인", [{"title": "가" * 40, "points": ["나" * 90] * 3}] * 3)
+    assert long and Image.open(long).size[1] > 600                                                 # 글이 길면 카드가 길어진다(잘라 버리지 않는다)
+    BC.CARD["set"] = "없는 세트"
+    assert K.Pen().name == K.DEFAULT                                                               # 세트를 모르면 기본 세트
+

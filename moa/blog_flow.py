@@ -1,6 +1,6 @@
-"""흐름도 카드(v6.14): 제목 띠 + 한 줄 설명 + 번호가 붙은 칸 3~4개(칸 제목 · 그림 · 설명)를 화살표로 잇는다.
-그림(아이콘)은 선과 도형으로 직접 그린다(퍼 온 그림 없음). 색은 그 글의 카드 테마를 따른다."""
-from .blog_cards import CARD, W, _canvas, _fonts, _plain, _wrap
+"""흐름도 카드(v6.14): 제목 + 한 줄 설명 + 번호가 붙은 칸 3~4개(칸 제목 · 그림 · 설명)를 화살표로 잇는다.
+그림(아이콘)은 선과 도형으로 직접 그린다(퍼 온 그림 없음). 생김새는 그 글의 카드 세트(blog_kit)를 따른다."""
+from .blog_cards import W, _plain
 
 ICONS = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home")
 S = 2                                           # 두 배로 그려 줄인다(선이 매끄럽게)
@@ -78,56 +78,40 @@ def _icon(d, name, cx, cy, ink, acc, r=74):
 
 def flow(path, title, sub, steps):
     """steps = [{"title": 칸 제목, "desc": 설명, "icon": ICONS 가운데 하나}] 3~4개. 못 그리면 None."""
-    F = _fonts()
+    from . import blog_kit as K
+    p = K.Pen()
     steps = [x for x in (steps or []) if isinstance(x, dict) and x.get("title")][:4]
-    if not F or len(steps) < 3:
+    if not p.ok or len(steps) < 3:
         return None
-    from PIL import Image, ImageDraw
-    w, h, m = W * S, 880 * S, 44 * S
-    ink, acc, soft = CARD["head"], CARD["acc"], CARD["soft"]
-    f = lambda size, b=False: F(size * S, b)                                  # noqa: E731
-    im = _canvas(w, h)
-    d = ImageDraw.Draw(im)
-    ft, fs, fh, fd, fn = f(56, True), f(30, True), f(34, True), f(28), f(34, True)
-    d.rounded_rectangle([m, 36 * S, w - m, 136 * S], radius=50 * S, fill=ink)
-    t = _wrap(d, _plain(title), ft, w - m * 2 - 80 * S, 1)[0]
-    d.text(((w - d.textlength(t, font=ft)) / 2, 50 * S), t, font=ft, fill="#FFFFFF")
-    y0 = 160 * S
-    if sub:
-        s = _wrap(d, _plain(sub), fs, w - m * 2 - 200 * S, 1)[0]
-        sw = d.textlength(s, font=fs)
-        d.rounded_rectangle([(w - sw) / 2 - 36 * S, y0, (w + sw) / 2 + 36 * S, y0 + 58 * S], radius=29 * S, fill=soft)
-        d.text(((w - sw) / 2, y0 + 10 * S), s, font=fs, fill=ink)
-        y0 += 58 * S
-    n, gap = len(steps), 44 * S
-    cw = (w - m * 2 - gap * (n - 1)) // n
-    top, bot = y0 + 52 * S, h - 40 * S
-    hh, dh = 128 * S, 196 * S                                                 # 칸 머리 높이, 설명 높이
-    for i, st in enumerate(steps):
-        x = m + i * (cw + gap)
-        d.rounded_rectangle([x, top, x + cw, bot], radius=22 * S, fill="#FFFFFF", outline=ink, width=3 * S)
-        d.rounded_rectangle([x, top, x + cw, top + hh], radius=22 * S, fill=ink)
-        d.rectangle([x, top + hh - 24 * S, x + cw, top + hh], fill=ink)
-        d.rounded_rectangle([x + 3 * S, bot - dh, x + cw - 3 * S, bot - 3 * S], radius=20 * S, fill=soft)
-        d.rectangle([x + 3 * S, bot - dh, x + cw - 3 * S, bot - dh + 24 * S], fill=soft)
-        d.ellipse([x + cw / 2 - 30 * S, top - 30 * S, x + cw / 2 + 30 * S, top + 30 * S], fill=acc, outline=CARD["paper"], width=5 * S)
-        nw = d.textlength(str(i + 1), font=fn)
-        d.text((x + cw / 2 - nw / 2, top - 22 * S), str(i + 1), font=fn, fill=ink)
-        lines = _wrap(d, _plain(st["title"]), fh, cw - 28 * S, 2)
-        ty = top + 36 * S + (0 if len(lines) > 1 else 22 * S)
+    st, h = p.st, 880
+    p.open(W, h)
+    y0 = p.title(_plain(title), _plain(sub) if sub else None)
+    n, gap = len(steps), 42
+    cw = (W - K.M * 2 - gap * (n - 1)) // n
+    top, bot = y0 + 36, h - K.FOOT - 6
+    hh, dh = 116, 186                                                         # 칸 머리 높이, 설명 높이
+    fh, fd = p.font(31), p.font(26, "regular")
+    for i, s in enumerate(steps):
+        x = K.M + i * (cw + gap)
+        b = [x, top, x + cw, bot]
+        K.panel(p, b)
+        fg = K.cap(p, b, hh)
+        K.foot(p, b, dh)
+        K.badge(p, x + cw / 2, top, 27, i + 1, ring=st["sheet"])
+        lines = p.wrap(s["title"], fh, cw - 28, 2)
+        cy = top + 30 + (hh - 30) / 2 - (len(lines) - 1) * 19
         for ln in lines:
-            d.text((x + (cw - d.textlength(ln, font=fh)) / 2, ty), ln, font=fh, fill="#FFFFFF")
-            ty += 40 * S
+            p.text(x + cw / 2, cy, ln, fh, fg, "mm")
+            cy += 38
         icy = (top + hh + bot - dh) / 2
-        _icon(d, str(st.get("icon") or ""), x + cw / 2, icy, ink, acc, r=min(78 * S, (bot - dh - top - hh) / 2 - 22 * S))
-        lines = _wrap(d, _plain(st.get("desc") or ""), fd, cw - 30 * S, 4)
-        ty = bot - dh + (dh - len(lines) * 40 * S) / 2
+        _icon(p.d, str(s.get("icon") or ""), (x + cw / 2) * S, icy * S, st["head"], st["acc"], r=min(74, (bot - dh - top - hh) / 2 - 18) * S)
+        lines = p.wrap(s.get("desc") or "", fd, cw - 34, 4)
+        cy = bot - dh / 2 - (len(lines) - 1) * 18
         for ln in lines:
-            d.text((x + (cw - d.textlength(ln, font=fd)) / 2, ty), ln, font=fd, fill=ink)
-            ty += 40 * S
+            p.text(x + cw / 2, cy, ln, fd, st["ink"], "mm")
+            cy += 36
         if i < n - 1:                                                         # 다음 칸으로 가는 화살표
-            ax = x + cw + 6 * S
-            d.line([ax, icy, ax + gap - 16 * S, icy], fill=ink, width=7 * S)
-            d.polygon([(ax + gap - 6 * S, icy), (ax + gap - 24 * S, icy - 13 * S), (ax + gap - 24 * S, icy + 13 * S)], fill=ink)
-    im.resize((W, h // S), Image.LANCZOS).save(path, "PNG", optimize=True)
-    return path
+            ax = x + cw + 13
+            p.line([(ax, icy), (ax + gap - 26, icy)], st["head"], 6)
+            p.poly([(ax + gap - 15, icy), (ax + gap - 30, icy - 12), (ax + gap - 30, icy + 12)], fill=st["head"])
+    return p.save(path)

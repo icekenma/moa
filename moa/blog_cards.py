@@ -1,4 +1,5 @@
 """블로그 글 사이에 넣을 그림(v5.85): ① 앱이 직접 그리는 정보 카드(제목·요약, 체크리스트) ② 무료 사진(Pixabay, 키가 있을 때).
+카드의 생김새(세트 10벌)는 blog_kit.py, 여기는 카드마다 무엇을 어디에 놓을지.
 
 - 뉴스·제품 사진을 퍼 오지 않는다(저작권). 카드는 글 내용으로 그리고, 사진은 Pixabay 이용 조건(출처 표기 없이 써도 됨) 안에서만 쓴다.
 - Pillow가 없거나 글꼴을 못 찾으면 카드는 건너뛴다(글 올리기는 그대로 된다).
@@ -23,8 +24,9 @@ CARD = {"head": "#0E3B43", "paper": "#F3F7F6", "soft": "#DCEBE8", "acc": "#A9DCC
 
 
 # 카드 꾸밈 그림(v6.93, 사용자: "글에 고정으로 들어가는 첨부 이미지도 fish.audio에서 퀄리티 좋게 10세트 만들어 블로그·블로그(팀) 모두 쓰게").
-# 세트 = 대표 그림의 테마 10가지와 하나씩 짝이다. 그림은 가장자리에만 장식이 있고 가운데가 빈 배경으로, 카드의 네 귀퉁이에 옅게 깐다.
-# 글자·표·숫자는 지금처럼 직접 그린다(그림 생성기는 한글과 숫자를 틀리게 그린다). 그림은 data/cardbg/<테마>.jpg, 없으면 민무늬.
+# 세트 = 대표 그림의 테마 10가지와 하나씩 짝이다. 그림은 가장자리에만 장식이 있고 가운데가 빈 배경으로, 카드의 네 귀퉁이에 놓는다.
+# 카드 본체(제목 꾸밈·칸·번호 딱지·점·체크·표)도 세트마다 다르다(v6.95, blog_kit.SETS). 글자·표·숫자는 직접 그린다(그림 생성기는 한글과 숫자를 틀리게 그린다).
+# 그림은 data/cardbg/<테마>.jpg, 없으면 민무늬 종이에 같은 생김새로.
 CARD_BG_DIR = None
 CARD_SETS = (
     ("navy", "남색과 노란색의 작은 별, 나침반, 종이비행기"),
@@ -48,38 +50,14 @@ def card_bg(name):
 
 
 def use_theme(seed):
-    """이 글의 카드 색과 꾸밈 그림을 정한다(대표 그림과 같은 테마)."""
+    """이 글의 카드 세트를 정한다(대표 그림과 같은 테마). 카드 생김새는 blog_kit.SETS."""
     try:
         from . import blog_art as A
         CARD.update(A.card_colors(seed))
-        CARD["bg"] = card_bg(A.theme(seed)["name"])
+        CARD["set"] = A.theme(seed)["name"]
+        CARD["bg"] = card_bg(CARD["set"])
     except Exception:
-        CARD["bg"] = None
-
-
-def _canvas(w, h):
-    """카드 바탕. 꾸밈 그림이 있으면 그 네 귀퉁이를 카드 귀퉁이에 옅게 깔고(안쪽으로 갈수록 흐려진다), 가운데는 종이색 그대로 둔다."""
-    from PIL import Image
-    im = Image.new("RGB", (w, h), CARD["paper"])
-    f = CARD.get("bg")
-    if not f:
-        return im
-    try:
-        art = Image.open(f).convert("RGB")
-        c = int(min(w, h) * 0.30)                 # 귀퉁이 한 변
-        k = c / (min(art.size) * 0.42)            # 그림의 귀퉁이 42%를 그 크기로
-        art = art.resize((max(c * 2, int(art.width * k)), max(c * 2, int(art.height * k))), Image.LANCZOS)
-        fade = Image.linear_gradient("L").resize((c, c))                     # 위→아래 0→255
-        for fx, fy in ((0, 0), (1, 0), (0, 1), (1, 1)):
-            piece = art.crop((art.width - c if fx else 0, art.height - c if fy else 0, art.width if fx else c, art.height if fy else c))
-            gx = fade.rotate(90 if fx else 270)   # 바깥쪽이 진하고 안쪽이 0
-            gy = fade if fy else fade.rotate(180)
-            from PIL import ImageChops
-            mask = ImageChops.multiply(gx, gy).point(lambda v: min(255, int(v * 2.3)))
-            im.paste(piece, ((w - c) if fx else 0, (h - c) if fy else 0), mask)
-    except Exception:
-        pass
-    return im
+        CARD["set"] = CARD["bg"] = None
 
 
 def _fonts():
@@ -160,247 +138,230 @@ def cover(path, chip, title, points):
     return path
 
 
+def _pen():
+    """카드 세트 붓(blog_kit). 글꼴이 없으면 (None, K)."""
+    from . import blog_kit as K
+    p = K.Pen()
+    return (p if p.ok else None), K
+
+
+def _fit(K, hs, gap=0, minh=540, extra=0):
+    """줄 높이들로 카드 높이를 정한다. 판이 남으면 줄을 조금씩 늘리고 가운데에 둔다. (카드 높이, 줄 높이들, 첫 줄 y)"""
+    need = sum(hs) + gap * (len(hs) - 1)
+    h = max(minh, K.TH + K.IN * 2 + need + K.FOOT + extra)
+    free = h - K.TH - K.IN * 2 - K.FOOT - extra - need
+    add = min(24, free / len(hs))
+    return int(h), [x + add for x in hs], K.TH + K.IN + (free - add * len(hs)) / 2
+
+
+def _lines(p, x, y, rh, lines, f, lh, fill, mid=False):
+    """한 칸(위 y, 높이 rh) 안에 여러 줄을 세로 가운데로."""
+    cy = y + rh / 2 - (len(lines) - 1) * lh / 2
+    for ln in lines:
+        p.text(x, cy, ln, f, fill, "mm" if mid else "lm")
+        cy += lh
+
+
 def checklist(path, title, items):
-    """체크리스트 카드(밝은 바탕)."""
-    F = _fonts()
-    if not F or not items:
+    """체크리스트 카드."""
+    p, K = _pen()
+    items = [x for x in (items or []) if _plain(x)][:7]
+    if not p or not items:
         return None
-    from PIL import Image, ImageDraw
-    im = _canvas(W, H)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 132], fill=CARD["head"])
-    d.text((PAD, 36), _plain(title)[:28], font=F(50, True), fill=INK)
-    y, f = 172, F(34)
-    for it in items[:7]:
-        if y > H - 70:
-            break
-        d.rounded_rectangle([PAD, y + 4, PAD + 34, y + 38], radius=8, outline=CARD["head"], width=4)
-        d.line([PAD + 8, y + 22, PAD + 15, y + 30, PAD + 27, y + 12], fill="#12A873", width=5)
-        for ln in _wrap(d, _plain(it), f, W - PAD * 2 - 60, 2):
-            d.text((PAD + 56, y), ln, font=f, fill="#17313A")
-            y += 46
-        y += 20
-    im.save(path, "PNG", optimize=True)
-    return path
+    f = p.font(33, "regular")
+    x0, x1 = K.M + K.IN + 4, W - K.M - K.IN - 4
+    rows = [p.wrap(it, f, x1 - x0 - 62, 2) for it in items]
+    h, hs, y = _fit(K, [len(r) * 44 + 30 for r in rows])
+    p.open(W, h)
+    top = p.title(_plain(title)[:28])
+    K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
+    for i, (r, rh) in enumerate(zip(rows, hs)):
+        if i:
+            K.rule(p, x0, y, x1)
+        K.check(p, x0, y + rh / 2 - (len(r) - 1) * 22 - 18, 36)
+        _lines(p, x0 + 60, y, rh, r, f, 44, p.st["ink"])
+        y += rh
+    return p.save(path)
 
 
 def table(path, title, rows):
     """한눈에 보기 카드: 항목 · 내용 표(원본 글의 핵심 표에서)."""
-    F = _fonts()
+    p, K = _pen()
     rows = [(str(r[0]), str(r[1])) for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0] and r[1]][:7]
-    if not F or len(rows) < 2:
+    if not p or len(rows) < 2:
         return None
-    from PIL import Image, ImageDraw
-    fk, fv = F(30, True), F(30)
-    tmp = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    kw = min(330, max(170, int(max(tmp.textlength(_plain(k), font=fk) for k, _ in rows)) + 56))
-    lines = [(_wrap(tmp, _plain(k), fk, kw - 48, 2), _wrap(tmp, _plain(v), fv, W - PAD * 2 - kw - 48, 3)) for k, v in rows]
-    hs = [max(len(a), len(b)) * 42 + 34 for a, b in lines]
-    h = max(H, 150 + sum(hs) + 50)
-    im = _canvas(W, h)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 116], fill=CARD["head"])
-    d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
-    y = 150
-    for (ka, va), rh in zip(lines, hs):
-        d.rectangle([PAD, y, PAD + kw, y + rh - 6], fill=CARD["soft"])
-        d.rectangle([PAD + kw, y, W - PAD, y + rh - 6], fill="#FFFFFF")
-        for i, ln in enumerate(ka):
-            d.text((PAD + 24, y + 14 + i * 42), ln, font=fk, fill="#0E3B43")
-        for i, ln in enumerate(va):
-            d.text((PAD + kw + 24, y + 14 + i * 42), ln, font=fv, fill="#17313A")
-        y += rh
-    im.save(path, "PNG", optimize=True)
-    return path
+    fk, fv = p.font(30), p.font(30, "regular")
+    x0 = K.M + K.IN
+    iw = W - x0 * 2
+    kw = min(320, max(170, int(max(p.tw(_plain(k), fk) for k, _ in rows)) + 56))
+    cells = [(p.wrap(k, fk, kw - 48, 2), p.wrap(v, fv, iw - kw - 48, 3)) for k, v in rows]
+    T = p.st["table"]
+    h, hs, y = _fit(K, [max(len(a), len(b)) * 40 + 30 for a, b in cells], T.get("gap", 0))
+    p.open(W, h)
+    top = p.title(_plain(title)[:26])
+    K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
+    for (ka, va), ry, rh in zip(cells, K.grid(p, x0, y, [kw, iw - kw], hs), hs):
+        _lines(p, x0 + 24, ry, rh, ka, fk, 40, T["kfg"])
+        _lines(p, x0 + kw + 24, ry, rh, va, fv, 40, p.st["ink"])
+    return p.save(path)
 
 
 def key3(path, title, items):
     """핵심 3가지 카드: 세 칸에 번호·제목·짧은 줄 2~3개. items = [{"title":..,"points":[..]}]"""
-    F = _fonts()
+    p, K = _pen()
     items = [x for x in (items or []) if isinstance(x, dict) and x.get("title")][:3]
-    if not F or len(items) < 2:
+    if not p or len(items) < 2:
         return None
-    from PIL import Image, ImageDraw
-    h = 700
-    im = _canvas(W, h)
-    d = ImageDraw.Draw(im)
-    ft = F(54, True)
-    head = _plain(title)[:20]
-    tw = d.textlength(head, font=ft)
-    d.rectangle([(W - tw) / 2 - 14, 98, (W + tw) / 2 + 14, 124], fill=CARD["acc"])
-    d.text(((W - tw) / 2, 52), head, font=ft, fill="#0E3B43")
     n, gap = len(items), 26
-    cw = (W - PAD * 2 - gap * (n - 1)) // n
-    fh, fp, fn = F(40, True), F(27), F(40, True)
-    for i, it in enumerate(items):
-        x = PAD + i * (cw + gap)
-        d.rounded_rectangle([x, 170, x + cw, h - 60], radius=26, fill="#FFFFFF", outline=CARD["head"], width=4)
-        d.ellipse([x + 24, 194, x + 88, 258], fill=CARD["head"])
-        nw = d.textlength(str(i + 1), font=fn)
-        d.text((x + 56 - nw / 2, 201), str(i + 1), font=fn, fill="#FFFFFF")
-        y = 286
-        for ln in _wrap(d, _plain(it["title"]), fh, cw - 56, 2):
-            d.text((x + 28, y), ln, font=fh, fill="#0E3B43")
-            y += 54
-        y += 14
-        d.line([x + 28, y, x + cw - 28, y], fill="#B9D4D2", width=3)
-        y += 26
-        for pt in (it.get("points") or [])[:3]:
-            if y > h - 130:
-                break
-            d.ellipse([x + 30, y + 13, x + 42, y + 25], fill="#12A873")
-            for ln in _wrap(d, _plain(pt), fp, cw - 86, 3):
-                d.text((x + 56, y), ln, font=fp, fill="#17313A")
+    cw = (W - K.M * 2 - gap * (n - 1)) // n
+    fh, fp = p.font(39), p.font(28, "regular")
+    cells = [(p.wrap(it["title"], fh, cw - 56, 2), [p.wrap(x, fp, cw - 56 - 30, 3) for x in (it.get("points") or [])[:3] if _plain(x)]) for it in items]
+    ph = max(300, max(108 + len(tl) * 50 + 38 + sum(len(x) * 38 + 14 for x in pts) + 20 for tl, pts in cells))
+    h = K.TH + ph + K.FOOT + 8
+    p.open(W, h)
+    top = p.title(_plain(title)[:20])
+    for i, (tl, pts) in enumerate(cells):
+        x = K.M + i * (cw + gap)
+        K.panel(p, [x, top, x + cw, top + ph])
+        K.badge(p, x + 58, top + 60, 28, i + 1)
+        y = top + 108
+        for ln in tl:
+            p.text(x + 28, y + 25, ln, fh, p.st["head"], "lm")
+            y += 50
+        K.rule(p, x + 28, y + 12, x + cw - 28)
+        y += 38
+        for pt in pts:
+            K.bullet(p, x + 37, y + 19, 7.5)
+            for ln in pt:
+                p.text(x + 58, y + 19, ln, fp, p.st["ink"], "lm")
                 y += 38
-            y += 16
-    im.save(path, "PNG", optimize=True)
-    return path
+            y += 14
+    return p.save(path)
 
 
 def onepage(path, title, items, total=None):
     """한 장 정리 카드(v6.41): 글 전체를 한 장으로. items = [{"name","big","lines":[..2줄]}] 3~6개, total = {"label","value","note"} 또는 None.
     두 칸 격자에 번호·이름·큰 숫자·짧은 줄 두 개, 맨 아래에 합계 띠."""
-    F = _fonts()
+    p, K = _pen()
     items = [x for x in (items or []) if isinstance(x, dict) and x.get("name") and x.get("big")][:6]
-    if not F or len(items) < 3:
+    if not p or len(items) < 3:
         return None
-    from PIL import Image, ImageDraw
+    st = p.st
     tot = total if isinstance(total, dict) and total.get("value") else None
-    rows, gap, ch = (len(items) + 1) // 2, 22, 250
-    top = 190
-    h = top + rows * ch + (rows - 1) * gap + (240 if tot else 0) + 70
-    im = _canvas(W, h)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 150], fill=CARD["head"])
-    ft = F(58, True)
-    head = _plain(title)[:22]
-    d.text(((W - d.textlength(head, font=ft)) / 2, 42), head, font=ft, fill="#FFFFFF")
-    cw = (W - PAD * 2 - gap) // 2
-    fn, fname, fbig, fl = F(30, True), F(34, True), F(46, True), F(25)
+    rows, gap, ch, hc = (len(items) + 1) // 2, 24, 244, 66
+    h = K.TH + rows * ch + (rows - 1) * gap + (228 if tot else 0) + K.FOOT + 8
+    p.open(W, h)
+    top = p.title(_plain(title)[:22])
+    cw = (W - K.M * 2 - gap) // 2
+    fname, fl = p.font(32), p.font(26, "regular")
     for i, it in enumerate(items):
         last_alone = i == len(items) - 1 and len(items) % 2 == 1          # 홀수면 마지막 칸은 한 줄을 다 쓴다
-        x, y = PAD + (i % 2) * (cw + gap), top + (i // 2) * (ch + gap)
-        w = W - PAD * 2 if last_alone else cw
-        d.rounded_rectangle([x, y, x + w, y + ch], radius=24, fill="#FFFFFF", outline="#C9D9D6", width=3)
-        d.rounded_rectangle([x, y, x + w, y + 70], radius=24, fill=CARD["soft"])
-        d.rectangle([x, y + 46, x + w, y + 70], fill=CARD["soft"])
-        d.ellipse([x + 20, y + 12, x + 66, y + 58], fill=CARD["head"])
-        d.text((x + 43 - d.textlength(str(i + 1), font=fn) / 2, y + 16), str(i + 1), font=fn, fill="#FFFFFF")
-        d.text((x + 82, y + 14), (_wrap(d, _plain(it["name"]), fname, w - 110, 1) or [""])[0], font=fname, fill="#0E3B43")
+        x, y = K.M + (i % 2) * (cw + gap), top + (i // 2) * (ch + gap)
+        w = W - K.M * 2 if last_alone else cw
+        b = [x, y, x + w, y + ch]
+        K.panel(p, b)
+        fg = K.cap(p, b, hc)
+        K.badge(p, x + 46, y + hc / 2, 21, i + 1, ring="#FFFFFF" if st["cap"] == "fill" else None)
+        p.text(x + 84, y + hc / 2, p.one(it["name"], fname, w - 112), fname, fg, "lm")
         big = _plain(it["big"])
-        fb = next((f for f in (fbig, F(40, True), F(35, True), F(30, True)) if d.textlength(big, font=f) <= w - 56), None)      # 한 줄에 들어가는 가장 큰 글자로
-        d.text((x + 28, y + (88 if fb in (fbig, None) else 94)), big if fb else (_wrap(d, big, F(30, True), w - 56, 1) or [""])[0], font=fb or F(30, True), fill="#C8321E")
-        yy = y + 156
+        fb = next((f for f in (p.font(46), p.font(40), p.font(35), p.font(30)) if p.tw(big, f) <= w - 60), None)      # 한 줄에 들어가는 가장 큰 글자로
+        p.text(x + 30, y + hc + 46, big if fb else p.one(big, p.font(30), w - 60), fb or p.font(30), st["hot"], "lm")
+        yy = y + hc + 100
         for ln in [str(v) for v in (it.get("lines") or [])][:2]:
-            d.text((x + 28, yy), (_wrap(d, _plain(ln), fl, w - 56, 1) or [""])[0], font=fl, fill="#33484D")
-            yy += 38
+            p.text(x + 30, yy, p.one(ln, fl, w - 60), fl, st["ink"], "lm")
+            yy += 37
     if tot:
-        y = top + rows * ch + (rows - 1) * gap + 34
-        d.rounded_rectangle([PAD, y, W - PAD, y + 206], radius=28, fill="#FFF6DD", outline="#5A3A12", width=4)
-        fa, fv, fz = F(30, True), F(60, True), F(24)
-        lab = _plain(tot.get("label") or "합계")[:20]
-        d.text((PAD + 36, y + 24), lab, font=fa, fill="#3A2A12")
-        val = (_wrap(d, _plain(tot["value"]), fv, W - PAD * 2 - 72, 1) or [""])[0]
-        d.text((PAD + 36, y + 62), val, font=fv, fill="#C8321E")
+        y = top + rows * ch + (rows - 1) * gap + 32
+        K.panel(p, [K.M, y, W - K.M, y + 190], fill=st["soft"])
+        p.text(K.M + 38, y + 40, _plain(tot.get("label") or "합계")[:20], p.font(29), st["ink"], "lm")
+        fv = p.font(58)
+        p.text(K.M + 38, y + 100, p.one(tot["value"], fv, W - K.M * 2 - 76), fv, st["hot"], "lm")
         if tot.get("note"):
-            d.text((PAD + 36, y + 152), (_wrap(d, _plain(tot["note"]), fz, W - PAD * 2 - 72, 1) or [""])[0], font=fz, fill="#5A4A32")
-    im.save(path, "PNG", optimize=True)
-    return path
+            fz = p.font(24, "regular")
+            p.text(K.M + 38, y + 158, p.one(tot["note"], fz, W - K.M * 2 - 76), fz, st["ink"], "lm")
+    return p.save(path)
 
 
 def bars(path, title, labels, values, unit=""):
     """내 기록 그래프 카드(v6.37): 달마다 막대. 값은 가계부를 달마다 합친 것이고, 막대 위에 값을 적는다."""
-    F = _fonts()
+    p, K = _pen()
     pairs = [(str(a), max(0, float(b or 0))) for a, b in zip(labels or [], values or [])][:12]
-    if not F or len(pairs) < 2 or not any(v for _, v in pairs):
+    if not p or len(pairs) < 2 or not any(v for _, v in pairs):
         return None
-    from PIL import Image, ImageDraw
-    im = _canvas(W, H)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 108], fill=CARD["head"])
-    d.text((PAD, 30), _plain(title)[:28], font=F(44, True), fill=INK)
-    top, base = 170, H - 92
-    n, gap = len(pairs), 18
-    bw = (W - PAD * 2 - gap * (n - 1)) / n
+    st = p.st
+    p.open(W, H)
+    y0 = p.title(_plain(title)[:28])
+    K.panel(p, [K.M, y0, W - K.M, H - K.FOOT])
+    x0, x1 = K.M + K.IN + 14, W - K.M - K.IN - 14
+    top, base = y0 + 74, H - K.FOOT - 70
+    n, gap = len(pairs), 16
+    bw = (x1 - x0 - gap * (n - 1)) / n
     mx = max(v for _, v in pairs)
-    fv, fl = F(24 if n > 8 else 28, True), F(26)
-    d.line([PAD - 8, base, W - PAD + 8, base], fill="#9FB8B4", width=3)
+    fv, fl = p.font(22 if n > 8 else 27), p.font(24, "regular")
+    rad = min(st["panel"].get("r", 0), 12, bw / 3)
 
     def val(v):
         if unit == "원":
             return (f"{v / 10000:.2f}".rstrip("0").rstrip(".") + "만") if v >= 10000 else f"{int(v):,}"
         return f"{int(v)}{unit}"
     for i, (lab, v) in enumerate(pairs):
-        x = PAD + i * (bw + gap)
-        h = 0 if not mx else (base - top - 40) * v / mx
+        x = x0 + i * (bw + gap)
+        bh = 0 if not mx else (base - top) * v / mx
         if v:
-            d.rounded_rectangle([x, base - h, x + bw, base], radius=min(14, int(bw / 3)), fill=CARD["head"] if v == mx else CARD["acc"])
-            t = val(v)
-            tw = d.textlength(t, font=fv)
-            d.text((x + (bw - tw) / 2, base - h - 36), t, font=fv, fill="#0E3B43")
-        lw = d.textlength(lab, font=fl)
-        d.text((x + (bw - lw) / 2, base + 16), lab, font=fl, fill="#17313A")
-    im.save(path, "PNG", optimize=True)
-    return path
+            p.box([x, base - max(bh, 6), x + bw, base], fill=st["bar"][1 if v == mx else 0], r=rad)
+            if rad:
+                p.box([x, base - min(bh, rad), x + bw, base], fill=st["bar"][1 if v == mx else 0])      # 바닥 쪽은 반듯하게
+            p.text(x + bw / 2, base - bh - 22, val(v), fv, st["hot"] if v == mx else st["ink"], "mm")
+        p.text(x + bw / 2, base + 30, lab, fl, st["ink"], "mm")
+    p.line([(x0 - 10, base), (x1 + 10, base)], st["head"], 3)
+    return p.save(path)
 
 
 def oneline(path, text):
     """핵심 한 줄 정리 카드."""
-    F = _fonts()
+    p, K = _pen()
     text = _plain(text)
-    if not F or len(text) < 6:
+    if not p or len(text) < 6:
         return None
-    from PIL import Image, ImageDraw
-    im = _canvas(W, H)
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([48, 48, W - 48, H - 48], radius=36, fill="#FFFFFF")
-    fr = F(40, True)
-    lab = "핵심 한 줄 정리"
-    lw = d.textlength(lab, font=fr)
-    d.rounded_rectangle([(W - lw) / 2 - 40, 92, (W + lw) / 2 + 40, 168], radius=14, fill=CARD["head"])
-    d.text(((W - lw) / 2, 106), lab, font=fr, fill="#FFFFFF")
-    fb = F(58, True)
-    lines = _wrap(d, text, fb, W - 240, 4)
-    y = 215 + max(0, (4 - len(lines)) * 40)
-    for ln in lines:
-        d.text((120, y), ln, font=fb, fill="#0E3B43")
-        y += 82
-    im.save(path, "PNG", optimize=True)
-    return path
+    fb = p.font(52)
+    lines = p.wrap(text, fb, W - K.M * 2 - K.IN * 2 - 90, 4)
+    h = max(540, K.TH + len(lines) * 76 + 150 + K.FOOT)
+    p.open(W, h)
+    top = p.title("핵심 한 줄 정리")
+    K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
+    cy = (top + h - K.FOOT) / 2
+    for dx in (-34, 0, 34):
+        K.bullet(p, W / 2 + dx, cy - len(lines) * 38 - 30, 9)
+    _lines(p, W / 2, cy - len(lines) * 38 + 14, len(lines) * 76, lines, fb, 76, p.st["head"], mid=True)
+    return p.save(path)
 
 
 def compare(path, title, head, rows):
     """비교 표 카드(3~4칸): head = ["구분","A","B"(,"C")], rows = [[..,..,..]]"""
-    F = _fonts()
+    p, K = _pen()
     head = [str(x) for x in (head or [])][:4]
     k = len(head)
     rows = [[str(c) for c in r[:k]] for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= k][:7]
-    if not F or k < 3 or len(rows) < 2:
+    if not p or k < 3 or len(rows) < 2:
         return None
-    from PIL import Image, ImageDraw
-    fk, fv = (F(28, True), F(28)) if k == 3 else (F(25, True), F(25))
-    tmp = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    first = 330 if k == 3 else 210
-    rest = (W - PAD * 2 - first) // (k - 1)
-    cw = [first] + [rest] * (k - 1)
-    cells = [[_wrap(tmp, _plain(c), fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
-    hs = [max(len(c) for c in r) * 40 + 32 for r in cells]
-    h = max(H, 150 + sum(hs) + 50)
-    im = _canvas(W, h)
-    d = ImageDraw.Draw(im)
-    d.rectangle([0, 0, W, 116], fill=CARD["head"])
-    d.text((PAD, 32), _plain(title)[:26], font=F(46, True), fill=INK)
-    y = 150
-    for ri, (r, rh) in enumerate(zip(cells, hs)):
-        x = PAD
+    fk, fv = (p.font(27), p.font(27, "regular")) if k == 3 else (p.font(24), p.font(24, "regular"))
+    x0 = K.M + K.IN
+    iw = W - x0 * 2
+    first = 300 if k == 3 else 200
+    rest = (iw - first) // (k - 1)
+    cw = [first] + [rest] * (k - 2) + [iw - first - rest * (k - 2)]
+    cells = [[p.wrap(c, fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
+    T = p.st["table"]
+    h, hs, y = _fit(K, [max(len(c) for c in r) * 38 + 30 for r in cells], T.get("gap", 0))
+    p.open(W, h)
+    top = p.title(_plain(title)[:26])
+    K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
+    for ri, (r, ry, rh) in enumerate(zip(cells, K.grid(p, x0, y, cw, hs, head=True), hs)):
+        x = x0
         for j, c in enumerate(r):
-            d.rectangle([x, y, x + cw[j] - 4, y + rh - 6], fill=CARD["head"] if ri == 0 else (CARD["soft"] if j == 0 else "#FFFFFF"))
-            for i, ln in enumerate(c):
-                d.text((x + 20, y + 14 + i * 40), ln, font=fk if (j == 0 or ri == 0) else fv, fill="#FFFFFF" if ri == 0 else ("#0E3B43" if j == 0 else "#17313A"))
+            _lines(p, x + 20, ry, rh, c, fk if (j == 0 or ri == 0) else fv, 38, T["hfg"] if ri == 0 else (T["kfg"] if j == 0 else p.st["ink"]))
             x += cw[j]
-        y += rh
-    im.save(path, "PNG", optimize=True)
-    return path
+    return p.save(path)
 
 
 # 글 갈래별 색(대표 그림이 글마다 달라 보이게): (바탕, 띠, 띠 글자)

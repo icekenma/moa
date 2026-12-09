@@ -568,6 +568,25 @@ def test_food_compare_route(env):
     rt.db.x("UPDATE bl_posts SET level='pass', chk=?, naver=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), json.dumps(nv, ensure_ascii=False), post["id"]))
     asked = []
     t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": ""}, asked)
+    # v6.97(사용자: "맛집 비교 대문 사진은 무조건 fish.audio에서 관련 있고 퀄리티 있는 사진으로"): 대표 그림이 들어오기 전에는 검수도 승인도 하지 않는다
+    t.save_cfg({"art": "0"})                                                                              # 총무의 삽화 스위치를 꺼도 가게 비교 글은 그림이 꼭 있어야 한다
+    assert rt.blog.cover_art_must(post) == "칼국수"
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) is None and not asked
+    with pytest.raises(ValueError, match="대표 그림"):
+        rt.blog.approve(post["id"])
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"
+    todo = t.art_todo()["art"]
+    assert [x["post"] for x in todo] == [post["id"]] and todo[0]["prompt"].startswith("칼국수 음식 사진.") and "실제로 찍은 음식 사진처럼" in todo[0]["prompt"] and "가게 간판 없음" in todo[0]["prompt"]
+    told = []
+    rt.blog.notify = lambda msg, *a, **k: told.append(msg)
+    for _ in range(t.ART_TRIES_FOOD - 1):
+        assert len(t.art_todo()["art"]) == 1                                                              # 일반 글(2번)보다 더 내준다
+    assert t.art_todo()["art"] == [] and len(told) == 1 and "대표 그림을 만들지 못했어요" in told[0]        # 그래도 안 되면 사장에게 한 번 알린다
+    assert t.art_todo()["art"] == [] and len(told) == 1
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) is None                    # 그림이 없으면 끝까지 내보내지 않는다
+    os.makedirs(os.path.join(rt.blog.ego.dir, "img"), exist_ok=True)
+    open(os.path.join(rt.blog.ego.dir, "img", f"p{post['id']}-art1.jpg"), "wb").write(b"x")
+    assert t.art_todo()["art"] == []
     assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rejected"
     assert "비교 정리' 글이다" in asked[0] and "가 본 것처럼" in asked[0]
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"          # 자동으로 나가지 않았다

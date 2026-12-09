@@ -93,6 +93,7 @@ class Team:
     FOOD_WAIT_H = 2         # 맛집 글감을 하나도 못 고른 뒤 다시 고르기까지
     ART_WAIT_MIN = 25       # 팀 글의 대표 삽화(fish.audio, 작성팀 예약 작업이 만든다)를 기다리는 시간. 지나면 삽화 없이 검수한다(v6.87)
     ART_TRIES = 2           # 한 글의 삽화를 작성팀에 내주는 횟수(실패해도 크레딧을 되풀이해 쓰지 않게)
+    ART_TRIES_FOOD = 5      # 가게 비교 글은 대표 그림이 꼭 있어야 해서 더 내준다(v6.97). 그래도 안 되면 사장에게 알린다
     ART_MAX = 2             # 한 번 확인에 내주는 삽화 수
     # 경비 안전장치(v6.76, 2026-12-09 사용자: "팀원 경비 총한도는 월 20달러, 실시간으로 정확하게 보이게, 투자 쪽 같은 사고가 없게 철저히"). 이 값들을 느슨하게 하지 않는다.
     LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 5), "total_cap": (1, 50),
@@ -1180,42 +1181,58 @@ class Team:
 
     # ---------- 대표 삽화(v6.87): 팀 글에도 fish.audio 삽화 한 장. 만드는 것은 작성팀 예약 작업, 받는 것은 기존 주소(/api/blog/post/<번호>/art) ----------
     def _art_need(self, p):
-        """이 팀 글에 삽화가 아직 필요한가: 삽화 설명이 있고, 아직 한 장도 없고, 내 사진이 들어가는 글이 아니고, 오늘 삽화 한도(기존 블로그와 같이 씀)가 남았다."""
-        if not self.cfg()["art"] or dict(p).get("origin") != "team":
+        """이 팀 글에 삽화가 아직 필요한가: 삽화 설명이 있고, 아직 한 장도 없고, 내 사진이 들어가는 글이 아니고, 오늘 삽화 한도(기존 블로그와 같이 씀)가 남았다.
+        가게 비교 정리 글은 다르다(v6.97): 총무의 삽화 스위치·삽화 설명·한도와 상관없이 그림이 올 때까지 필요하다고 본다(대표 그림이 꼭 있어야 하는 글)."""
+        if dict(p).get("origin") != "team":
+            return ""
+        if self.blog.art_files(p["id"]) or (self.blog.own.meta(p["issue_id"]) or {}).get("photos"):
+            return ""
+        if self.blog.cover_art_must(p):
+            return self.blog.food_art_prompt(p)
+        if not self.cfg()["art"]:
             return ""
         try:
             nv = json.loads(p["naver"] or "null") or {}
         except ValueError:
             return ""
         art = [a for a in (nv.get("art") or []) if str(a).strip()]
-        if not art or self.blog.art_files(p["id"]) or (self.blog.own.meta(p["issue_id"]) or {}).get("photos"):
+        if not art or self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0):
             return ""
-        if self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0):
-            return ""
-        return str(art[0]).strip()
+        return str(art[0]).strip()[:400] + " 글자·숫자·로고·실제 인물·실제 가게 간판 없음, 가로 4:3"
 
     def _art_waiting(self, p):
-        """검수를 잠깐 미룰까: 삽화가 필요하고, 아직 내줄 횟수가 남았고, 글이 올라온 지 ART_WAIT_MIN이 안 됐다."""
+        """검수를 미룰까: 삽화가 필요하고, 아직 내줄 횟수가 남았고, 글이 올라온 지 ART_WAIT_MIN이 안 됐다.
+        가게 비교 정리 글은 그림이 들어올 때까지 계속 미룬다(그림 없이는 나가지 못하는 글이라 검수 비용만 든다)."""
         if not self._art_need(p):
             return False
+        if self.blog.cover_art_must(p):
+            return True
         tries = int((self.db.get_setting("team_art_try") or {}).get(str(p["id"]), 0))
         return tries < self.ART_TRIES and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
 
     def art_todo(self):
-        """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다.
+        """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다(가게 비교 글은 ART_TRIES_FOOD번).
         아직 승인 전인 글만(승인된 글은 곧 나가거나 이미 나가서, 그림을 만들어도 못 쓰고 크레딧만 든다)."""
-        if not self.cfg()["open"] or not self.cfg()["art"]:
-            return {"open": self.cfg()["open"], "art": []}
+        c = self.cfg()
+        if not c["open"]:
+            return {"open": False, "art": []}
         tries, out = dict(self.db.get_setting("team_art_try") or {}), []
         cut = _iso(_now() - timedelta(days=1))
+        full = self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0)      # 오늘 삽화 한도를 채웠으면 내주지 않는다(받는 쪽이 어차피 막는다)
         for p in self.db.q("SELECT * FROM bl_posts WHERE origin='team' AND status='pending' AND created >= ? ORDER BY id", (cut,)):
-            if len(out) >= self.ART_MAX:
+            if len(out) >= self.ART_MAX or full:
                 break
-            want = self._art_need(p)
-            if not want or int(tries.get(str(p["id"]), 0)) >= self.ART_TRIES:
+            want, food = self._art_need(p), bool(self.blog.cover_art_must(p))
+            n = int(tries.get(str(p["id"]), 0))
+            if not want:
                 continue
-            tries[str(p["id"])] = int(tries.get(str(p["id"]), 0)) + 1
-            out.append({"post": p["id"], "title": p["title"], "prompt": want[:400] + " 글자·숫자·로고·실제 인물·실제 가게 간판 없음, 가로 4:3"})
+            if n >= (self.ART_TRIES_FOOD if food else self.ART_TRIES):
+                if food and self._once(f"artfail{p['id']}", "told"):          # 그림 없이는 못 나가는 글이다 → 사장에게 한 번 알린다
+                    self.log("A", "fail", f"맛집 비교 글 대표 그림을 {n}번 받아 갔지만 넣지 못함", post=p["id"], ok=False)
+                    self.blog.notify(f"맛집 비교 글의 대표 그림을 만들지 못했어요: {p['title']}. fish.audio 로그인과 크레딧을 확인해 주세요", "블로그(팀) · 삽화", key=f"team:artfail:{p['id']}", link="#team/draft")
+                continue
+            tries[str(p["id"])] = n + 1
+            out.append({"post": p["id"], "title": p["title"], "prompt": want})
         if out:
             self.db.set_setting("team_art_try", {k: v for k, v in tries.items() if self.db.one("SELECT 1 AS x FROM bl_posts WHERE id=? AND created >= ?", (int(k), cut))})
             self.log("A", "work", f"삽화 만들 글 {len(out)}건 받음")

@@ -666,6 +666,30 @@ class Blog:
                 return r
         return None
 
+    # 가게 비교 정리 글의 대표 그림(v6.97, 2026-12-10 사용자: "맛집 비교 대문 사진은 무조건 fish.audio에서 관련 있고 퀄리티 있는 사진으로"):
+    # 그 업종의 음식을 실제 사진처럼 그린 그림 한 장. 이 그림이 들어오기 전에는 승인·발행하지 않는다(approve).
+    FOOD_ART = ("{dish} 음식 사진. {desc}실제로 찍은 음식 사진처럼 사실적으로(푸드 포토그래피): 갓 차려 낸 {dish}가 화면 가운데에 크게, 비스듬히 위에서 본 구도, 창가 자연광, 얕은 심도, "
+                "윤기와 김이 살아 있는 먹음직스러운 모습, 정갈한 식탁과 그릇, 선명하고 고급스럽게. {dish}가 아닌 다른 음식이 주인공이 되지 않게 한다. "
+                "글자·숫자·로고·상표·사람·가게 간판 없음, 가로 4:3")
+
+    def cover_art_must(self, p):
+        """가게 비교 정리 글이면 그 업종(음식) 이름, 아니면 빈 글. 이름이 있으면 fish.audio 대표 그림이 꼭 있어야 하는 글이다."""
+        om = self.own.meta(dict(p).get("issue_id"))
+        if not om or om["kind"] != "compare":
+            return ""
+        m = re.search(r"업종:\s*([^\n·]+)", om["material"] or "")
+        return (m.group(1).strip() if m else "") or (str(dict(p).get("keyword") or "").split() or ["음식"])[-1]
+
+    def food_art_prompt(self, p):
+        """가게 비교 정리 글의 대표 그림 설명(작성자가 적은 장면 설명이 있으면 곁들인다)."""
+        dish = self.cover_art_must(p)
+        try:
+            art = (json.loads(dict(p).get("naver") or "null") or {}).get("art") or []
+        except ValueError:
+            art = []
+        desc = re.sub(r"\s+", " ", str(art[0])).strip()[:200] if art else ""
+        return self.FOOD_ART.format(dish=dish, desc=(desc.rstrip(".") + ". ") if desc else "")
+
     def _art_wait(self, p):
         """삽화를 기다릴 글인가: 글에 삽화 설명이 있는데 아직 한 장도 없고, 오늘 삽화 한도가 남았고, 글이 올라온 지 ART_WAIT_MIN분이 안 됐다."""
         try:
@@ -1970,6 +1994,8 @@ class Blog:
         p = self.post_row(pid)
         if p["status"] not in ("pending", "rejected", "expired", "failed"):
             raise ValueError("이미 처리한 글이에요")
+        if self.cover_art_must(p) and not self.art_files(p["id"]):      # 가게 비교 글은 fish.audio 대표 그림이 있어야 나간다(v6.97)
+            raise ValueError("맛집 비교 글은 fish.audio 대표 그림이 들어온 뒤에 승인할 수 있어요. 아직 그림이 없어요")
         t = (title or "").strip()[:120]
         self.db.x("UPDATE bl_posts SET status='approved', approved=?, error=NULL, title=COALESCE(NULLIF(?, ''), title), updated=? WHERE id=?",
                   (_iso(), t, _iso(), p["id"]))

@@ -656,8 +656,9 @@ class Team:
                 raise ValueError(f"임시 회의는 하루 {self.ADHOC_MAX}번까지예요")
         topic = str(topic or "").strip()[:300]
         cmp_, talks, props, q = self.compare(7), [], [], self._queue()
-        facts = (f"지난 7일. 블로그(팀): 발행 {cmp_['team']['n']}편, 편당 조회 {cmp_['team']['views']}, 고쳐 쓴 횟수 편당 {cmp_['team']['rewrites']}, 반려 {cmp_['team']['rejected']}편. "
-                 f"기존 블로그: 발행 {cmp_['solo']['n']}편, 편당 조회 {cmp_['solo']['views']}. 지금: 작성 중 {q['draft']}편, 검수 대기 {q['review']}편, 고쳐 쓰는 중 {q['rewrite']}편, 발행 대기 {q['passed']}편.")
+        vw = lambda g: "아직 없음" if g["views"] is None else f"{g['views']}회"      # noqa: E731
+        facts = (f"지난 7일. 블로그(팀): 발행 {cmp_['team']['n']}편, 편당 조회 {vw(cmp_['team'])}, 고쳐 쓴 횟수 편당 {cmp_['team']['rewrites']}, 반려 {cmp_['team']['rejected']}편. "
+                 f"기존 블로그: 발행 {cmp_['solo']['n']}편, 편당 조회 {vw(cmp_['solo'])}. 지금: 작성 중 {q['draft']}편, 검수 대기 {q['review']}편, 고쳐 쓰는 중 {q['rewrite']}편, 발행 대기 {q['passed']}편.")
         top = sorted([r for r in cmp_["rows"] if r["views"] is not None], key=lambda r: -r["views"])[:5]
         facts += " 많이 읽힌 글: " + ("; ".join(f"{r['title']}({r['views']}회, {'팀' if r['origin'] == 'team' else '기존'})" for r in top) or "아직 숫자 없음")
         talks.append({"team": "A", "text": f"숫자 보고드립니다. {facts}", "auto": 1})

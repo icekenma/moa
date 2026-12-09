@@ -535,6 +535,22 @@ FOOD_KINDS = (
 )
 
 
+# 소제목 띠에 넣는 작은 캐릭터 자세(v6.92, 사용자: "소제목 부분도 디자인을 입히고 마스코트도 작게"). 그림만(움짤 없음), data/mascot/gijun-pose_*.png
+POSES = (
+    ("pose_point", "한 손을 옆으로 쭉 뻗어 화면 왼쪽을 손가락으로 가리키고 있다. 손에는 아무것도 들지 않았다."),
+    ("pose_thumb", "한 손으로 엄지를 척 들어 올려 보이고 있다. 손에는 아무것도 들지 않았다."),
+    ("pose_memo", "한 손에 작은 수첩을, 다른 손에 연필을 들고 무언가 적고 있다."),
+    ("pose_idea", "한 손 검지를 위로 들어 올리고 있고, 머리 위에 작은 노란 전구 하나가 떠 있다."),
+)
+
+
+def head_mascots(cat=None, team=False):
+    """소제목 띠에 차례로 넣을 캐릭터 그림(png) 목록: 그 글 갈래의 캐릭터 → 받아 둔 자세들. 팀 글은 빨간 목도리판."""
+    one = (lambda k: mascot_team(k, "png")) if team else (lambda k: _mascot_file(mascot_key(k), "png"))
+    out = [one(cat)] + [one(k) for k, _ in POSES if _mascot_file(k, "png")]
+    return [x for x in out if x]
+
+
 def mascot_pick(cat, text=""):
     """이 글에 쓸 캐릭터 갈래. 맛집(food) 글은 제목·키워드의 업종 낱말로 나눈 캐릭터가 있으면 그것, 없으면 갈래 그대로."""
     if str(cat or "") == "food":

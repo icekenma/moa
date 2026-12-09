@@ -714,3 +714,62 @@ def test_food_posts_pick_a_mascot_by_cuisine(env, tmp_path, monkeypatch):
     todo = {x["key"]: x for x in st["todo"]}
     assert todo == {} or "food_meat" not in todo
     assert rt.blog.naver_img(1, "gijunred-food_meat.gif").endswith("gijunred-food_meat.gif")
+
+
+def test_section_headings_become_banners(env, tmp_path, monkeypatch):
+    """소제목 띠(v6.92): 번호·큰 글·작은 캐릭터가 든 그림으로 바꾸고 '|' 뒤 풀이는 글자로 남긴다. 끄면 예전 글자 소제목. 팀 글은 빨간 띠·빨간 목도리."""
+    from PIL import Image
+    from moa import blog_art as BA, blog_cards as BC, blog_render as R
+    rt, _ = env
+    monkeypatch.setattr(BC, "MASCOT_EXTRA", str(tmp_path))
+    assert BA.split_heading("3. 완공 일정 | 하남드림 2030년 목표, 판교·죽전은 미발표") == ("3", "완공 일정", "하남드림 2030년 목표, 판교·죽전은 미발표")
+    assert BA.split_heading("위치와 교통") == ("", "위치와 교통", "") and BA.split_heading("2) 가게별 정리: 세 곳의 차이") == ("2", "가게별 정리", "세 곳의 차이")
+    f = BA.heading(str(tmp_path / "h.png"), "2. 신청 대상과 소득 기준을 확인하는 방법을 아주 길게 풀어 쓴 소제목입니다", 3, BC._mascot_file("other", "png"))
+    assert f and Image.open(f).size == (1200, 240)
+    assert BA.heading(str(tmp_path / "x.png"), "", 1) is None
+    red = BA.heading(str(tmp_path / "r.png"), "1. 위치", 2, None, BC.TEAM_RED)
+    assert Image.open(red).getpixel((6, 120)) == BC.TEAM_RED                                       # 팀 글은 빨간 띠
+    # 자세 그림: 받아 둔 것만 차례에 들어간다. 팀 글은 빨간 목도리판
+    assert [os.path.basename(x) for x in BC.head_mascots("tax")] == ["gijun-tax.png"]
+    Image.open(BC._mascot_file("other", "png")).save(tmp_path / "gijun-pose_point.png")
+    assert [os.path.basename(x) for x in BC.head_mascots("tax")] == ["gijun-tax.png", "gijun-pose_point.png"]
+    assert [os.path.basename(x) for x in BC.head_mascots("tax", team=True)] == ["gijunred-tax.png", "gijunred-pose_point.png"]
+    with pytest.raises(ValueError):
+        rt.blog.mascot_pose("food", "https://platform.r2.fish.audio/tasks/2026-12-09/" + "ab" * 16 + "/0.jpg")
+    assert [x["key"] for x in rt.blog.mascot_state()["poses"]] == [k for k, _ in BC.POSES] and rt.blog.mascot_state()["poses"][0]["have"] is True
+    # 글 조각: 띠 그림 → (풀이 글자) → 본문
+    n = {"title": "t", "intro": ["요약"], "sections": [{"heading": "위치 | 네 곳의 자리", "lines": ["첫 줄입니다."]}, {"heading": "일정", "lines": ["둘째 줄입니다."]}],
+         "checklist_title": "가기 전 확인", "checklist": ["하나"], "faq": [{"q": "언제?", "a": "곧."}], "outro": "끝."}
+    old = R.naver_blocks(n, "")
+    assert not [b for b in old if "img" in b] and "▌ 1. 위치" in "".join(b.get("html", "") for b in old)
+    heads = {"s0": "/x/p1-h1.png", "s1": "/x/p1-h2.png", "check": "/x/p1-hcheck.png", "faq": "/x/p1-hfaq.png"}
+    new = R.naver_blocks(n, "", extra={"heads": heads})
+    seq = [os.path.basename(b["img"]) if "img" in b else "T" for b in new]
+    assert seq == ["T", "p1-h1.png", "T", "p1-h2.png", "T", "p1-hcheck.png", "T", "p1-hfaq.png", "T"]
+    html = "".join(b.get("html", "") for b in new)
+    assert "▌" not in html and "네 곳의 자리" in html and "Q. 언제?" in html and "☑ 하나" in html
+    assert "■ 1. 위치 | 네 곳의 자리" in "\n".join(b.get("text", "") for b in new)                 # 글자판에는 소제목이 그대로 남는다
+    assert rt.blog.cfg()["head_art"] is True and rt.blog.save_cfg({"head_art": False})["head_art"] is False if hasattr(rt.blog, "save_cfg") else True
+
+
+def test_real_post_gets_heading_banners(env):
+    rt, _ = env
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    t.call["C"] = fake({"say": "", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    t.save_cfg({"daily": 1})
+    t.research()
+    draft(rt, t)
+    p = rt.db.one("SELECT * FROM bl_posts ORDER BY id DESC")
+    nv = {"title": p["title"], "intro": ["소득 하위 70% 가구가 대상입니다."], "sections": [{"heading": "대상 | 누가 받나", "lines": ["소득 하위 70% 가구입니다."]}, {"heading": "신청 방법", "lines": ["12월 15일부터 신청합니다."]},
+                                                                                   {"heading": "지급일", "lines": ["확인 필요."]}],
+          "checklist_title": "신청 전 확인", "checklist": ["신분증"], "faq": [{"q": "언제?", "a": "12월."}], "outro": "끝.", "warn": [], "art": []}
+    blocks = rt.blog.naver_blocks(p["id"], nv, p, "#태그", "지원금")
+    imgs = [os.path.basename(b["img"]) for b in blocks if "img" in b]
+    hs = [x for x in imgs if x.startswith(f"p{p['id']}-h")]
+    assert len(hs) >= len(nv["sections"]) and f"p{p['id']}-h1.png" in hs and all(os.path.isfile(b["img"]) for b in blocks if "img" in b and "-h" in b["img"])
+    assert "▌ 1." not in "".join(b.get("html", "") for b in blocks)
+    assert rt.blog.naver_img(p["id"], f"p{p['id']}-h1.png").endswith("-h1.png")
+    rt.blog.save_cfg({"head_art": False})
+    blocks = rt.blog.naver_blocks(p["id"], nv, p, "#태그", "지원금")
+    assert not [b for b in blocks if "img" in b and "-h1.png" in b["img"]] and "▌ 1." in "".join(b.get("html", "") for b in blocks)

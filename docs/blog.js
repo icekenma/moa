@@ -479,6 +479,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label><span>블로그스팟 하루 발행 상한(1~20)</span><input class="bl-in" name="publish_cap" type="number" min="1" max="20" value="${c.publish_cap}"></label>
           <label><span>발행 간격(분)</span><input class="bl-in" name="gap_min" type="number" min="20" max="240" value="${c.gap_min}"></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="mascot" ${c.mascot ? "checked" : ""}><span>블로그 캐릭터 넣기 <small>대표 그림에 수달 딱지, 글 첫머리에 움짤</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="head_art" ${c.head_art ? "checked" : ""}><span>소제목을 띠 그림으로 <small>번호 딱지와 작은 캐릭터가 들어간 소제목. 끄면 초록 글자 소제목</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="grade_gate" ${c.grade_gate ? "checked" : ""}><span>채점을 승인에 쓰기 <small>믿을 만해진 뒤에만. 기준 점수 아래 글은 한 번에·자동 승인에서 빼고 보강을 요청해요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="naver_first" ${c.naver_first ? "checked" : ""}><span>네이버에 먼저 올리기 <small>블로그스팟은 그 뒤에</small></span></label>
           <label><span>네이버 뒤 블로그스팟까지(분)</span><input class="bl-in" name="blog_after_min" type="number" min="0" max="2880" value="${c.blog_after_min}"></label>

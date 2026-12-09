@@ -93,6 +93,7 @@ DEFAULTS = {
     "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
     "auto_art": 20,             # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음. 글마다 한 장씩 만들 수 있게 넉넉히 둔다(사용자 요청 2026-12-09, 예전 3장)
     "auto_art_morning": 20,     # 그중 오전 실행에서 만드는 수
+    "head_art": True,           # 소제목을 띠 그림으로(번호 딱지 + 큰 글 + 작은 캐릭터, v6.92). 끄면 예전처럼 초록 글자 소제목
     "mascot": True,             # 블로그 캐릭터(ㄱ자 자를 든 수달): 대표 그림에 딱지, 글 첫머리에 움짤
     "naver_first": True,        # 승인하면 네이버에 먼저 올리고, 블로그스팟은 그 뒤에(v6.22, 사용자 결정: 네이버 글이 원본)
     "blog_after_min": 180,      # 네이버에 올라간 뒤 이만큼 지나서 블로그스팟에 올린다
@@ -394,7 +395,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "grade_gate", "mascot", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -1491,6 +1492,21 @@ class Blog:
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or "")),
                  "chart": safe("내 기록 그래프", lambda: BC.bars(pre + "-usage.png", **chart)) if chart else None}
+        if self.cfg().get("head_art"):            # 소제목 띠(v6.92): 대표 그림과 같은 색·글꼴, 캐릭터는 갈래 캐릭터 → 받아 둔 자세를 돌아가며
+            from . import blog_art as BA
+            ms = BC.head_mascots(mcat, team) if mascot else []
+            pick = lambda i: ms[i % len(ms)] if ms else None      # noqa: E731
+            acc = BC.TEAM_RED if team else None
+            heads = {}
+            for i, sec in enumerate(R.hl_sections(nv)):
+                hd = str(sec.get("heading", ""))
+                hd = hd if re.match(r"\s*\d", hd) else f"{i + 1}. {hd}"
+                heads[f"s{i}"] = safe("소제목 띠", lambda hd=hd, i=i: BA.heading(f"{pre}-h{i + 1}.png", hd, int(pid), pick(i), acc))
+            if nv.get("checklist"):
+                heads["check"] = safe("소제목 띠", lambda: BA.heading(pre + "-hcheck.png", nv.get("checklist_title") or "체크리스트", int(pid), pick(len(heads)), acc))
+            if [x for x in (nv.get("faq") or []) if isinstance(x, dict) and x.get("q") and x.get("a")]:
+                heads["faq"] = safe("소제목 띠", lambda: BA.heading(pre + "-hfaq.png", "자주 묻는 질문", int(pid), pick(len(heads)), acc))
+            extra["heads"] = {k: v for k, v in heads.items() if v}
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 
     def related(self, pid, n=3):
@@ -1591,6 +1607,7 @@ class Blog:
         item = {k: it for k, _, it, _ in BC.FOOD_KINDS}
         todo = [dict({"key": c, "name": names.get(c, c)}, **({"item": item[c]} if c in item else {})) for c in cats if c not in have and c not in pending]
         return {"todo": todo, "pending": pending, "prompt": BC.MASCOT_PROMPT, "motion": BC.MASCOT_MOTION,
+                "poses": [{"key": k, "item": it, "have": bool(BC._mascot_file(k, "png"))} for k, it in BC.POSES],
                 "how": "todo 의 갈래마다: fish.audio 에서 기록 검색 '기역'으로 수달 그림을 찾아 '참조로 사용' → prompt 의 {물건} 을 그 갈래에 어울리는 물건을 든 문장으로 바꿔 그림 1장(Nano Banana 2 Lite, 1:1) → 그 그림으로 '영상 만들기'(HeyGen Video, 5초, 480p, motion 글) → POST /api/blog/mascot {key, image, video}(결과물 주소). 내려받기 버튼은 누르지 않는다."}
 
     def mascot_add(self, key, image, video):
@@ -1610,6 +1627,23 @@ class Blog:
         with open(os.path.join(r["dir"], f["mp4"]["name"]), "rb") as a, open(os.path.join(BC.MASCOT_EXTRA, f"gijun-{key}.mp4"), "wb") as b:
             b.write(a.read())
         return {"ok": True, "key": key, "next": "앱의 블로그 화면을 열면 움짤이 만들어져요(window.blogMascotBuild())"}
+
+    def mascot_pose(self, key, image):
+        """소제목 띠에 넣는 캐릭터 자세 그림을 받는다(v6.92). 그림만(움짤 없음). fish.audio 결과물 주소만."""
+        from . import blog_cards as BC
+        key = str(key or "")
+        if key not in [k for k, _ in BC.POSES]:
+            raise ValueError("없는 자세예요")
+        r = self.fish_fetch([image])
+        img = next((x for x in r["files"] if x.get("ok") and x["name"].rsplit(".", 1)[-1] in ("jpg", "png", "webp")), None)
+        if not img:
+            raise ValueError("그림을 받지 못했어요: " + "; ".join(str(x.get("msg") or "") for x in r["files"] if not x.get("ok")))
+        os.makedirs(BC.MASCOT_EXTRA, exist_ok=True)
+        BC.mascot_cut(os.path.join(r["dir"], img["name"]), os.path.join(BC.MASCOT_EXTRA, f"gijun-{key}.png"))
+        for f in (os.path.join(BC.MASCOT_EXTRA, f"gijunred-{key}.png"),):      # 다시 받으면 빨간 목도리판도 새로 만든다
+            if os.path.isfile(f):
+                os.remove(f)
+        return {"ok": True, "key": key, "have": [k for k, _ in BC.POSES if BC._mascot_file(k, "png")]}
 
     def mascot_video(self, key):
         from . import blog_cards as BC

@@ -217,6 +217,104 @@ def cover(path, art, lines, seed=0, chip=""):
     return path
 
 
+def _mix(c1, c2, k):
+    a, b = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) if isinstance(c, str) else tuple(c) for c in (c1, c2))
+    return tuple(round(a[i] * (1 - k) + b[i] * k) for i in range(3))
+
+
+def split_heading(text):
+    """소제목을 (번호, 큰 글, 작은 글)로. '3. 완공 일정 | 하남드림 2030년 목표' → ('3', '완공 일정', '하남드림 2030년 목표'). 가르는 표시(| : - —)가 없으면 작은 글은 빈칸."""
+    t = _plain(text)
+    m = re.match(r"\s*(\d{1,2})\s*[.)]\s*(.*)", t)
+    num, t = (m.group(1), m.group(2)) if m else ("", t)
+    for sep in (" | ", "|", " — ", " – ", " - ", ": "):
+        if sep in t:
+            a, b = (x.strip() for x in t.split(sep, 1))
+            if 2 <= len(a) <= 18 and len(b) >= 2:
+                return num, a, b
+    return num, t.strip(), ""
+
+
+def heading(path, text, seed=0, mascot=None, accent=None):
+    """소제목 띠(1200×240, v6.92): 번호 딱지 + 큰 글 + 오른쪽에 작은 캐릭터. 색과 글꼴은 그 글의 대표 그림(theme)과 맞춘다.
+    글자는 한두 줄로 줄여 넣고, 넘치면 글자를 줄인다. 실패하면 None(그때는 글자 소제목 그대로)."""
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        return None
+    num, main, _ = split_heading(text)
+    if not main or not font("bold", 20):
+        return None
+    th = theme(seed)
+    W, H, S = 1200, 240, 2                        # 두 배로 그려 줄인다(가장자리를 매끄럽게)
+    lum = lambda c: c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114      # noqa: E731
+    acc = tuple(accent) if accent else _mix(th["acc"], th["acc"], 0)
+    if lum(acc) > 170:                            # 강조색이 밝으면(노랑·연두·흰색) 그 글의 바탕색을 쓴다(밝은 띠 위에서 흰 숫자가 안 보인다)
+        acc = _mix(th["bg"], th["bg"], 0)
+    if lum(acc) > 170:
+        acc = _mix(th["ink"], th["ink"], 0)
+    if lum(acc) > 170:
+        acc = (31, 45, 61)
+    panel, ink = _mix(acc, "#FFFFFF", 0.90), _mix(acc, "#101820", 0.72)
+    im = Image.new("RGB", (W * S, H * S), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 10 * S, W * S - 1, (H - 10) * S], radius=34 * S, fill=panel)
+    d.rounded_rectangle([0, 10 * S, 16 * S, (H - 10) * S], radius=8 * S, fill=acc)          # 왼쪽 띠
+    for i in range(7):                             # 오른쪽 점무늬(캐릭터 뒤)
+        for j in range(4):
+            x, y = (W - 330 + i * 46) * S, (46 + j * 46) * S
+            d.ellipse([x, y, x + 9 * S, y + 9 * S], fill=_mix(acc, "#FFFFFF", 0.72))
+    x = 54 * S
+    if num:                                       # 번호 딱지
+        f = font(th["font"], 92 * S)
+        n = safe_text(num.zfill(2), f)
+        w = int(d.textlength(n, font=f))
+        d.rounded_rectangle([x, 58 * S, x + w + 44 * S, 182 * S], radius=26 * S, fill=acc)
+        d.text((x + 22 * S, 120 * S), n, font=f, fill=(255, 255, 255), anchor="lm")
+        x += w + 44 * S + 34 * S
+    right = (W - (300 if mascot else 60)) * S
+    size, lines = 76, [main]
+    while size >= 40:
+        f = font(th["font"], size * S)
+        t = safe_text(main, f)
+        if d.textlength(t, font=f) <= right - x:
+            lines = [t]
+            break
+        ws = t.split(" ")
+        if len(ws) > 1 and size <= 62:           # 두 줄로: 가운데에 가장 가까운 띄어쓰기에서 나눈다
+            k = min(range(1, len(ws)), key=lambda i: abs(len(" ".join(ws[:i])) - len(t) / 2))
+            two = [" ".join(ws[:k]), " ".join(ws[k:])]
+            if max(d.textlength(v, font=f) for v in two) <= right - x:
+                lines = two
+                break
+        size -= 4
+    else:
+        f = font(th["font"], 40 * S)
+        t = safe_text(main, f)
+        while len(t) > 4 and d.textlength(t + "…", font=f) > right - x:
+            t = t[:-1]
+        lines = [t.rstrip() + "…"]
+    gap = int(size * S * 1.18)
+    y0 = H * S // 2 - gap * (len(lines) - 1) // 2
+    for i, v in enumerate(lines):
+        d.text((x, y0 + i * gap), v, font=f, fill=ink, anchor="lm")
+    if len(lines) == 1:                           # 글 아래 짧은 밑줄
+        d.rounded_rectangle([x, y0 + int(size * S * 0.62), x + 96 * S, y0 + int(size * S * 0.62) + 8 * S], radius=4 * S, fill=acc)
+    if mascot and os.path.isfile(mascot):
+        try:
+            m = Image.open(mascot).convert("RGBA")
+            k = (H - 34) * S / m.height
+            m = m.resize((max(1, int(m.width * k)), (H - 34) * S), Image.LANCZOS)
+            cx = (W - 150) * S
+            d.ellipse([cx - 104 * S, (H // 2 - 96) * S, cx + 104 * S, (H // 2 + 96) * S], fill=_mix(acc, "#FFFFFF", 0.97))
+            im.paste(m, (cx - m.width // 2, (H - 12) * S - m.height), m)
+        except Exception:
+            pass
+    im = im.resize((W, H), Image.LANCZOS)
+    im.save(path)
+    return path
+
+
 def card_colors(seed):
     """본문 카드(표·핵심 3가지·한 줄 정리)에 쓸 색: 머리띠는 어두운 쪽, 바탕은 그 테마의 밝은 종이색."""
     th = theme(seed)

@@ -200,6 +200,7 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     """네이버 글쓰기에 차례로 넣을 조각: {"html","text"} 또는 {"img": 경로}.
     대표 카드 → 요약 → (한눈에 보기 표 카드) → 구역(사이사이 사진) → 체크리스트 카드 → 자주 묻는 질문 → 맺음."""
     out, ph, extra, caps = [], list(photos), dict(extra or {}), dict(caps or {})
+    heads = dict(extra.get("heads") or {})        # 소제목 띠 그림(v6.92): {"s0": 경로, …, "check": 경로, "faq": 경로}. 없는 자리는 글자 소제목 그대로
 
     def photo():                                 # 사진 한 장(+ 내 사진이면 아래에 짧은 설명)
         f = ph.pop(0)
@@ -241,6 +242,13 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
             photo()
         hd = str(s.get("heading", ""))
         hd = hd if re.match(r"\s*\d", hd) else f"{i + 1}. {hd}"          # 구역에 번호를 붙인다(v6.41). 이미 숫자로 시작하면 그대로
+        if heads.get(f"s{i}"):                   # 띠 그림에 번호와 큰 글이 들어간다. '|' 뒤의 풀이는 글자로 남긴다
+            from .blog_art import split_heading
+            sub = split_heading(hd)[2]
+            out.append({"img": heads[f"s{i}"]})
+            txt(([_nv(t(sub), 20, "#1f2d3d", True), _NV_GAP] if sub else []) + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
+                ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
+            continue
         txt([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
             ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
     while dense and ph:                          # 내 사진은 남기지 않고 모두 넣는다
@@ -250,7 +258,10 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         out.append({"img": table})
     if n.get("checklist"):
         title = n.get("checklist_title") or "체크리스트"
-        txt([_NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(title)])
+        if heads.get("check"):
+            out.append({"img": heads["check"]})
+        else:
+            txt([_NV_GAP, _nv("▌ " + t(title), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(title)])
         if check:
             out.append({"img": check})
         else:
@@ -258,6 +269,9 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     if extra.get("one"):
         out.append({"img": extra["one"]})
     hs, ts = _nv_faq(n)
+    if hs and heads.get("faq"):                  # 자주 묻는 질문도 띠 그림으로(글자 소제목 세 조각을 뺀다)
+        out.append({"img": heads["faq"]})
+        hs = hs[4:]
     outro = _nv_outro(n, url)
     if outro:
         hs += [_NV_GAP, _nv(t(outro))]

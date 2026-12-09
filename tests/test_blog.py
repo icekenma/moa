@@ -507,9 +507,9 @@ def test_auto_writing_settings_are_read_and_capped(env):
     rt, _ = env
     b = rt.blog
     a = b.auto_state()
-    assert a["on"] and a["posts"] == 5 and a["art"] == 3 and a["now"]["posts"] <= 5
-    c = b.save_cfg({"auto_posts": 2, "auto_morning": 6, "auto_art": 9, "auto_art_morning": 3})
-    assert c["auto_posts"] == 2 and c["auto_morning"] == 2 and c["auto_art"] == 3      # 오전 몫은 하루 몫을 넘지 않고, 삽화는 3장이 상한
+    assert a["on"] and a["posts"] == 5 and a["art"] == 20 and a["now"]["posts"] <= 5
+    c = b.save_cfg({"auto_posts": 2, "auto_morning": 6, "auto_art": 99, "auto_art_morning": 3})
+    assert c["auto_posts"] == 2 and c["auto_morning"] == 2 and c["auto_art"] == 20     # 오전 몫은 하루 몫을 넘지 않고, 삽화는 20장이 상한(v6.55, 예전 3장)
     b.save_cfg({"auto_on": False})
     assert b.auto_state()["now"] == {"posts": 0, "art": 0}
     b.auto_log({"wrote": 2, "art": 1, "asks": 3, "note": "x" * 500})
@@ -1067,3 +1067,20 @@ def test_auto_approve_waits_for_art_and_skips_same_topic(env):
     with pytest.raises(ValueError):
         b.request_articles([iid])
     assert rt.db.one("SELECT status, reason FROM bl_issues WHERE id=?", (iid,))["reason"].startswith("같은 주제의 글이 이미 있어요")
+
+
+def test_mascot_stamp_and_gif_block(tmp_path):
+    """v6.55 블로그 캐릭터: 대표 그림 오른쪽 위에 딱지를 찍고, 요약 바로 아래에 움짤 조각을 넣는다. 끄면 넣지 않는다."""
+    from PIL import Image
+    from moa import blog_cards as BC, blog_render as R
+    f = str(tmp_path / "c.jpg")
+    Image.new("RGB", (1200, 1200), (69, 18, 31)).save(f)
+    BC.mascot_stamp(f)
+    im = Image.open(f)
+    assert im.size == (1200, 1200) and im.getpixel((1040, 150)) != im.getpixel((100, 1100))     # 오른쪽 위만 바뀐다
+    g = BC.mascot_gif()
+    assert g and g.endswith(".gif")
+    n = {"title": "제목", "intro": ["요약 한 줄"], "sections": [{"h": "하나", "p": ["본문"]}]}
+    on = [b.get("img") for b in R.naver_blocks(n, "", cover=f, extra={"mascot": g})]
+    off = [b.get("img") for b in R.naver_blocks(n, "", cover=f, extra={})]
+    assert on[0] == f and on[2] == g and g not in off

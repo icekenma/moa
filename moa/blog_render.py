@@ -217,6 +217,8 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     if cover:
         out.append({"img": cover})
     txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])] + [_NV_GAP], [plain(x) for x in n.get("intro", [])])
+    if extra.get("mascot"):                      # 블로그 캐릭터 움짤(v6.55): 요약 바로 아래
+        out.append({"img": extra["mascot"]})
     if extra.get("onepage"):                     # 한 장 정리(v6.41): 글 전체를 그림 한 장으로 맨 위에. 이때 '한눈에 보기' 표는 글 끝으로 보낸다
         txt([_NV_GAP, _nv("▌ 한 장 정리", 24, "#00a86b", True)], ["", "■ 한 장 정리"])
         out.append({"img": extra["onepage"]})

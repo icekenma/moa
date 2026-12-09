@@ -91,8 +91,9 @@ DEFAULTS = {
     "auto_on": True,            # 예약 작업(Claude)이 요청문에 답해 글을 대신 쓴다. 끄면 예약 작업이 아무것도 하지 않고 끝낸다(v6.05)
     "auto_posts": 5,            # 예약 작업이 하루에 쓰는 글 수
     "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
-    "auto_art": 3,              # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음
-    "auto_art_morning": 2,      # 그중 오전 실행에서 만드는 수
+    "auto_art": 20,             # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음. 글마다 한 장씩 만들 수 있게 넉넉히 둔다(사용자 요청 2026-12-09, 예전 3장)
+    "auto_art_morning": 20,     # 그중 오전 실행에서 만드는 수
+    "mascot": True,             # 블로그 캐릭터(ㄱ자 자를 든 수달): 대표 그림에 딱지, 글 첫머리에 움짤
     "naver_first": True,        # 승인하면 네이버에 먼저 올리고, 블로그스팟은 그 뒤에(v6.22, 사용자 결정: 네이버 글이 원본)
     "blog_after_min": 180,      # 네이버에 올라간 뒤 이만큼 지나서 블로그스팟에 올린다
     "auto_approve": False,      # 검수를 통과한 글을 사람 승인 없이 승인한다(v6.19, 사용자 요청으로 넣은 선택 기능. 기본 꺼짐)
@@ -110,7 +111,7 @@ DEFAULTS = {
 }
 CAPS = {"grade_min": (30, 90), "pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 20), "gap_min": (20, 240), "expire_h": (6, 72),
         "naver_cap": (1, 20), "naver_gap_min": (20, 240),
-        "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 3), "auto_art_morning": (0, 3),
+        "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 20), "auto_art_morning": (0, 20),
         "own_day": (0, 3), "own_score": (50, 99), "blog_after_min": (0, 2880)}
 
 # 시작 체크리스트(가이드 PDF 7장). auto: 앱이 알아서 판정하는 항목
@@ -391,7 +392,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "grade_gate", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "grade_gate", "mascot", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -1446,6 +1447,9 @@ class Blog:
             if cover and not arts:
                 photos = photos[1:]                                       # 대표에 쓴 사진은 본문에 다시 넣지 않는다
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
+        mascot = bool(self.cfg().get("mascot"))
+        if mascot and cover:
+            safe("캐릭터 딱지", lambda: BC.mascot_stamp(cover))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
         chart = (self.own.meta(p["issue_id"]) or {}).get("chart")         # 내 기록 사용기의 그래프 자료(글감을 올릴 때 셈한 값)
@@ -1455,7 +1459,7 @@ class Blog:
         photos = arts[1:] + list(photos)          # 나머지 삽화는 무료 사진보다 먼저 쓴다
         op = nv.get("onepage") or {}
         extra = {"onepage": safe("한 장 정리", lambda: BC.onepage(pre + "-onepage.png", op.get("title") or (p["keyword"] or "")[:14] + " 한 장 정리", op.get("items"), op.get("total"))) if op else None,
-                 "links": self.related(pid),
+                 "links": self.related(pid), "mascot": BC.mascot_gif() if mascot else None,
                  "key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,

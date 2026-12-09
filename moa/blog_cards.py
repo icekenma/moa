@@ -492,3 +492,41 @@ def photos(http, key, category, out_dir, prefix, n=2, seed=0, text="", queries=N
         except Exception:
             continue
     return out
+
+
+# ---------- 블로그 캐릭터(v6.55): ㄱ자 자를 든 수달 '기준이'. 대표 그림 오른쪽 위에 둥근 딱지로 찍고, 글 첫머리에 움짤을 넣는다 ----------
+MASCOT_DIR = os.path.join(os.path.dirname(__file__), "assets", "mascot")
+
+
+def mascot_gif():
+    f = os.path.join(MASCOT_DIR, "gijun-wave.gif")
+    return f if os.path.isfile(f) else None
+
+
+def mascot_stamp(path):
+    """대표 그림 파일의 오른쪽 위에 캐릭터 딱지를 찍는다(그 자리에서 고쳐 쓴다). 실패하면 그대로 둔다."""
+    src = os.path.join(MASCOT_DIR, "gijun.png")
+    if not path or not os.path.isfile(path) or not os.path.isfile(src):
+        return path
+    from PIL import Image, ImageDraw
+    im = Image.open(path).convert("RGB")
+    m = Image.open(src).convert("RGBA")
+    d = max(150, int(min(im.size) * 0.2))                      # 딱지 지름
+    pad = int(min(im.size) * 0.03)
+    x0, y0 = im.width - d - pad, pad
+    S = 4                                                       # 가장자리를 매끄럽게: 크게 그려 줄인다
+    badge = Image.new("RGBA", (d * S, d * S), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(badge)
+    bd.ellipse([0, 0, d * S - 1, d * S - 1], fill=(217, 178, 95, 255))
+    bd.ellipse([5 * S, 5 * S, d * S - 1 - 5 * S, d * S - 1 - 5 * S], fill=(249, 245, 233, 255))
+    badge = badge.resize((d, d), Image.LANCZOS)
+    k = (d * 0.86) / max(m.size)
+    m = m.resize((int(m.width * k), int(m.height * k)), Image.LANCZOS)
+    hole = Image.new("L", (d, d), 0)
+    ImageDraw.Draw(hole).ellipse([5, 5, d - 6, d - 6], fill=255)
+    layer = Image.new("RGBA", (d, d), (0, 0, 0, 0))
+    layer.paste(m, ((d - m.width) // 2, (d - m.height) // 2 + int(d * 0.03)), m)
+    badge.paste(layer, (0, 0), Image.composite(layer.split()[3], Image.new("L", (d, d), 0), hole))
+    im.paste(badge, (x0, y0), badge)
+    im.save(path, quality=92) if path.lower().endswith((".jpg", ".jpeg")) else im.save(path)
+    return path

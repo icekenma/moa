@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """블로그(팀): 조사 → 작성(기존 요청) → 검수 → 발행 대기열, 반려는 결재로, 기록·경비·한도."""
 import json
+import re
 import os
 
 import pytest
@@ -691,18 +692,25 @@ def test_food_posts_pick_a_mascot_by_cuisine(env, tmp_path, monkeypatch):
     from moa import blog_cards as BC
     rt, _ = env
     monkeypatch.setattr(BC, "MASCOT_EXTRA", str(tmp_path))
-    assert [k for k, _, _, _ in BC.FOOD_KINDS] == ["food_sea", "food_chicken", "food_cafe", "food_noodle", "food_meat"]
+    assert len(BC.FOOD_KINDS) == 10 and len({k for k, _, _, _ in BC.FOOD_KINDS}) == 10 and all(re.fullmatch(r"food_[a-z]{3,12}", k) for k, _, _, _ in BC.FOOD_KINDS)
     assert BC.mascot_pick("food", "가나동 양꼬치 3곳 비교") == "food"                               # 아직 그림이 없으면 그대로
     for k in ("food_meat", "food_noodle", "food_sea"):
         shutil.copy(BC._mascot_file("food", "png"), tmp_path / f"gijun-{k}.png")
         shutil.copy(BC._mascot_file("food", "gif"), tmp_path / f"gijun-{k}.gif")
     pick = lambda t: BC.mascot_pick("food", t)      # noqa: E731
     assert pick("가나동 양꼬치 3곳 비교") == "food_meat" and pick("다라역 칼국수 맛집") == "food_noodle" and pick("해물칼국수 3곳") == "food_sea"
-    assert pick("마바동 횟집 비교") == "food_sea" and pick("탕수육 맛집") == "food" and pick("회식 장소 추천") == "food"
+    assert pick("마바동 횟집 비교") == "food_sea" and pick("탕수육 맛집") == "food" and pick("회식 장소 추천") == "food" and pick("마라탕 3곳") == "food_noodle"      # 중식 그림이 아직 없으면 다음으로 맞는 것
     assert pick("사아동 카페 3곳") == "food"                                                        # 카페 그림은 아직 없다
+    for k in ("food_china", "food_pizza", "food_pub", "food_dessert", "food_cafe", "food_korean", "food_chicken"):
+        shutil.copy(BC._mascot_file("food", "png"), tmp_path / f"gijun-{k}.png")
+        shutil.copy(BC._mascot_file("food", "gif"), tmp_path / f"gijun-{k}.gif")
+    for text, key in (("마라탕 맛집 3곳", "food_china"), ("가나동 짬뽕 비교", "food_china"), ("해물짬뽕 3곳", "food_sea"), ("다라역 파스타 3곳", "food_pizza"), ("수제버거 비교", "food_pizza"),
+                      ("마바동 이자카야 3곳", "food_pub"), ("치킨 호프 비교", "food_chicken"), ("사아동 카페 케이크", "food_dessert"), ("사아동 카페 3곳", "food_cafe"),
+                      ("한우 한정식 3곳", "food_korean"), ("기사식당 백반 비교", "food_korean"), ("갈비탕 3곳", "food_noodle"), ("닭갈비 3곳", "food_meat"), ("탕수육 맛집", "food_china")):
+        assert pick(text) == key, text
     assert BC.mascot_pick("tax", "양꼬치 세금") == "tax" and BC.mascot_pick(None, "양꼬치") is None
     assert BC.mascot_gif("food_meat").endswith("gijun-food_meat.gif") and BC.mascot_team("food_meat", "png").endswith("gijunred-food_meat.png")
     st = rt.blog.mascot_state()
     todo = {x["key"]: x for x in st["todo"]}
-    assert "food_cafe" in todo and "커피잔" in todo["food_cafe"]["item"] and "food_meat" not in todo
+    assert todo == {} or "food_meat" not in todo
     assert rt.blog.naver_img(1, "gijunred-food_meat.gif").endswith("gijunred-food_meat.gif")

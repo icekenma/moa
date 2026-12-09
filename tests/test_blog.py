@@ -1124,7 +1124,7 @@ def test_new_category_gets_its_own_mascot(env, tmp_path):
     old, BC.MASCOT_EXTRA = BC.MASCOT_EXTRA, str(tmp_path / "mascot")
     try:
         todo = lambda: [t["key"] for t in b.mascot_state()["todo"] if not t["key"].startswith("food_")]      # 맛집 업종별 캐릭터(v6.90)는 따로 센다  # noqa: E731
-        assert todo() == [] and len([t for t in b.mascot_state()["todo"] if t["key"].startswith("food_")]) == 5
+        assert todo() == [] and len([t for t in b.mascot_state()["todo"] if t["key"].startswith("food_")]) == 10
         rt.db.set_setting("naver_menu", {"menu": [{"name": "반려동물", "cats": ["pet"]}]})
         assert todo() == ["pet"] and BC.mascot_key("pet") == "other"
         im = Image.new("RGB", (400, 400), (249, 245, 233)); ImageDraw.Draw(im).ellipse([120, 100, 280, 320], fill=(70, 50, 45))

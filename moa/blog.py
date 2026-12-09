@@ -427,6 +427,7 @@ class Blog:
     def auto_state(self):
         """예약 작업이 실행 첫머리에 읽는 값. 편수·삽화 한도는 앱 설정을 따르고, 이번 실행에서 쓸 수 있는 양(now)을 계산해 준다."""
         c, day = self.cfg(), _now().strftime("%Y-%m-%d")
+        c = dict(c, auto_on=bool(c["auto_on"]) and self.solo_on())          # 기존 블로그 모드가 꺼져 있으면 예약 작업은 할 일이 없다
         wrote = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE created LIKE ? AND status IN ('pending','approved','publishing','published') AND COALESCE(origin,'solo')<>'team'", (day + "%",)) or {"n": 0})["n"]      # 블로그(팀) 글은 기존 블로그의 하루 몫에서 세지 않는다
         art, am = self._art_today(), _now().hour < 12
         left, art_left = max(0, c["auto_posts"] - wrote), max(0, c["auto_art"] - art)
@@ -611,6 +612,18 @@ class Blog:
 
     TEAM_ASK = "meta NOT LIKE '%\"team\"%'"        # 블로그(팀)이 맡긴 글 요청은 기존 흐름(화면·예약 작업·오늘 몫)에서 뺀다 — 팀 작성 작업이 /api/team/desk로 따로 받는다
 
+    def _team_open(self):
+        t = getattr(self.rt, "team", None)
+        return bool(t and t.cfg()["open"])
+
+    def solo_on(self):
+        """기존 블로그 모드(선별·자동 글쓰기·자동 승인·글감 지키기)가 켜져 있나. 블로그(팀)과 따로 켜고 끈다(v6.72, 총무 › 운영 모드)."""
+        return self.db.get_setting("blog_solo") is not False
+
+    def solo_set(self, on):
+        self.db.set_setting("blog_solo", bool(on))
+        return {"solo": bool(on)}
+
     def asks(self, team=False):
         return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open'" + ("" if team else f" AND (kind<>'article' OR {self.TEAM_ASK})") + " ORDER BY id")
 
@@ -624,6 +637,8 @@ class Blog:
         return {"ok": True}
 
     def ensure_triage(self):
+        if not self.solo_on():                    # 기존 블로그 모드가 꺼져 있으면 선별 요청을 만들지 않는다(글감 모으기는 블로그(팀)을 위해 계속한다)
+            return None
         old = self.db.one("SELECT id FROM bl_asks WHERE kind='triage' AND status='open'")
         if old:
             return old["id"]
@@ -2248,7 +2263,7 @@ class Blog:
         self._last_tick = time.time()
         c, n = self.cfg(), _now()
         last = (self.db.get_setting("blog_last") or {}).get("at", "")[:10]
-        if n.strftime("%H:%M") >= c["daily_time"] and last != n.strftime("%Y-%m-%d") and self.db.get_setting("blog_on") is not False:
+        if n.strftime("%H:%M") >= c["daily_time"] and last != n.strftime("%Y-%m-%d") and (self.db.get_setting("blog_on") is not False or self._team_open()):      # 블로그(팀)이 일하는 중이면 글감은 모은다
             r = self.collect()
             if r["ask"]:
                 self.notify(f"{r['msg']}. 선별 요청을 대화창에 붙여 넣어 주세요", "블로그 · 오늘 이슈", key="blog:day:" + n.strftime("%Y-%m-%d"))
@@ -2258,14 +2273,15 @@ class Blog:
                 self.own.sync()
             except Exception as e:
                 self.db.log("system", "error", f"블로그 내 자료 글감 넣기 실패: {e}", _iso())
-        try:
-            self.supply.tick()                    # 글감이 모자라면 30분마다 다시 모으고, 오래 모자라면 기준을 낮춘다
-        except Exception as e:
-            self.db.log("system", "error", f"블로그 글감 지키기 실패: {e}", _iso())
-        try:
-            self.auto_approve_due()
-        except Exception as e:
-            self.db.log("system", "error", f"블로그 자동 승인 실패: {e}", _iso())
+        if self.solo_on():
+            try:
+                self.supply.tick()                    # 글감이 모자라면 30분마다 다시 모으고, 오래 모자라면 기준을 낮춘다
+            except Exception as e:
+                self.db.log("system", "error", f"블로그 글감 지키기 실패: {e}", _iso())
+            try:
+                self.auto_approve_due()
+            except Exception as e:
+                self.db.log("system", "error", f"블로그 자동 승인 실패: {e}", _iso())
         try:
             self._nudges()
         except Exception as e:
@@ -2297,10 +2313,10 @@ class Blog:
 
     # ---------- 화면 ----------
     def brief(self):
-        open_n = (self.db.one("SELECT COUNT(*) n FROM bl_asks WHERE status='open'") or {"n": 0})["n"]
-        pend = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE status='pending'") or {"n": 0})["n"]
+        open_n = len(self.asks())                 # 블로그(팀)이 맡긴 글 요청은 세지 않는다
+        pend = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE status='pending' AND COALESCE(origin,'solo')<>'team'") or {"n": 0})["n"]
         return {"asks": open_n, "pending": pend, "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
-                "target": self.cfg()["target"]}
+                "target": self.cfg()["target"], "solo": self.solo_on()}
 
     def _follow(self, nv):
         """글 끝에 다른 채널로 이어지는 한 줄을 붙인 네이버 글(설정이 비어 있으면 그대로)."""

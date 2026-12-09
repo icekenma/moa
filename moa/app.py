@@ -2002,7 +2002,7 @@ def create_app(rt, updater=None):
     @app.post("/api/team/<act>")
     def team_act(act):
         b, t = body(), rt.team
-        fn = {"order": lambda: t.order(b.get("text")), "power": lambda: t.power(b.get("on")), "cfg": lambda: t.save_cfg(b.get("cfg") or {}),
+        fn = {"order": lambda: t.order(b.get("text")), "power": lambda: t.power(b.get("on")), "mode": lambda: t.mode(b.get("mode"), b.get("on")), "cfg": lambda: t.save_cfg(b.get("cfg") or {}),
               "key": lambda: t.set_key(b.get("team"), b.get("key")), "decide": lambda: t.decide(b.get("id"), b.get("action"), b.get("opinion")),
               "pass": lambda: t.pass_by_boss(b.get("id")), "hold": lambda: t.hold(b.get("id")), "rate": lambda: t.rate(b.get("team"), b.get("good"), b.get("text")),
               "note": lambda: t.note_add("S", b.get("text"), "사장이 직접 적음"), "note_set": lambda: t.note_set(b.get("id"), b.get("pin"), b.get("off")),

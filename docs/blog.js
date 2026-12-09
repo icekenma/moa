@@ -19,7 +19,8 @@
     skin: { meta: "#0B2B30", vars: { "--deep": "#0B2B30", "--deep2": "#12404A", "--bg": "#E9EFEB", "--hl": "#D4F25C", "--solid": "#0B2B30",
       "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(155deg,#12404A 0%,#0B2B30 70%)", ink: "#FFFFFF", sub: "#BFD6D1", accent: "#D4F25C" },
-    live: (d) => (!d ? [] : [d.asks ? `대화창 요청 ${d.asks}건` : d.pending ? `승인 대기 ${d.pending}편` : "오늘 할 일 없음",
+    badge: (d) => (d ? d.pending : 0),
+    live: (d) => (!d ? [] : [d.solo === false ? "자동 글쓰기 꺼짐" : d.asks ? `대화창 요청 ${d.asks}건` : d.pending ? `승인 대기 ${d.pending}편` : "오늘 할 일 없음",
       `오늘 발행 ${d.today}/${d.cap}${d.target === "local" ? " · 테스트 저장" : ""}`]),
     art: () => `<svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><rect x="26" y="18" width="62" height="80" rx="8" stroke="#fff" stroke-width="5"/>
       <path d="M38 42h38M38 56h38M38 70h22" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M70 92l26-26 10 10-26 26H70z" fill="currentColor"/></svg>`,

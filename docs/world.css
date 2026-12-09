@@ -132,3 +132,6 @@ html.has-dock .px-app.full .px-frame{flex:none;height:calc(100% + env(safe-area-
 @media (max-height:780px){.wd-fit .wd-otter{height:66px;bottom:6px}}
 @media (max-width:359px){.wd-otter{display:none}}
 @media (prefers-reduced-motion:reduce){.wd-otter{animation:none}}
+
+/* v6.72 타일 오른쪽 위 숫자: 내가 처리할 일(승인 대기·결재·안 본 실패·안 읽은 보고) */
+.wd-bdg{position:absolute;right:10px;top:10px;z-index:2;min-width:26px;height:26px;padding:0 7px;box-sizing:border-box;border-radius:13px;background:#FF3B30;color:#fff;font-size:14px;font-weight:800;line-height:26px;text-align:center}

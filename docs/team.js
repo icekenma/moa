@@ -16,6 +16,7 @@
     skin: { meta: "#16313A", vars: { "--deep": "#16313A", "--deep2": "#24454F", "--bg": "#EEF1EF", "--hl": "#D6EE5A", "--solid": "#16313A",
       "--on-deep": "#EAF2EF", "--on-deep2": "#B7CBC6", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(155deg,#24454F 0%,#16313A 70%)", ink: "#FFFFFF", sub: "#B7CBC6", accent: "#D6EE5A" },
+    badge: (d) => (d ? d.todo : 0),
     live: (d) => (!d ? [] : [!d.open ? "업무 시작 전" : d.docs ? `결재 대기 ${d.docs}건` : d.doing ? `작업 중 ${d.doing}편` : "기다리는 중", `오늘 발행 ${d.pub}편`]),
     art: () => `<svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><circle cx="38" cy="44" r="14" stroke="#fff" stroke-width="5"/><circle cx="82" cy="44" r="14" stroke="#fff" stroke-width="5"/>
       <circle cx="60" cy="78" r="14" fill="currentColor"/><path d="M38 62v8M82 62v8M60 96v8" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>`,
@@ -226,6 +227,10 @@
       <form class="tm-order" data-keyform="${k}"><label class="tm-hide" for="tmKey${k}">${NAME[k]} 연결 키</label><input id="tmKey${k}" type="password" autocomplete="off" placeholder="${k === "B" ? "OpenAI 키를 붙여 넣기" : "Gemini 키를 붙여 넣기"}"><button type="submit">저장</button></form>
       <span class="tm-meta">오늘 ${usd(v.today[k])} · 이번 달 ${usd(v.spent[k])}${v.keys[k] ? ` · <button type="button" class="tm-a" data-act="keydel" data-k="${k}">키 지우기</button>` : ""}</span></div>`;
     return head("총무", "업무 시작과 중지, 근무 시간, 경비, 연결, 규정을 관리합니다.", "", "총무") + `<div class="tm-body">
+      <section class="tm-card">${h2("운영 모드", "둘을 따로 켜고 끕니다")}
+        <div class="tm-set"><span><b>기존 블로그</b><br><span class="tm-meta">선별, 예약 작업 글쓰기, 사장 승인 뒤 발행</span></span><button type="button" class="tm-sw${v.solo ? " on" : ""}" role="switch" aria-checked="${!!v.solo}" data-act="mode" data-m="solo" data-on="${v.solo ? 0 : 1}">${v.solo ? "켜짐" : "꺼짐"}</button></div>
+        <div class="tm-set"><span><b>블로그(팀)</b><br><span class="tm-meta">조사, 작성, 검수, 통과하면 자동 발행</span></span><button type="button" class="tm-sw${v.open ? " on" : ""}" role="switch" aria-checked="${!!v.open}" data-act="power" data-on="${v.open ? 0 : 1}">${v.open ? "켜짐" : "꺼짐"}</button></div>
+        <p class="tm-meta">두 모드는 글감을 나눠 쓰지 않습니다. 모은 이슈에서 각자 고르고, 하루 몫도 따로 셉니다. 같은 주제의 글이 이미 있으면 나중 쪽이 쓰지 않습니다. 발행 간격과 하루 발행 한도는 블로그 하나라 함께 씁니다.</p></section>
       <section class="tm-card"><div class="tm-row"><h2 class="tm-h">${v.open ? "비상 정지" : "업무 시작"}</h2>${pill(v.open ? "정상 근무 중" : "업무 중지", v.open ? "ok" : "bad")}</div>
         <p class="tm-sub">${v.open ? "누르면 조사, 작성 맡기기, 검수, 발행 대기열 올리기가 모두 멈춥니다. 다시 누를 때까지 팀은 어떤 글도 내보내지 않습니다." : "누르면 세 팀이 일을 시작합니다. 검수팀이 통과시킨 글은 사장 승인 없이 발행 대기열로 갑니다. 발행 간격과 하루 한도는 기존 블로그 설정을 그대로 따릅니다."}</p>
         <button type="button" class="tm-btn ${v.open ? "danger" : "main"}" data-act="power" data-on="${v.open ? 0 : 1}">${v.open ? "전 직원 업무 중지" : "업무 시작"}</button></section>
@@ -275,6 +280,15 @@
       : s === "log" ? `?day=${encodeURIComponent(T.log.day)}&team=${T.log.team}${T.log.fail ? "&fail=1" : ""}&q=${encodeURIComponent(T.log.q)}` : "";
     return GET(`/api/team/${s}${q}`);
   }
+  // 아래 탭 아이콘 오른쪽 위의 숫자: 결재 대기 · 아직 안 본 실패 · 안 읽은 보고
+  function badges(b) {
+    if (!b) return;
+    document.querySelectorAll(".tabbar .tm-bdg").forEach((x) => x.remove());
+    for (const [k, n] of [["appr", b.appr], ["log", b.log], ["co", b.co]]) {
+      const a = n > 0 && document.querySelector(`.tabbar a[href="#team/${k}"]`);
+      if (a) a.insertAdjacentHTML("beforeend", `<i class="tm-bdg" aria-label="확인할 것 ${n}건">${n > 99 ? "99+" : n}</i>`);
+    }
+  }
   async function draw(keepForm) {
     const host = $("#tmApp");
     if (!host) return;
@@ -283,6 +297,7 @@
     T.v = await fetchView();
     const y = window.scrollY;
     host.innerHTML = VIEW[T.sub](T.v);
+    badges(T.v.badges);
     if (keepForm) window.scrollTo(0, y);
   }
   const post = async (act, body, msg) => { const r = await api("POST", `/api/team/${act}`, body); if (msg) toast(msg); await draw(); return r; };
@@ -299,7 +314,10 @@
     if (d.act === "help") { const h = HELP[d.k]; return openSheet(h[0], `<div class="tm-help">${h[1]}<p class="tm-help-x">사이트 화면이 바뀌면 메뉴 이름이 조금 다를 수 있습니다.</p></div>`); }
     b.disabled = true;
     try {
-      if (d.act === "power") {
+      if (d.act === "mode") {
+        if (d.on !== "1" && !confirm("기존 블로그 모드를 끌까요? 선별과 예약 작업 글쓰기가 멈춥니다. 이미 쓴 글은 그대로 있고 직접 승인할 수 있어요.")) return;
+        await post("mode", { mode: d.m, on: d.on === "1" }, d.on === "1" ? "기존 블로그 모드를 켰어요" : "기존 블로그 모드를 껐어요");
+      } else if (d.act === "power") {
         if (d.on === "1" && !confirm("업무를 시작할까요? 검수팀이 통과시킨 글은 사장 승인 없이 발행 대기열로 갑니다.")) return;
         await post("power", { on: d.on === "1" }, d.on === "1" ? "업무를 시작했어요" : "모든 업무를 멈췄어요");
       } else if (d.act === "decide") {

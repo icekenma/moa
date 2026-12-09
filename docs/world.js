@@ -21,6 +21,7 @@
   const tile = (a, d, main) => {
     const t = a.tile || {}, lines = (a.live ? a.live(d) : []).filter(Boolean);
     return `<a class="wd-app${main ? " wd-main" : ""}" href="${a.home}" data-app="${a.id}" style="--tb:${t.bg || "#10243A"};--ti:${t.ink || "#fff"};--ts:${t.sub || "#C5CEDB"};--ta:${t.accent || "#FFD84D"}">
+      ${a.badge && a.badge(d) > 0 ? `<b class="wd-bdg" aria-label="확인할 것 ${a.badge(d)}건">${a.badge(d) > 99 ? "99+" : a.badge(d)}</b>` : ""}
       <span class="wd-art">${a.art ? a.art(d) : ""}</span>
       <span class="wd-name">${esc(a.name)}</span>
       <span class="wd-desc">${esc(a.desc || "")}</span>

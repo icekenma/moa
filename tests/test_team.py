@@ -49,9 +49,13 @@ def test_pipeline_pass_marks_origin_and_logs(env):
     t = ready(rt)
     ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
     seen = []
-    t.call["C"] = fake({"say": "오늘은 지원금 글을 올립니다.", "picks": [{"issue_id": ids[0], "why": "검색이 늘어남", "points": ["대상", "기간"]}]}, seen)
+    t.call["C"] = fake({"say": "오늘은 지원금 글을 올립니다.", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법",
+                                                                  "category": "welfare", "why": "검색이 늘어남", "points": ["대상", "기간"]}]}, seen)
     t.save_cfg({"daily": 1})
     assert t.research()["picked"] == 1
+    assert rt.db.one("SELECT status FROM bl_issues WHERE id=?", (ids[0],))["status"] == "accepted"      # 기존 블로그의 글감 줄은 그대로(팀은 베껴 쓴다)
+    assert rt.db.one("SELECT source, status, keyword FROM bl_issues WHERE source='팀'")["keyword"] == "고유가 피해지원금 신청"
+    assert ids[0] not in [i["id"] for i in t.pool()]                                                    # 한 번 본 글감은 다시 보지 않는다
     ask = next(a for a in rt.blog.asks(team=True) if a["kind"] == "article")
     assert "조사팀 메모" in ask["prompt"] and "검색이 늘어남" in ask["prompt"]
     assert not [a for a in rt.blog.asks() if a["kind"] == "article"]          # 기존 블로그의 요청 목록에는 안 보인다
@@ -84,8 +88,8 @@ def test_review_rewrite_then_reject_goes_to_approval(env):
     rt, _ = env
     t = ready(rt)
     t.save_cfg({"daily": 1, "rounds": 1})
-    t.call["C"] = fake({"picks": []})
-    t.research()                                  # 조사팀이 아무것도 못 골라도 선별 점수 순으로 맡긴다
+    t.db.set_setting("team_keys", {"B": "k" * 30})
+    assert t.research()["picked"] == 1            # 조사팀을 못 부르면 기존 선별 값이 있는 이슈를 점수 순으로
     draft(rt, t)
     w = rt.db.one("SELECT * FROM tm_work")
     pid = w["post_id"]
@@ -115,7 +119,7 @@ def test_old_auto_approve_skips_team_posts(env):
     rt, _ = env
     t = ready(rt)
     t.save_cfg({"daily": 1})
-    t.call["C"] = fake({"picks": []})
+    t.db.set_setting("team_keys", {"B": "k" * 30})
     t.research()
     draft(rt, t)
     pid = rt.db.one("SELECT post_id FROM tm_work")["post_id"]
@@ -159,6 +163,17 @@ def test_caps_keys_orders_and_failures(env):
     t.note_add("S", "제목은 22자 안쪽으로 쓴다")
     t.rate("B", True, "반려 사유가 분명함")
     assert t.view("people")["people"][1]["good"] == 1
+    # 운영 모드 둘을 따로 켜고 끈다. 기존 모드를 끄면 선별 요청·예약 작업 몫이 멈추고, 팀은 그대로다
+    rt.db.x("UPDATE bl_asks SET status='cancelled' WHERE kind='triage'")
+    rt.db.x("UPDATE bl_issues SET status='new' WHERE id=(SELECT MIN(id) FROM bl_issues)")
+    t.mode("solo", False)
+    assert rt.blog.ensure_triage() is None and rt.blog.auto_state()["on"] is False and rt.blog.brief()["solo"] is False and t.cfg()["open"]
+    t.mode("solo", True)
+    assert rt.blog.ensure_triage() and t.view("admin")["solo"] is True
+    b = t.badges()
+    assert b["log"] == 1 and b["all"] == b["appr"] + b["log"] + b["co"]
+    t.view("log")
+    assert t.badges()["log"] == 0                   # 오늘 일지를 열면 본 것으로 친다
 
 
 def test_reports_meeting_and_views(env):

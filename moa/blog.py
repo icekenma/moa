@@ -1525,6 +1525,9 @@ class Blog:
         return {"saved": saved, "errors": errs}
 
     def naver_img(self, pid, name):
+        if str(name) == "gijun-wave.gif":          # 블로그 캐릭터 움짤(앱에 든 그림)
+            from . import blog_cards as BC
+            return BC.mascot_gif() or ""
         if not re.fullmatch(rf"p{int(pid)}-[a-z0-9-]+\.(png|jpg)", str(name)):
             raise ValueError("없는 그림이에요")
         return os.path.join(self.ego.dir, "img", name)

@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261209.1958";
+const UI_VERSION = "261209.2001";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -445,7 +445,7 @@ const G = {
   // 경주 트랙: 플랜들이 0% 선을 기준으로 왼쪽(손해)·오른쪽(이익)에 선다. 1등엔 왕관
   trackMini(race) {
     const xs = (race || []).filter((r) => r.n || r.open);
-    if (!xs.length) return `<div class="g-track empty"><span>아직 출발 전이에요</span></div>`;
+    if (!xs.length) return `<div class="g-track g-track-none"><span>아직 출발 전이에요</span></div>`;
     const R = Math.max(1.5, ...xs.map((r) => Math.abs(r.net || 0))) * 1.15, X = (v) => 50 + (v / R) * 41;
     const lead = xs.slice().sort((a, b) => b.net - a.net)[0];
     return `<div class="g-track" role="img" aria-label="플랜 ${xs.length}개의 비용 뺀 수익률 분포, 1등 ${esc(lead.label)} ${pct(lead.net, 2)}">
@@ -2035,7 +2035,7 @@ pages.invest = {
           <ul class="g-legend">${parts.map(([v, c, n]) => `<li><i style="background:${c}"></i>${n}<b>${Math.round(v / tot * 100)}%</b></li>`).join("")}</ul>
           <span class="g-cash" role="button" tabindex="0" data-cashwhy>주문 가능 <b>${won(a.orderable)}</b>원${a.us && a.us.usd ? ` · 달러 <b>${usd(a.us.usd)}</b>` : ""} ›</span>
         </div></section>`
-      : `<section class="g-vault empty"><span class="g-lbl">${G.ico.coin}내 금고</span><b>키움 계좌를 연결하면 금고가 열려요</b><a class="btn dark" href="#settings/accounts">계좌 연결하기</a></section>`}
+      : `<section class="g-vault g-vault-none"><span class="g-lbl">${G.ico.coin}내 금고</span><b>키움 계좌를 연결하면 금고가 열려요</b><a class="btn dark" href="#settings/accounts">계좌 연결하기</a></section>`}
       <div class="g-arenas">${arena("kr")}${arena("us")}</div>
       ${fx && fx.price ? `<div class="g-fx">원달러 <b>${won(fx.price)}</b> <span class="${tone(fx.change_pct)}">${pct(fx.change_pct, 2)}</span></div>` : ""}
       <div id="ihAuto">${this.gAutoMini()}</div>
@@ -2091,7 +2091,7 @@ pages.invest = {
     const arena = (a) => {
       const L = labs.find((x) => x.mkt === a.mkt && x.style === a.style), kr = a.mkt === "kr", N = L && L.now;
       const head = `<span class="g-st-h"><i class="mk-tag ${a.mkt}">${kr ? "국내" : "미국"}</i><b>${esc(a.style_label)}</b>${N && N.busy ? `<em class="g-scan">${G.ico.radar}스캔 중</em>` : L ? `<span class="live-dot ${L.status === "running" ? "on" : ""}"></span>` : ""}</span>`;
-      if (!L) return `<div class="g-st ${a.mkt} off">${head}<div class="g-track empty"><span>${S.on ? "곧 시작해요" : "꺼져 있어요"}</span></div><span class="g-st-f">끝난 거래 ${a.trades}건</span></div>`;
+      if (!L) return `<div class="g-st ${a.mkt} off">${head}<div class="g-track g-track-none"><span>${S.on ? "곧 시작해요" : "꺼져 있어요"}</span></div><span class="g-st-f">끝난 거래 ${a.trades}건</span></div>`;
       const lead = race(L).filter((r) => r.n || r.open).sort((x, y) => y.net - x.net)[0];
       const when = !N ? "" : N.busy ? (N.picker === "rule" ? "규칙으로 고르는 중" : "AI 추천 받는 중") : N.next.kind === "at" ? `다음 추천 ${esc(N.next.text)}` : N.next.kind === "soon" ? "곧 추천을 받아요" : esc(N.next.label).slice(0, 22);
       return `<button type="button" class="g-st ${a.mkt}" data-lab="${L.id}">${head}

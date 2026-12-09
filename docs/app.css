@@ -2919,7 +2919,7 @@ html.gm-on :is(#view,.pgs-body) .g-lbl svg,html.gm-on :is(#view,.pgs-body) .g-ba
 .g-vault{display:flex;align-items:center;gap:14px;margin:-3px -11px 0;padding:10px 14px 16px;border-radius:0 0 24px 24px;
   background:radial-gradient(70% 120% at 15% 40%,rgba(255,197,49,.16),transparent 60%),linear-gradient(180deg,#0A1730,#173566);
   border-bottom:3px solid var(--g-gold);box-shadow:0 4px 0 var(--g-gold-d),0 16px 26px -14px rgba(0,0,0,.9)}
-.g-vault.empty{flex-direction:column;align-items:flex-start;gap:8px}
+.g-vault.g-vault-none{flex-direction:column;align-items:flex-start;gap:8px}
 .g-donut{position:relative;flex:none}
 .g-donut svg{width:100%;height:100%;display:block;filter:drop-shadow(0 4px 0 rgba(0,0,0,.35))}
 .g-donut-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0}
@@ -2973,7 +2973,7 @@ html.gm-on :is(#view,.pgs-body) .g-lbl svg,html.gm-on :is(#view,.pgs-body) .g-ba
 @keyframes gSpin{to{transform:rotate(360deg)}}
 .g-track{position:relative;height:30px;border-radius:9px;background:linear-gradient(90deg,rgba(48,134,255,.18),rgba(255,255,255,.03) 50%,rgba(240,64,92,.18));
   box-shadow:inset 0 2px 4px rgba(0,0,0,.45);overflow:hidden}
-.g-track.empty{display:grid;place-items:center;font-size:11px;color:var(--g-ink3)}
+.g-track.g-track-none{display:grid;place-items:center;font-size:11px;color:var(--g-ink3)}
 .g-zero{position:absolute;left:50%;top:3px;bottom:3px;width:2px;margin-left:-1px;background:repeating-linear-gradient(180deg,#FFF 0 3px,transparent 3px 6px);opacity:.45}
 .g-run{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(0,0,0,.5)}
 .g-run.pos{background:#FF7A8A}.g-run.neg{background:#6CB6FF}

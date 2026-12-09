@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """블로그(팀): 조사 → 작성(기존 요청) → 검수 → 발행 대기열, 반려는 결재로, 기록·경비·한도."""
 import json
+import os
 
 import pytest
 
@@ -623,3 +624,40 @@ def test_team_uses_what_the_gather_app_collected(env):
     pr = next(a for a in rt.blog.asks(team=True) if a["kind"] == "article")["prompt"]
     assert "■ 수집 자료" in pr and "[나집] 분류 한식 · 주소 서울 강남구 가나로 2 · 방문자 리뷰 3,400건" in pr and "여러 글(3편 이상)에 나온 말: 주차(4편), 예약(3편)" in pr
     assert "https://blog.example/n/3" in pr and "문장을 옮기지 않고" in pr and "남의 사진은 쓰지 않는다" in pr
+
+
+def test_team_posts_get_one_fish_art(env, tmp_path):
+    """팀 글 대표 삽화(v6.87): 작성팀 예약 작업에 삽화 만들 글을 내주고(글마다 두 번까지), 삽화가 들어올 때까지 검수를 잠깐 미룬다. 끄면 기다리지 않는다."""
+    rt, _ = env
+    t = ready(rt)
+    assert t.cfg()["art"] is True
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    t.call["C"] = fake({"say": "", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    t.save_cfg({"daily": 1})
+    t.research()
+    draft(rt, t)
+    w = rt.db.one("SELECT * FROM tm_work")
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    nv = json.loads(rt.db.one("SELECT naver FROM bl_posts WHERE id=?", (w["post_id"],))["naver"] or "{}") or {}
+    nv.update(art=["주유소 앞에서 영수증을 보는 사람, 납작한 일러스트"], warn=[])
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=?, naver=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), json.dumps(nv, ensure_ascii=False), w["post_id"]))
+    calls = []
+    t.call["B"] = fake({"pass": True, "checks": {"rule": True, "voice": True, "title": True, "facts": True}, "comments": [], "summary": "좋습니다", "note": ""}, calls)
+    assert t.review(rt.db.one("SELECT * FROM tm_work")) is None and not calls                      # 삽화를 기다린다(검수팀을 부르지 않는다)
+    assert t.view("draft", {"id": w["id"]})["art"] == "wait"
+    todo = t.art_todo()["art"]
+    assert [x["post"] for x in todo] == [w["post_id"]] and "주유소" in todo[0]["prompt"] and "실제 인물" in todo[0]["prompt"]
+    assert len(t.art_todo()["art"]) == 1 and t.art_todo()["art"] == []                              # 두 번까지만 내준다
+    assert t.review(rt.db.one("SELECT * FROM tm_work")) == "passed" and calls                      # 두 번 내줬는데 안 들어왔으면 더 기다리지 않는다
+    # 삽화가 들어온 글은 다시 내주지 않는다. 끄면 내주지도 기다리지도 않는다
+    rt.db.set_setting("team_art_try", {})
+    rt.db.x("UPDATE bl_posts SET status='pending' WHERE id=?", (w["post_id"],))
+    os.makedirs(os.path.join(rt.blog.ego.dir, "img"), exist_ok=True)
+    open(os.path.join(rt.blog.ego.dir, "img", f"p{w['post_id']}-art1.jpg"), "wb").write(b"x")
+    assert t.art_todo()["art"] == [] and t.view("draft", {"id": w["id"]})["art"] == "done"
+    os.remove(os.path.join(rt.blog.ego.dir, "img", f"p{w['post_id']}-art1.jpg"))
+    t.save_cfg({"art": "0"})
+    assert t.cfg()["art"] is False and t.art_todo()["art"] == [] and t._art_waiting(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))) is False
+    t.power(False)
+    assert t.art_todo() == {"open": False, "art": []}

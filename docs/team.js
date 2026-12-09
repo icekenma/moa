@@ -91,7 +91,7 @@
     return head("원고", "글 한 편이 누구 손을 거쳐 나가는지 봅니다.", "", "원고 목록", "#team/drafts") + `<div class="tm-body">
       <section class="tm-card"><div class="tm-row tm-meta"><span>원고 #${w.post || "-"}${w.round ? ` · ${w.round}차` : ""}</span>${origin("team")}</div>
         <h2 class="tm-doc-t">${esc(w.title || "")}</h2><div class="tm-pills in">${pill(w.label, stageCls(w.stage))}${v.level ? pill(v.level === "pass" ? "자동 검수 통과" : "자동 검수에 걸림", v.level === "pass" ? "" : "bad") : ""}</div>
-        ${w.why ? kv("고른 이유", esc(w.why)) : ""}${(w.points || []).length ? kv("조사 메모", w.points.map(esc).join("<br>")) : ""}
+        ${v.art && v.art !== "off" && w.post ? kv("대표 삽화", { done: "들어옴(fish.audio)", wait: "작성팀이 만드는 중. 들어오면 검수합니다", none: "없음. 무료 사진과 카드로 나갑니다" }[v.art]) : ""}${w.why ? kv("고른 이유", esc(w.why)) : ""}${(w.points || []).length ? kv("조사 메모", w.points.map(esc).join("<br>")) : ""}
         <div class="tm-steps">${v.events.length ? v.events.map((e) => `<div class="${e.ok ? "" : "bad"}">${seal(e.team)}<span><b>${esc(e.what)}</b><br><span class="tm-meta">${hm(e.at)}${dur(e.ms) ? " · " + dur(e.ms) : ""}${e.cost ? " · " + usd(e.cost) : ""}${e.ok ? "" : " · 실패"}</span></span></div>`).join("") : empty("작성팀이 초안을 쓰는 중이에요.")}</div></section>
       ${ck ? `<section class="tm-card">${h2("검수표", `검수팀 작성 · ${v.checks.length}개 중 ${ok}개 통과`)}${v.checks.map(([k, n]) => `<div class="tm-chk"><span>${esc(n)}</span>${pill(ck[k] ? "통과" : "보류", ck[k] ? "ok" : "bad")}</div>`).join("")}</section>` : ""}
       ${(w.comments || []).map((r) => `<section class="tm-card">${h2(`${r.round}차 검수 의견`, `${hm(r.at)} · ${r.pass ? "통과" : "고칠 것 있음"}`)}${r.summary ? say("B", hm(r.at), r.summary) : ""}
@@ -253,7 +253,8 @@
       <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}
         <div class="tm-set"><label for="tmC_topic">글감 분야</label><select id="tmC_topic" data-cfg="topic">${Object.entries(v.topics || {}).map(([k, t]) => `<option value="${k}"${c.topic === k ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
         ${c.topic !== "news" ? `<p class="tm-meta">맛집 비교 정리는 한 지역의 같은 업종 가게 2~3곳을 공개된 정보로 견주는 글입니다(방문 후기가 아닙니다). 실제 가게 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다. 수집 앱의 맛집 자동수집에 가게가 모인 지역·업종 ${v.food_stores || 0}곳을 조사팀이 먼저 봅니다.</p>` : ""}
-        ${num("daily", "하루에 맡길 글", 1, "편")}${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
+        ${num("daily", "하루에 맡길 글", 1, "편")}
+        <div class="tm-set"><label for="tmC_art">팀 글 대표 삽화</label><select id="tmC_art" data-cfg="art"><option value="1"${c.art ? " selected" : ""}>fish.audio로 한 장</option><option value="0"${c.art ? "" : " selected"}>만들지 않음</option></select></div>${num("rounds", "다시 쓰게 할 횟수", 1, "번")}
         <div class="tm-set"><span>발행 한도·간격</span><span class="tm-meta">기존 블로그 설정을 따름 <a href="#blog/chan">보기</a></span></div></section>
       <section class="tm-card">${h2("경비", `이번 달 ${usd(v.money.month)} / $${v.money.cap}`)}
         <div class="tm-bar"><i style="width:${Math.min(100, v.money.month / v.money.cap * 100)}%"></i></div>

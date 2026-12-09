@@ -72,9 +72,12 @@ def _hm(iso):
 class Team:
     DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
                 "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
-                "day_cap": 1.0, "total_cap": 20.0, "topic": "news"}
+                "day_cap": 1.0, "total_cap": 20.0, "topic": "news", "art": True}
     TOPICS = {"news": "생활 이슈", "food": "맛집 비교 정리", "both": "둘 다"}      # 조사팀이 글감을 고르는 분야(v6.84). food = 가게 2~3곳을 공개 정보로 견주는 글(방문 후기 아님, 결재를 거쳐 발행)
     FOOD_WAIT_H = 2         # 맛집 글감을 하나도 못 고른 뒤 다시 고르기까지
+    ART_WAIT_MIN = 25       # 팀 글의 대표 삽화(fish.audio, 작성팀 예약 작업이 만든다)를 기다리는 시간. 지나면 삽화 없이 검수한다(v6.87)
+    ART_TRIES = 2           # 한 글의 삽화를 작성팀에 내주는 횟수(실패해도 크레딧을 되풀이해 쓰지 않게)
+    ART_MAX = 2             # 한 번 확인에 내주는 삽화 수
     # 경비 안전장치(v6.76, 2026-12-09 사용자: "팀원 경비 총한도는 월 20달러, 실시간으로 정확하게 보이게, 투자 쪽 같은 사고가 없게 철저히"). 이 값들을 느슨하게 하지 않는다.
     LIMITS = {"daily": (0, 20), "rounds": (0, 4), "day_cap": (0.05, 5), "total_cap": (1, 50),
               "b_in": (0.05, 100), "b_out": (0.2, 400), "c_in": (0.05, 100), "c_out": (0.2, 400)}      # 값을 0으로 넣어 한도를 무력하게 만들 수 없게 바닥을 둔다
@@ -151,7 +154,9 @@ class Team:
             if k not in self.DEFAULTS or k == "open":
                 continue
             d = self.DEFAULTS[k]
-            if k == "topic":
+            if k == "art":
+                c[k] = bool(v) and str(v).lower() not in ("0", "false", "off")
+            elif k == "topic":
                 if v not in self.TOPICS:
                     raise ValueError("글감 분야를 다시 골라 주세요")
                 c[k] = v
@@ -877,6 +882,8 @@ class Team:
         p = self.blog.post_row(w["post_id"])
         if p["status"] != "pending":
             return None
+        if self._art_waiting(p):                    # 작성팀이 대표 삽화를 넣을 때까지 잠깐 기다린다(통과하면 곧바로 나가므로)
+            return None
         chk, res = json.loads(p["chk"] or "{}"), json.loads(p["research"] or "{}")
         facts = "\n".join(f"- {f.get('text') or f.get('fact') or ''} ({f.get('source') or f.get('url') or ''})" for f in (res.get("facts") or [])[:25])
         extra = self._brief("B")
@@ -986,6 +993,48 @@ class Team:
             self.log("A", "work", f"일감 확인: 글 {len(rows)}건, 사장 말 {len(msgs)}건, 회의 {len(meets)}건")
         return {"open": True, "asks": [{"id": r["id"], "title": r["title"], "prompt": r["prompt"]} for r in rows], "msgs": msgs, "meets": meets[:1],
                 "left": self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE stage='draft'")["n"]}
+
+    # ---------- 대표 삽화(v6.87): 팀 글에도 fish.audio 삽화 한 장. 만드는 것은 작성팀 예약 작업, 받는 것은 기존 주소(/api/blog/post/<번호>/art) ----------
+    def _art_need(self, p):
+        """이 팀 글에 삽화가 아직 필요한가: 삽화 설명이 있고, 아직 한 장도 없고, 내 사진이 들어가는 글이 아니고, 오늘 삽화 한도(기존 블로그와 같이 씀)가 남았다."""
+        if not self.cfg()["art"] or dict(p).get("origin") != "team":
+            return ""
+        try:
+            nv = json.loads(p["naver"] or "null") or {}
+        except ValueError:
+            return ""
+        art = [a for a in (nv.get("art") or []) if str(a).strip()]
+        if not art or self.blog.art_files(p["id"]) or (self.blog.own.meta(p["issue_id"]) or {}).get("photos"):
+            return ""
+        if self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0):
+            return ""
+        return str(art[0]).strip()
+
+    def _art_waiting(self, p):
+        """검수를 잠깐 미룰까: 삽화가 필요하고, 아직 내줄 횟수가 남았고, 글이 올라온 지 ART_WAIT_MIN이 안 됐다."""
+        if not self._art_need(p):
+            return False
+        tries = int((self.db.get_setting("team_art_try") or {}).get(str(p["id"]), 0))
+        return tries < self.ART_TRIES and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
+
+    def art_todo(self):
+        """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다."""
+        if not self.cfg()["open"] or not self.cfg()["art"]:
+            return {"open": self.cfg()["open"], "art": []}
+        tries, out = dict(self.db.get_setting("team_art_try") or {}), []
+        cut = _iso(_now() - timedelta(days=1))
+        for p in self.db.q("SELECT * FROM bl_posts WHERE origin='team' AND status IN ('pending','approved') AND created >= ? ORDER BY id", (cut,)):
+            if len(out) >= self.ART_MAX:
+                break
+            want = self._art_need(p)
+            if not want or int(tries.get(str(p["id"]), 0)) >= self.ART_TRIES:
+                continue
+            tries[str(p["id"])] = int(tries.get(str(p["id"]), 0)) + 1
+            out.append({"post": p["id"], "title": p["title"], "prompt": want[:400] + " 글자·숫자·로고·실제 인물·실제 가게 간판 없음, 가로 4:3"})
+        if out:
+            self.db.set_setting("team_art_try", {k: v for k, v in tries.items() if self.db.one("SELECT 1 AS x FROM bl_posts WHERE id=? AND created >= ?", (int(k), cut))})
+            self.log("A", "work", f"삽화 만들 글 {len(out)}건 받음")
+        return {"open": True, "art": out}
 
     # ---------- 결재 ----------
     def doc(self, kind, title, by, body):
@@ -1249,7 +1298,8 @@ class Team:
             if self._open_ask(w["post_id"]) or self.ready("B"):
                 continue
             try:
-                self.review(w)
+                if self.review(w) is None:          # 삽화를 기다리는 글 등: 이 글은 두고 다음 글을 본다
+                    continue
             except Off:
                 pass
             break                                   # 한 번에 한 편만(나머지는 다음 1분에)
@@ -1335,7 +1385,8 @@ class Team:
             ev = [dict(e, detail=None) for e in self.db.q("SELECT id, at, team, kind, what, ms, cost, ok FROM tm_events WHERE post=? ORDER BY id", (w["post_id"],))] if w["post_id"] else []
             return dict(base, work=dict(self._work_row(w), why=w["why"], points=json.loads(w["points"] or "[]"), checks=json.loads(w["checks"] or "null"),
                                         comments=json.loads(w["comments"] or "[]")), checks=CHECKS, text=self._text(p) if p else "", level=p["level"] if p else None,
-                        status=p["status"] if p else None, events=ev, b_ready=self.ready("B"), rounds=c["rounds"])
+                        status=p["status"] if p else None, events=ev, b_ready=self.ready("B"), rounds=c["rounds"],
+                        art=("done" if p and self.blog.art_files(p["id"]) else "wait" if p and self._art_waiting(p) else "none") if c["art"] else "off")
         if tab == "appr":
             rows = [dict(d, body=json.loads(d["body"] or "{}")) for d in self.db.q("SELECT * FROM tm_docs ORDER BY (state='open') DESC, id DESC LIMIT 40")]
             return dict(base, docs=rows, own=self.blog.brief().get("asks", 0))

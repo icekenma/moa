@@ -1995,6 +1995,10 @@ def create_app(rt, updater=None):
     def team_desk():
         return _blog(rt.team.desk)
 
+    @app.get("/api/team/art")
+    def team_art():
+        return _blog(rt.team.art_todo)
+
     @app.get("/api/team/<tab>")
     def team_view(tab):
         return _blog(rt.team.view, tab, request.args.to_dict())

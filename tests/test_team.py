@@ -115,6 +115,27 @@ def test_review_rewrite_then_reject_goes_to_approval(env):
     assert rt.db.one("SELECT stage FROM tm_work")["stage"] == "dropped"
 
 
+def test_same_topic_is_not_written_twice(env):
+    """같은 사건을 다른 말로 골라도 다시 쓰지 않는다. 이미 글이 된 이슈는 조사팀 글감에서 빠진다. 취소된 팀 글감은 기존 블로그 후보로 넘어가지 않는다."""
+    rt, _ = env
+    t = ready(rt)
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE status='accepted' ORDER BY score DESC")
+    rt.db.x("INSERT INTO bl_posts(issue_id,keyword,title,status,created,updated) VALUES(?,?,?,?,?,?)",
+            (999, "페이코 개인정보 유출 조회", "페이코 개인정보 유출 조회 방법, 606만 명 유출 항목과 대처", "published", t.view("co")["now"], t.view("co")["now"]))
+    assert t._dup("페이코 해킹 개인정보 유출 조회", "페이코 해킹 개인정보 유출 조회 방법과 2차 피해 방지 요령")
+    assert t._dup("온누리상품권 특별할인", "온누리상품권 10% 특별할인 구매 한도") is None
+    assert t.assign({"iss": iss, "keyword": "페이코 해킹 개인정보 유출 조회", "title": "페이코 해킹", "angle": "조회방법", "category": "finance", "why": "", "points": []}) is None
+    assert rt.db.one("SELECT stage FROM tm_work")["stage"] == "dropped" and not rt.db.one("SELECT id FROM bl_issues WHERE source='팀'")
+    rt.db.x("UPDATE bl_posts SET issue_id=? WHERE issue_id=999", (iss["id"],))
+    rt.db.x("DELETE FROM tm_work")
+    assert iss["id"] not in [i["id"] for i in t.pool()]
+    other = rt.db.one("SELECT * FROM bl_issues WHERE status='accepted' AND id<>?", (iss["id"],))
+    wid = t.assign({"iss": other, "keyword": "전기요금 인상 적용일", "title": "전기요금 인상 적용일", "angle": "일정·적용일", "category": "finance", "why": "", "points": []})
+    rt.blog.cancel(rt.db.one("SELECT ask_id FROM tm_work WHERE id=?", (wid,))["ask_id"])
+    t.track()
+    assert rt.db.one("SELECT status FROM bl_issues WHERE source='팀'")["status"] == "rejected"
+
+
 def test_old_auto_approve_skips_team_posts(env):
     rt, _ = env
     t = ready(rt)

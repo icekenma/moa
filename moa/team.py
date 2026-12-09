@@ -72,6 +72,7 @@ class Team:
         db.x("CREATE TABLE IF NOT EXISTS tm_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, team TEXT NOT NULL, good INTEGER NOT NULL, text TEXT, at TEXT NOT NULL)")
         if not any(r["name"] == "src" for r in db.q("PRAGMA table_info(tm_work)")):         # 어느 글감(bl_issues)에서 나온 원고인가 — 팀은 글감을 베껴 따로 쓴다(v6.72)
             db.x("ALTER TABLE tm_work ADD COLUMN src INTEGER")
+        db.x("UPDATE bl_issues SET status='rejected', reason='블로그(팀) 글감(쓰지 않음)' WHERE source='팀' AND status IN ('accepted','new','skipped')")
         if not any(r["name"] == "origin" for r in db.q("PRAGMA table_info(bl_posts)")):      # 글이 어느 쪽에서 나왔나: solo(기존 블로그) / team(블로그(팀))
             db.x("ALTER TABLE bl_posts ADD COLUMN origin TEXT NOT NULL DEFAULT 'solo'")
 
@@ -318,8 +319,29 @@ class Team:
         """조사팀이 보는 글감: 최근에 모은 이슈 전부(기존 블로그의 선별·채택과 상관없이). 내 자료 글감과 이미 본 글감은 뺀다."""
         cut = _iso(_now() - timedelta(hours=POOL_H))
         used = {r["src"] for r in self.db.q("SELECT src FROM tm_work WHERE src IS NOT NULL")}
-        rows = self.db.q("SELECT * FROM bl_issues WHERE fetched >= ? AND source NOT IN ('내 자료', '팀') ORDER BY fetched DESC, id DESC LIMIT 40", (cut,))
-        return [r for r in rows if r["id"] not in used and not self.blog.own.meta(r["id"])]
+        used |= {r["issue_id"] for r in self.db.q("SELECT issue_id FROM bl_posts WHERE status NOT IN ('rejected','expired','failed')")}      # 이미 글이 된 이슈는 다시 쓰지 않는다(블로그는 하나다)
+        rows = self.db.q("SELECT * FROM bl_issues WHERE fetched >= ? AND source NOT IN ('내 자료', '팀') ORDER BY fetched DESC, id DESC LIMIT 60", (cut,))
+        return [r for r in rows if r["id"] not in used and not self.blog.own.meta(r["id"])][:40]
+
+    def _recent(self, days=14):
+        return self.db.q("SELECT id, title, keyword FROM bl_posts WHERE created >= ? AND status NOT IN ('rejected','expired','failed') ORDER BY id DESC LIMIT 40",
+                         (_iso(_now() - timedelta(days=days)),))
+
+    def _dup(self, keyword, title=""):
+        """같은 주제의 글이 이미 있나(v6.73: 같은 사건을 다른 말로 고른 일이 있었다 — 페이코 글이 둘 있는데 세 번째를 고름).
+        키워드 낱말의 60% 이상이 최근 글의 제목·키워드에 들어 있으면 같은 주제로 본다."""
+        twin = self.blog._same_topic(keyword)
+        if twin:
+            return twin
+        words = [w for w in re.findall(r"[0-9A-Za-z가-힣]{2,}", str(keyword or "")) if w not in ("방법", "정리", "총정리", "확인", "조회", "신청", "안내")]
+        if len(words) < 2:
+            words = [w for w in re.findall(r"[0-9A-Za-z가-힣]{2,}", f"{keyword} {title}")][:6]
+        for p in self._recent():
+            text = f"{p['title']} {p['keyword'] or ''}"
+            hit = sum(1 for w in words if w in text)
+            if len(words) >= 2 and hit >= 2 and hit / len(words) >= 0.6:
+                return p
+        return None
 
     def research(self):
         c = self.cfg()
@@ -336,7 +358,8 @@ class Team:
             extra = self._brief("C")
             data = self._llm("C", SYS_C, f"오늘 날짜 {_now():%Y-%m-%d}. 아래는 방금 모은 이슈다. 생활 정보 블로그(지원금·세금, 금융·생활비, 신제품·가격 등)에서 지금 검색하는 사람이 가장 많을 것 {need}개를 고른다. "
                              "연예·사건 가십, 정치 공방, 한 줄 속보처럼 글로 쓸 내용이 없는 것은 고르지 않는다. 고를 만한 것이 모자라면 적게 고른다.\n"
-                             f"{lst}\n\n" + (extra + "\n\n" if extra else "") +
+                             f"{lst}\n\n최근에 이미 쓴 글(같은 사건·같은 주제는 고르지 않는다):\n" + ("\n".join(f"- {p['title']}" for p in self._recent()) or "- 없음") + "\n\n"
+                             + (extra + "\n\n" if extra else "") +
                              '답 형식: {"say":"편집부에 한두 문장으로 보고","picks":[{"issue_id":번호,"keyword":"사람들이 검색창에 칠 말(짧게)","title":"글 제목(짧고 분명하게)",'
                              f'"angle":"{"|".join(ANGLES)} 가운데 하나","category":"{"|".join(CATS)} 가운데 하나","why":"고른 이유 한 문장",'
                              '"points":["글에 꼭 들어가야 할 것","독자가 궁금해할 것","확인이 필요한 것"]}]}',
@@ -365,7 +388,7 @@ class Team:
     def assign(self, pk):
         """고른 글감을 베껴(팀 전용 줄) 작성팀에 글 요청을 만든다. 기존 블로그의 글감 줄은 건드리지 않는다."""
         iss, kw = pk["iss"], pk["keyword"]
-        twin = self.blog._same_topic(kw)
+        twin = self._dup(kw, pk["title"])
         if twin:                                    # 같은 블로그에 같은 주제를 두 번 올리지 않는다(어느 쪽이 먼저 썼든)
             self.db.x("INSERT INTO tm_work(issue_id,src,stage,title,why,created,updated) VALUES(?,?,?,?,?,?,?)", (iss["id"], iss["id"], "dropped", pk["title"], f"같은 주제의 글이 이미 있음(#{twin['id']})", _iso(), _iso()))
             self.log("C", "note", f"같은 주제의 글이 이미 있어 넘어감: {pk['title']}")
@@ -406,6 +429,7 @@ class Team:
             a = self.db.one("SELECT status, result FROM bl_asks WHERE id=?", (w["ask_id"],))
             if not a or a["status"] in ("cancelled", "done"):
                 self._set(w, stage="dropped", why=(w["why"] or "") + " · 글이 되지 못함: " + str((a or {}).get("result") or "요청이 취소됨")[:120] if a else "요청이 사라짐")
+                self.db.x("UPDATE bl_issues SET status='rejected', reason='블로그(팀) 글감(쓰지 않음)' WHERE id=? AND source='팀'", (w["issue_id"],))      # 베낀 줄이 기존 블로그의 후보로 넘어가지 않게
                 self.log("A", "note", f"글이 되지 못함: {w['title']}", ok=False)
         for w in self.db.q("SELECT * FROM tm_work WHERE stage='rewrite'"):
             if not self._open_ask(w["post_id"]):

@@ -657,6 +657,11 @@ def test_team_posts_get_one_fish_art(env, tmp_path):
     open(os.path.join(rt.blog.ego.dir, "img", f"p{w['post_id']}-art1.jpg"), "wb").write(b"x")
     assert t.art_todo()["art"] == [] and t.view("draft", {"id": w["id"]})["art"] == "done"
     os.remove(os.path.join(rt.blog.ego.dir, "img", f"p{w['post_id']}-art1.jpg"))
+    rt.db.x("UPDATE bl_posts SET status='approved' WHERE id=?", (w["post_id"],))
+    assert t.art_todo()["art"] == []                                                                # 승인된 글은 곧 나가므로 내주지 않는다
+    rt.db.x("UPDATE bl_posts SET status='pending' WHERE id=?", (w["post_id"],))
+    open(os.path.join(rt.blog.ego.dir, "img", f"p{w['post_id']}-art1.jpg"), "wb").write(b"x")
+    os.remove(os.path.join(rt.blog.ego.dir, "img", f"p{w['post_id']}-art1.jpg"))
     t.save_cfg({"art": "0"})
     assert t.cfg()["art"] is False and t.art_todo()["art"] == [] and t._art_waiting(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))) is False
     t.power(False)

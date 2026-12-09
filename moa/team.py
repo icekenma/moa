@@ -1018,12 +1018,13 @@ class Team:
         return tries < self.ART_TRIES and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
 
     def art_todo(self):
-        """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다."""
+        """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다.
+        아직 승인 전인 글만(승인된 글은 곧 나가거나 이미 나가서, 그림을 만들어도 못 쓰고 크레딧만 든다)."""
         if not self.cfg()["open"] or not self.cfg()["art"]:
             return {"open": self.cfg()["open"], "art": []}
         tries, out = dict(self.db.get_setting("team_art_try") or {}), []
         cut = _iso(_now() - timedelta(days=1))
-        for p in self.db.q("SELECT * FROM bl_posts WHERE origin='team' AND status IN ('pending','approved') AND created >= ? ORDER BY id", (cut,)):
+        for p in self.db.q("SELECT * FROM bl_posts WHERE origin='team' AND status='pending' AND created >= ? ORDER BY id", (cut,)):
             if len(out) >= self.ART_MAX:
                 break
             want = self._art_need(p)

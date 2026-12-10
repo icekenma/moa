@@ -710,27 +710,27 @@ def calc(path, title, rows):
     if not p or len(rows) < 2:
         return None
     st = p.st
-    fc, ff, fr, fn = p.font(31), p.font(25, "regular"), p.font(40), p.font(22, "regular")
+    fc, ff, fr, fn = p.font(40), p.font(32, "regular"), p.font(54), p.font(28, "regular")      # 휴대폰에서 1/3로 줄어 보여서 크게
     x0, x1 = K.M + K.IN + 6, W - K.M - K.IN - 6
-    rw = min(430, max(250, int(max(p.tw(_plain(r["result"]), fr) for r in rows if r.get("formula")) + 20) if any(r.get("formula") for r in rows) else 300))
-    lw = x1 - x0 - 64 - rw - 24
+    rw = min(470, max(280, int(max(p.tw(_plain(r["result"]), fr) for r in rows if r.get("formula")) + 20) if any(r.get("formula") for r in rows) else 340))
+    lw = x1 - x0 - 70 - rw - 28
     cells = []
     for r in rows:
         case = p.wrap(_plain(r["case"]), fc, lw, 2)
         form = p.wrap(_plain(r.get("formula") or ""), ff, lw, 2) if r.get("formula") else []
         big = _plain(r["result"])
-        f = next((x for x in (fr, p.font(34), p.font(29)) if p.tw(big, x) <= rw), None)
+        f = next((x for x in (fr, p.font(46), p.font(40)) if p.tw(big, x) <= rw), None)
         if not f:                                  # 값만 있는 긴 줄("A 구간 99만 원, B 구간 79만 원")은 쉼표마다 한 줄씩
             parts = [x.strip() for x in re.split(r",\s+", big) if x.strip()]
-            f = next((x for x in (p.font(31), p.font(27), p.font(24)) if len(parts) <= 3 and all(p.tw(y, x) <= rw for y in parts)), None)
-            res = parts if f else p.wrap(big, p.font(27), rw, 3)
-            f = f or p.font(27)
+            f = next((x for x in (p.font(38), p.font(34), p.font(30)) if len(parts) <= 3 and all(p.tw(y, x) <= rw for y in parts)), None)
+            res = parts if f else p.wrap(big, p.font(32), rw, 3)
+            f = f or p.font(32)
         else:
             res = [big]
         note = p.one(_plain(r.get("note") or ""), fn, rw) if r.get("note") else ""
-        lh = len(case) * 42 + len(form) * 34 + (6 if form else 0)
-        rh = len(res) * (f.size / K.S * 1.3) + (30 if note else 0)
-        cells.append((case, form, res, f, note, max(lh, rh) + 40))
+        lh = len(case) * 52 + len(form) * 42 + (8 if form else 0)
+        rh = len(res) * (f.size / K.S * 1.3) + (38 if note else 0)
+        cells.append((case, form, res, f, note, max(lh, rh) + 48))
     h, hs, y = _fit(K, [c[5] for c in cells])
     p.open(W, h)
     top = p.title(_plain(title)[:24])
@@ -738,24 +738,24 @@ def calc(path, title, rows):
     for i, ((case, form, res, f, note, _), rh) in enumerate(zip(cells, hs)):
         if i:
             K.rule(p, x0, y, x1)
-        K.badge(p, x0 + 22, y + rh / 2, 20, i + 1)
-        lx = x0 + 64
-        need = len(case) * 42 + len(form) * 34 + (6 if form else 0)
-        cy = y + (rh - need) / 2 + 21
+        K.badge(p, x0 + 24, y + rh / 2, 23, i + 1)
+        lx = x0 + 70
+        need = len(case) * 52 + len(form) * 42 + (8 if form else 0)
+        cy = y + (rh - need) / 2 + 26
         for ln in case:
             p.text(lx, cy, ln, fc, st["head"], "lm")
-            cy += 42
-        cy += 6 - 4 if form else 0
+            cy += 52
+        cy += 4 if form else 0
         for ln in form:
             p.text(lx, cy, ln, ff, st["ink"], "lm")
-            cy += 34
+            cy += 42
         rx = x1 - 4
-        need = len(res) * (f.size / K.S * 1.3) + (30 if note else 0)
+        need = len(res) * (f.size / K.S * 1.3) + (38 if note else 0)
         ry = y + (rh - need) / 2 + (f.size / K.S * 1.3) / 2
         for ln in res:
             p.text(rx, ry, ln, f, st["hot"], "rm")
             ry += f.size / K.S * 1.3
         if note:
-            p.text(rx, ry - (f.size / K.S * 1.3) / 2 + 18, note, fn, st["ink"], "rm")
+            p.text(rx, ry - (f.size / K.S * 1.3) / 2 + 22, note, fn, st["ink"], "rm")
         y += rh
     return p.save(path)

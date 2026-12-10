@@ -183,3 +183,21 @@ def test_view_message_and_next_relax(env):
     assert v["short"] == 5 and "30분마다" in v["msg"]
     assert v["next_relax"] == (clock.t + timedelta(hours=2)).isoformat(timespec="seconds")
     assert json.dumps(v, ensure_ascii=False)
+
+
+def test_triage_prompt_tells_focus_and_score_cut(env):
+    """v6.99: 앱이 버리는 조건(다루는 주제·점수 문턱)을 선별 요청문에 미리 적는다 — 2026-12-10 채택 0건 사고."""
+    rt, clock = env
+    rt.blog.save_cfg({"focus": ["tax", "welfare", "policy", "finance"], "min_score": 70})
+    add_issue(rt, "온누리상품권 할인", "new", clock=clock)
+    aid = rt.blog.ensure_triage()
+    p = rt.db.one("SELECT prompt FROM bl_asks WHERE id=?", (aid,))["prompt"]
+    assert "[이 앱의 채택 조건]" in p and "세금(tax)" in p and "금융·연금(finance)" in p and "70점 미만은 버립니다" in p
+    assert "여행(travel)" not in p
+    # 점수 설명이 실제 계산과 같다: 수요4·광고4·시급4·지속2·해당4, 위험 low → 63점
+    assert B.score_of({"demand": 4, "commercial": 4, "urgency": 4, "evergreen": 2, "reach": 4, "risk": "low"}, "") == 63
+    close_triage(rt)
+    rt.blog.save_cfg({"focus": []})
+    add_issue(rt, "다른 이슈", "new", clock=clock)
+    p = rt.db.one("SELECT prompt FROM bl_asks WHERE id=?", (rt.blog.ensure_triage(),))["prompt"]
+    assert "다루는 주제" not in p and "점수:" in p

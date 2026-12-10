@@ -653,7 +653,20 @@ class Blog:
             return None
         lines = "\n".join(json.dumps({"id": r["id"], "title": r["title"], "source": r["source"], "traffic": r["traffic"] or "",
                                       "headlines": [x.get("title", "") for x in json.loads(r["related"] or "[]")[:3]]}, ensure_ascii=False) for r in rows)
-        return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines, perf=self.perf_block()), meta={"ids": [r["id"] for r in rows]})
+        return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines, perf=self.perf_block(), focus=self.triage_rules()), meta={"ids": [r["id"] for r in rows]})
+
+    def triage_rules(self):
+        """선별 요청문에 넣을 앱의 채택 조건(v6.99). 2026-12-10 실제: 다루는 주제(focus)와 점수 문턱이 요청문에 없어서
+        답이 accept 한 두 건(소비·여행 갈래, 63점)을 앱이 모두 버려 채택 0건이 됐다. 답하는 쪽이 같은 기준으로 고르게 미리 알린다."""
+        c = self.cfg()
+        focus = [k for k in (c.get("focus") or []) if k in FOCUS_CATS]
+        out = "\n[이 앱의 채택 조건] 아래에 걸리는 후보는 accept 해도 앱이 버립니다. 걸리면 reject 로 답하세요.\n"
+        if focus:
+            out += ("- 다루는 주제: " + ", ".join(f"{FOCUS_CATS[k]}({k})" for k in focus) + " 갈래만 씁니다. category 가 이 밖이면 점수가 높아도 버립니다.\n"
+                    "  정부·공공기관이 시행하는 할인·지원·요금 제도처럼 실제로 이 갈래에 속하는 이슈는 그 갈래로 적으세요(억지로 끼워 넣지는 않습니다).\n")
+        out += (f"- 점수: (demand×8 + commercial×7 + urgency×4 + evergreen×5 + reach×6) ÷ 1.5 에 트렌드 유입 가산(0~12)을 더하고, risk 가 low 면 10을 뺍니다. "
+                f"{int(c['min_score'])}점 미만은 버립니다. 점수를 맞추려고 값을 부풀리지 말고, 못 넘을 후보는 reject 하세요.\n")
+        return out
 
     def _same_topic(self, keyword, days=7, but=None):
         """같은 키워드로 요 며칠 안에 쓴 글(반려·만료·실패는 빼고). 없으면 None."""

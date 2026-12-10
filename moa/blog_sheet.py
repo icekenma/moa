@@ -34,11 +34,11 @@ def build(nv, keyword="", calc_rows=None):
     panels = []
     if calc_rows:
         panels.append({"title": "얼마나 달라질까?", "kind": "table", "head": ["경우", "결과"],
-                       "rows": [[_clean(r["case"], 26), _clean(r["result"], 22)] for r in calc_rows[:5]]})
+                       "rows": [[_clean(r["case"], 26), _clean(r["result"], 36)] for r in calc_rows[:5]]})
     cmp_ = nv.get("compare") or {}
     if cmp_.get("head") and len(cmp_.get("rows") or []) >= 2:
-        panels.append({"title": "한눈에 비교", "kind": "table", "head": [_clean(x, 14) for x in cmp_["head"][:4]],
-                       "rows": [[_clean(c, 18) for c in r[:4]] for r in cmp_["rows"][:5]]})
+        panels.append({"title": "한눈에 비교", "kind": "table", "head": [_clean(x, 20) for x in cmp_["head"][:4]],
+                       "rows": [[_clean(c, 24) for c in r[:4]] for r in cmp_["rows"][:5]]})
     kt = nv.get("key_table") or []
     kt = kt.get("rows") if isinstance(kt, dict) else kt
     if isinstance(kt, list) and len(kt) >= 2 and len(panels) < 2:

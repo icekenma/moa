@@ -350,6 +350,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (!p.naver_full || !(p.naver_prev || []).length) return "";
     const c = p.naver_cat || {};
     return `<section class="bl-card"><h2>네이버에 올라갈 모습 <small>${esc(c.sub_new || c.name || "")}</small></h2>
+      ${p.art_wait ? `<p class="bl-warnline bl-artw">${esc(p.art_wait.msg)}</p>` : ""}
       ${c.sub_new ? `<p class="bl-sub">이 갈래 글이 3개가 돼서, 이번 글부터 '${esc(c.top)}' 아래에 '${esc(c.sub_new)}' 카테고리를 만들어 넣어요.</p>` : ""}
       <div class="bl-nvp"><h3>${esc(p.naver_full.title)}</h3>${p.naver_prev.map((b) => b.img ? `<img alt="" data-nimg="${esc(b.img)}">` : b.html).join("")}
       ${(p.naver_full.tags || []).length ? `<p class="bl-nvt">${p.naver_full.tags.map((x) => `<span>#${esc(x)}</span>`).join("")}</p>` : ""}</div></section>`;

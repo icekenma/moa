@@ -120,6 +120,7 @@ class Team:
         db.x("CREATE INDEX IF NOT EXISTS ix_tm_events ON tm_events(day, team)")
         db.x("CREATE TABLE IF NOT EXISTS tm_dart(rcept_no TEXT PRIMARY KEY, corp TEXT, report TEXT, text TEXT NOT NULL, at TEXT NOT NULL)")      # 증권 글감에 쓴 공시 원문(검수의 숫자 대조용)
         self.blog.page_src.append(self._dart_page)
+        self.blog.art_src.append(self.art_state)
         db.x("""CREATE TABLE IF NOT EXISTS tm_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL,
                 post INTEGER, no TEXT, tos TEXT, acks TEXT)""")
         db.x("""CREATE TABLE IF NOT EXISTS tm_work(id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL, ask_id INTEGER, post_id INTEGER,
@@ -1055,6 +1056,21 @@ class Team:
                 out.append(v if isinstance(v, str) else "\n".join(str(x) for x in v) if isinstance(v, list) else "")
         return "\n".join(x for x in out if x)[:14000]
 
+    @staticmethod
+    def _fact_lines(res):
+        """검수팀에 보여 줄 '확인된 사실' 줄. 글의 근거 자료(research.facts: claim·value·source_name·source_url)를 그대로 싣는다.
+        v7.01: 예전에는 없는 칸 이름(text·source)을 읽어 줄이 모두 비어 있었고, 검수팀이 '사실 목록이 비어 있다'며 숫자가 든 글을 모두 반려했다(2026-12-10)."""
+        out = []
+        for i, f in enumerate((res.get("facts") or [])[:25], 1):
+            claim = str(f.get("claim") or f.get("text") or f.get("fact") or "").strip()
+            if not claim:
+                continue
+            val = str(f.get("value") or "").strip()
+            src = " ".join(x for x in (str(f.get("source_name") or f.get("source") or "").strip(), str(f.get("source_url") or f.get("url") or "").strip()) if x)
+            miss = " [출처 페이지에서 이 값을 찾지 못함]" if f.get("value_found") is False else ""
+            out.append(f"- {f.get('id') or 'F' + str(i)} {claim}" + (f" (값: {val})" if val else "") + (f" - 출처: {src}" if src else "") + miss)
+        return "\n".join(out)
+
     def review(self, w):
         p = self.blog.post_row(w["post_id"])
         if p["status"] != "pending":
@@ -1062,7 +1078,7 @@ class Team:
         if self._art_waiting(p):                    # 작성팀이 대표 삽화를 넣을 때까지 잠깐 기다린다(통과하면 곧바로 나가므로)
             return None
         chk, res = json.loads(p["chk"] or "{}"), json.loads(p["research"] or "{}")
-        facts = "\n".join(f"- {f.get('text') or f.get('fact') or ''} ({f.get('source') or f.get('url') or ''})" for f in (res.get("facts") or [])[:25])
+        facts = self._fact_lines(res)
         extra = self._brief("B")
         is_cmp = res.get("own_kind") == "compare"
         if is_cmp:                                 # 맛집 비교 정리 글: 방문 후기가 아니라는 기준을 검수팀도 본다
@@ -1214,6 +1230,19 @@ class Team:
             return True
         tries = int((self.db.get_setting("team_art_try") or {}).get(str(p["id"]), 0))
         return tries < self.ART_TRIES and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
+
+    def art_state(self, p):
+        """팀 글의 삽화 상태(글 화면 표시용, v7.01): 작성팀이 만드는 중인지, 내줄 횟수를 다 썼는지. 읽기만 한다(횟수를 세지 않는다)."""
+        if dict(p).get("origin") != "team" or not self._art_need(p):
+            return None
+        food = bool(self.blog.cover_art_must(p))
+        n = int((self.db.get_setting("team_art_try") or {}).get(str(p["id"]), 0))
+        if n >= (self.ART_TRIES_FOOD if food else self.ART_TRIES):
+            return {"state": "fail", "msg": f"대표 삽화를 {n}번 받아 갔지만 넣지 못했어요. " + ("가게 비교 글은 그림이 들어와야 승인·발행돼요. fish.audio 로그인과 크레딧을 확인해 주세요." if food else "이 글은 글자 대표 그림으로 나가요.")}
+        if not self.cfg()["open"]:
+            return {"state": "wait", "msg": "대표 삽화가 아직 없어요. 블로그(팀) 업무가 꺼져 있어 지금은 만들지 않아요."}
+        return {"state": "must" if food else "wait",
+                "msg": "작성팀이 대표 삽화를 만드는 중이에요(20분마다 확인). " + ("가게 비교 글은 그림이 들어와야 승인·발행돼요." if food else "들어오기 전에는 글자 대표 그림으로 보여요.")}
 
     def art_todo(self):
         """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다(가게 비교 글은 ART_TRIES_FOOD번).

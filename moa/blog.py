@@ -318,6 +318,7 @@ class Blog:
         self.rt = rt
         self.db = rt.db
         self.http = http or self._http
+        self.art_src = []                           # 글 → 삽화 상태(블로그(팀)이 자기 글의 삽화 대기·실패를 여기에 건다, v7.01)
         self.page_src = []                          # 출처 주소 → 글자(있으면 열어 보는 대신 쓴다). 블로그(팀)이 전자공시 원문을 여기에 건다(v6.96)
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
         self.ego = EgoLite(data_dir)
@@ -714,6 +715,24 @@ class Blog:
         if self._art_today() >= int(self.cfg().get("auto_art") or 0):
             return False
         return (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
+
+    def art_state(self, p):
+        """글 화면에 보일 삽화 상태(v7.01): 대표 삽화가 아직 없는 승인 대기 글이면 {"state": wait|must|fail, "msg"}, 아니면 None.
+        보여 주기만 한다(승인·발행 관문은 approve·_art_wait 그대로)."""
+        p = dict(p)
+        if p.get("status") != "pending" or self.art_files(p["id"]):
+            return None
+        for h in self.art_src:
+            r = h(p)
+            if r:
+                return r
+        if p.get("origin") == "team":
+            return None
+        if self.cover_art_must(p):
+            return {"state": "must", "msg": "대표 그림(fish.audio)을 기다리는 중이에요. 가게 비교 글은 그림이 들어와야 승인할 수 있어요."}
+        if self._art_wait(p):
+            return {"state": "wait", "msg": "대표 삽화를 만드는 중이에요. 들어오기 전에는 글자 대표 그림으로 보여요."}
+        return None
 
     def request_articles(self, ids):
         made = []
@@ -2574,6 +2593,7 @@ class Blog:
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,
+                    "art_wait": (self.art_state(p) if nv else None),
                     "naver_wait": (self._naver_wait_why() if nv and nv.get("want") and not nv.get("posted") else None), "ego": self.ego_status(),
                     "asks": [a["kind"] for a in self.db.q("SELECT kind FROM bl_asks WHERE ref=? AND status='open' AND kind IN ('rewrite','naver')", (p["id"],))]})
         return out

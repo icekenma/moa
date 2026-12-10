@@ -575,6 +575,8 @@ def test_food_compare_route(env):
     with pytest.raises(ValueError, match="대표 그림"):
         rt.blog.approve(post["id"])
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"
+    st = rt.blog.art_state(post)                                                                          # v7.01: 글 화면에 '삽화 만드는 중'을 보여 준다(읽기만, 횟수를 세지 않는다)
+    assert st["state"] == "must" and "만드는 중" in st["msg"] and "승인·발행" in st["msg"] and not rt.db.get_setting("team_art_try")
     todo = t.art_todo()["art"]
     assert [x["post"] for x in todo] == [post["id"]] and todo[0]["prompt"].startswith("칼국수 음식 사진.") and "실제로 찍은 음식 사진처럼" in todo[0]["prompt"] and "가게 간판 없음" in todo[0]["prompt"]
     told = []
@@ -583,12 +585,17 @@ def test_food_compare_route(env):
         assert len(t.art_todo()["art"]) == 1                                                              # 일반 글(2번)보다 더 내준다
     assert t.art_todo()["art"] == [] and len(told) == 1 and "대표 그림을 만들지 못했어요" in told[0]        # 그래도 안 되면 사장에게 한 번 알린다
     assert t.art_todo()["art"] == [] and len(told) == 1
+    assert rt.blog.art_state(post)["state"] == "fail" and rt.blog.detail(post["id"])["art_wait"]["state"] == "fail"
     assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) is None                    # 그림이 없으면 끝까지 내보내지 않는다
     os.makedirs(os.path.join(rt.blog.ego.dir, "img"), exist_ok=True)
     open(os.path.join(rt.blog.ego.dir, "img", f"p{post['id']}-art1.jpg"), "wb").write(b"x")
-    assert t.art_todo()["art"] == []
+    assert t.art_todo()["art"] == [] and rt.blog.art_state(post) is None                                  # 그림이 들어오면 표시도 사라진다
     assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rejected"
     assert "비교 정리' 글이다" in asked[0] and "가 본 것처럼" in asked[0]
+    f0 = json.loads(post["research"])["facts"][0]                                                         # v7.01: 검수팀이 근거 자료(사실 목록)를 실제로 받는다(예전에는 빈 줄만 갔다)
+    assert f0["claim"] in asked[0] and f0["source_url"] in asked[0] and "- 없음" not in asked[0]
+    assert t._fact_lines({"facts": [{"id": "F1", "claim": "입장료는 3,000원이다", "value": "3,000원", "source_name": "시청", "source_url": "https://x.go.kr/a", "value_found": False}]}) == \
+        "- F1 입장료는 3,000원이다 (값: 3,000원) - 출처: 시청 https://x.go.kr/a [출처 페이지에서 이 값을 찾지 못함]"
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"          # 자동으로 나가지 않았다
     doc = rt.db.one("SELECT * FROM tm_docs WHERE kind='reject' ORDER BY id DESC")
     body = json.loads(doc["body"])

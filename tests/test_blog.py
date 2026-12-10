@@ -1145,3 +1145,34 @@ def test_new_category_gets_its_own_mascot(env, tmp_path):
         assert b.naver_img(1, "gijun-pet.gif").endswith("gijun-pet.gif")
     finally:
         BC.MASCOT_EXTRA = old
+
+
+def test_goal_roadmap(env):
+    """월 100만 원 로드맵(v7.19): 실적은 사람이 적은 것만, 어림은 따로, 자동 항목은 직접 체크 못 함."""
+    from moa import blog_goal as BG
+    rt, _ = env
+    g = rt.blog.goal
+    v = g.view()
+    assert sum(s[3] for s in BG.SOURCES) == BG.GOAL == BG.MONTHS[-1][1]
+    assert len(v["months"]) == len(BG.MONTHS) and all(m["actual"] is None for m in v["months"])
+    rt.db.x("INSERT INTO bl_nday(day, data) VALUES(?,?)", ("2027-01-05", json.dumps({"cv": 1000})))
+    rt.db.x("INSERT INTO bl_nday(day, data) VALUES(?,?)", ("2027-01-06", json.dumps({"cv": 500})))
+    jan = next(m for m in g.view()["months"] if m["month"] == "2027-01")
+    assert jan["views"] == 1500 and jan["avg"] == 750 and jan["guess"] == round(1500 * BG.RATE) and jan["actual"] is None
+    v = g.set_rev("2027-01", {"naver": "12,345", "kmong": 30000, "nope": 5, "spot": ""})
+    jan = next(m for m in v["months"] if m["month"] == "2027-01")
+    assert jan["rev"] == {"naver": 12345, "kmong": 30000} and jan["actual"] == 42345
+    with pytest.raises(ValueError):
+        g.set_rev("2028-01", {"naver": 1})
+    with pytest.raises(ValueError):
+        g.set_rev("2027-01", {"naver": -5})
+    v = g.set_rev("2027-01", {})
+    assert next(m for m in v["months"] if m["month"] == "2027-01")["actual"] is None
+    v = g.check("s0_cp", True)
+    assert next(x for x in v["stages"][0]["items"] if x["key"] == "s0_cp")["done"]
+    with pytest.raises(ValueError):
+        g.check("s3_goal", True)          # 앱이 숫자로 체크하는 항목
+    with pytest.raises(ValueError):
+        g.check("nope", True)
+    c = create_app(rt).test_client()
+    assert c.get("/api/blog/goal").status_code in (200, 401)

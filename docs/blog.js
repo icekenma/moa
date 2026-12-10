@@ -693,8 +693,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const foot = `<section class="bl-card"><div class="bl-st-foot"><p class="bl-sub">${upd}. 하루 서너 번 자동으로 읽어요.${last.error ? `<br><span class="bl-err">${esc(last.error)}</span>` : ""}${last.more ? `<br><span class="bl-err">유입·방문자: ${esc(last.more)}</span>` : ""}</p>
         <button type="button" class="bl-btn" data-stpull>지금 읽기</button></div>
         <a class="bl-link" href="#blog/guide">운영 가이드 보기</a></section>`;
-    if (!T) return `<section class="bl-card"><h2>네이버 통계</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수와 유입 경로를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 › 연결 › 네이버 블로그에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
-    const seg = `<div class="bl-seg bl-st-seg" role="group" aria-label="통계 갈래">${[["sum", "요약"], ["posts", "글"], ["in", "유입"], ["who", "방문자"]].map(([k, l]) => `<button type="button" data-stab="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>`;
+    const seg = `<div class="bl-seg bl-st-seg" role="group" aria-label="통계 갈래">${[["sum", "요약"], ["posts", "글"], ["in", "유입"], ["who", "방문자"], ["goal", "목표"]].map(([k, l]) => `<button type="button" data-stab="${k}" aria-pressed="${tab === k}">${l}</button>`).join("")}</div>`;
+    if (tab === "goal") return `${seg}${goal()}`;
+    if (!T) return `${seg}<section class="bl-card"><h2>네이버 통계</h2><p class="bl-sub">${s.blog ? "아직 읽은 기록이 없어요. '지금 읽기'를 누르면 글마다 조회수와 유입 경로를 가져와요." : "네이버 블로그가 아직 연결되지 않았어요. 채널 › 연결 › 네이버 블로그에서 '네이버 메뉴 맞추기'를 먼저 해 주세요."}</p></section>${foot}`;
     const pick = `<div class="bl-st-per" role="group" aria-label="기간">${[[1, "오늘"], [7, "7일"], [30, "30일"]].map(([k, l]) => `<button type="button" data-stp="${k}" aria-pressed="${per === k}">${l}</button>`).join("")}</div>`;
     const days = nd.slice(-per), sum = (k) => days.reduce((a, d) => a + (d[k] || 0), 0);
     const merge = (key, id) => { const m = new Map(); for (const d of days) for (const r of d[key] || []) { const o = m.get(r[id]) || { ...r, cv: 0 }; o.cv += r.cv; m.set(r[id], o); } return [...m.values()].sort((a, b) => b.cv - a.cv); };
@@ -758,6 +759,56 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${mp != null ? `<div class="bl-st-split" role="img" aria-label="모바일 ${mp}%"><i style="--w:${mp}%"></i></div><p class="bl-st-leg"><span class="s">모바일 ${mp}% (${nf(mo)})</span><span>PC ${100 - mp}% (${nf(pc)})</span></p>` : none("아직 기록이 없어요.")}</section>`;
     }
     return `${seg}${body}${foot}`;
+  }
+
+  // ---------- 목표(v7.20): 월 100만 원 로드맵 — 달마다 목표 대비 실적 + 단계별 체크리스트 ----------
+  const nfk = (x) => Number(x || 0).toLocaleString("ko-KR");
+  const won = (n) => (n == null ? "–" : n >= 10000 ? `${+(n / 10000).toFixed(n % 10000 ? 1 : 0)}만 원` : `${nfk(n)}원`);
+  const mon = (m) => `${Number(m.slice(5, 7))}월`;
+  function goal() {
+    const G = B.goal;
+    if (!G) return `<p class="bl-empty">불러오는 중…</p>`;
+    const M = G.months, cur = G.this, open = M.filter((x) => x.past || x.now);
+    const sel = B.gm || (cur ? cur.month : (open[open.length - 1] || M[0]).month), sm = M.find((x) => x.month === sel) || M[0];
+    const pct = (a, b) => (b ? Math.min(100, Math.round((a || 0) / b * 100)) : 0);
+    const act = cur && cur.actual != null ? cur.actual : null;
+    const old = G.old, oldSt = !old ? null : old.per >= G.old_ok ? ["순항", "ok"] : old.per < G.old_bad ? ["점검", "bad"] : ["주의", "mid"];
+    const hero = `<section class="bl-st-hero bl-gl-hero">
+      <p class="bl-st-k">${cur ? `${mon(cur.month)} 실적` : "로드맵 기간 밖"}<span class="bl-gl-of">최종 목표 월 ${won(G.goal)} · 2027년 6월</span></p>
+      <p class="bl-st-n">${act == null ? "–" : won(act)}</p>
+      <p class="bl-st-s">${cur ? (cur.goal ? `이번 달 목표 ${won(cur.goal)} · ${act == null ? "실적 아직 안 적음" : `${pct(act, cur.goal)}% 달성`}` : "이번 달은 기반 다지기 — 수익 목표 없음") : ""}</p>
+      ${cur && cur.goal ? `<div class="bl-gl-track" role="img" aria-label="이번 달 목표 대비 ${pct(act, cur.goal)}%"><i style="--w:${pct(act, cur.goal)}%"></i></div>` : ""}
+      <dl class="bl-st-sum"><div><dt>네이버 하루 평균</dt><dd>${cur && cur.avg != null ? nfk(cur.avg) : "–"}<small> / ${cur ? nfk(cur.goal_views) : "–"}</small></dd></div>
+        <div><dt>조회 어림 수익</dt><dd>${cur && cur.guess != null ? won(cur.guess) : "–"}</dd></div>
+        <div><dt>이번 달 남은 날</dt><dd>${G.left_days}일</dd></div></dl></section>`;
+    const mx = G.goal;
+    const ladder = `<section class="bl-card"><h2>달마다 목표 대비 실적 <small>막대 끝 = 월 ${won(mx)}</small></h2>
+      <ol class="bl-gl-months">${M.map((x) => `<li class="${x.now ? "now" : x.past ? "past" : ""}"><span class="bl-gl-m">${mon(x.month)}${x.now ? "<em>지금</em>" : ""}</span>
+        <span class="bl-gl-bar" style="--g:${pct(x.goal, mx)}%;--a:${pct(x.actual, mx)}%"><i class="g"></i><i class="a"></i></span>
+        <span class="bl-gl-v"><b>${x.actual == null ? (x.past || x.now ? "–" : "") : won(x.actual)}</b><small>${x.goal ? `목표 ${won(x.goal)}` : "기반"}</small></span>
+        <span class="bl-gl-vw">네이버 하루 ${x.avg != null ? `<b>${nfk(x.avg)}</b>` : "–"} / ${nfk(x.goal_views)}회${x.guess != null ? ` · 어림 ${won(x.guess)}` : ""}</span></li>`).join("")}</ol>
+      <p class="bl-gl-key"><span class="g"></span>목표 <span class="a"></span>실적(직접 적은 금액)</p></section>`;
+    const sig = `<section class="bl-card"><h2>점검 지표</h2>
+      <div class="bl-gl-sig">
+        <div><small>예전 글 1편당 하루 조회</small><b>${old ? old.per : "–"}<i>회</i></b>${oldSt ? `<span class="bl-gl-pill ${oldSt[1]}">${oldSt[0]}</span>` : ""}
+          <p>${old ? `${md(old.day)}${old.full ? "" : "(오늘, 진행 중)"} 그전 글 ${old.posts}편이 ${nfk(old.views)}회` : "통계가 쌓이면 보여요"}. ${G.old_ok}회 이상이면 계속, ${G.old_bad}회 밑이면 발행량을 줄이고 원인을 봐요.</p></div>
+        <div><small>${cur ? mon(cur.month) + " " : ""}네이버 하루 평균</small><b>${cur && cur.avg != null ? nfk(cur.avg) : "–"}<i>회</i></b>${cur && cur.avg != null ? `<span class="bl-gl-pill ${cur.avg >= cur.goal_views ? "ok" : "mid"}">${cur.avg >= cur.goal_views ? "목표 넘음" : `목표 ${nfk(cur.goal_views)}회`}</span>` : ""}
+          <p>${cur && cur.days ? `${cur.days}일치 · 모두 ${nfk(cur.views)}회` : "아직 이번 달 기록이 없어요"}. 어림 수익은 조회 × ${G.rate}원(애드포스트 + 제휴 기본 시나리오)이에요.</p></div>
+      </div></section>`;
+    const rev = sm.rev || {};
+    const inputs = `<section class="bl-card"><h2>수익원별 실적 적기</h2>
+      <div class="bl-gl-mpick"><label for="blGoalM">달</label><select id="blGoalM" class="bl-in" data-gm>${(open.length ? open : [M[0]]).map((x) => `<option value="${x.month}" ${x.month === sel ? "selected" : ""}>${x.month.slice(0, 4)}년 ${mon(x.month)}</option>`).join("")}</select></div>
+      <ul class="bl-gl-src">${G.sources.map((s) => `<li><div><b>${esc(s.name)}</b><small>${esc(s.how)} · 6월 목표 ${won(s.goal)}</small></div>
+        <label class="bl-gl-in"><input class="bl-in" inputmode="numeric" data-grev="${s.key}" value="${rev[s.key] != null ? nfk(rev[s.key]) : ""}" placeholder="0" aria-label="${esc(s.name)} ${mon(sel)} 수익(원)"><span>원</span></label></li>`).join("")}</ul>
+      <button type="button" class="bl-btn main wide" data-gsave>${mon(sel)} 실적 저장</button>
+      <p class="bl-sub">애드포스트·애드센스·쇼핑커넥트·쿠팡·크몽 화면에서 본 그 달 금액을 적어 주세요. 앱이 수익을 읽어 오는 길은 없어서, 적지 않은 달은 어림으로 채우지 않고 비워 둬요.</p></section>`;
+    const stages = G.stages.map((st, i) => `<section class="bl-card bl-gl-stage ${st.now ? "now" : st.past ? "past" : ""}"><details data-det="gl-${st.key}" ${(B.det["gl-" + st.key] ?? st.now) ? "open" : ""}>
+      <summary><span class="bl-gl-sn">${st.done === st.items.length ? "✓" : i}</span><span class="bl-gl-st"><b>${esc(st.name)}${st.now ? "<em>지금</em>" : ""}</b><small>${mon(st.from)}${st.to !== st.from ? `~${mon(st.to)}` : ""} · ${esc(st.aim)}</small></span>
+        <span class="bl-gl-cnt">${st.done}/${st.items.length}</span></summary>
+      <i class="bl-gl-prog" style="--w:${pct(st.done, st.items.length)}%"></i>
+      <ul class="bl-checks">${st.items.map((x) => `<li><label><input type="checkbox" data-gcheck="${x.key}" ${x.done ? "checked" : ""} ${x.auto ? "disabled" : ""}><span>${esc(x.text)}${x.auto ? "<small>앱이 숫자를 보고 체크</small>" : ""}</span></label></li>`).join("")}</ul></details></section>`).join("");
+    return `${hero}${ladder}${sig}<h2 class="bl-gl-h">단계별 체크리스트</h2>${stages}${inputs}
+      <p class="bl-sub bl-gl-foot">구성: 네이버 30만 + 블로그스팟 25만 + 리뷰·비교 글 20만 + 크몽 25만 = 월 100만 원. 매달 말 실적을 적고, 뒤처진 수익원에 다음 달 시간을 몰아주세요.</p>`;
   }
 
   // ---------- 가이드 ----------
@@ -843,6 +894,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (full) B.picks = null;
     if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);
     if (B.sub === "stats") B.st = await GET("/api/blog/stats");
+    if (B.sub === "stats" && B.stab === "goal") B.goal = await GET("/api/blog/goal");
     if (B.sub === "log") B.lg = await logGet();
     await draw();
   }
@@ -924,7 +976,14 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       B.nimg = {};
       return void await act(() => api("POST", `/api/blog/post/${B.post.id}/own_photos`, { keep }), "사진을 확정했어요").catch(() => {});
     }
-    if ((b = t("[data-stab]"))) { B.stab = b.dataset.stab; return draw(); }
+    if ((b = t("[data-stab]"))) { B.stab = b.dataset.stab; if (B.stab === "goal") { await draw(); B.goal = await GET("/api/blog/goal"); } return draw(); }
+    if ((b = t("[data-gsave]"))) {
+      const sel = $("#blGoalM").value, rev = {};
+      for (const el of document.querySelectorAll("[data-grev]")) rev[el.dataset.grev] = el.value.replace(/[^0-9]/g, "");
+      const r = await run(() => api("PUT", "/api/blog/goal/rev", { month: sel, rev }), "실적을 저장했어요").catch(() => null);
+      if (r) B.goal = r;
+      return draw();
+    }
     if ((b = t("[data-stp]"))) { B.stp = Number(b.dataset.stp); return draw(); }
     if ((b = t("[data-stsort]"))) { B.stsort = b.dataset.stsort; return draw(); }
     if ((b = t("[data-stpull]"))) {
@@ -1066,6 +1125,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (x.dataset.pick) { const id = Number(x.dataset.pick); x.checked ? B.picks.add(id) : B.picks.delete(id); const btn = $("[data-articles]"); if (btn) btn.textContent = `고른 ${B.picks.size}개 지금 글 요청 만들기`; return; }
     if (x.dataset.check) { B.v.checks = await run(() => api("PUT", "/api/blog/check", { key: x.dataset.check, done: x.checked })); return draw(); }
     if (x.dataset.cfg) { await act(() => api("PUT", "/api/blog/config", { [x.dataset.cfg]: x.checked }), x.checked ? "켰어요" : "껐어요").catch(() => {}); return; }
+    if (x.dataset.gcheck) { const r = await run(() => api("PUT", "/api/blog/goal/check", { key: x.dataset.gcheck, done: x.checked })).catch(() => null); if (r) B.goal = r; return draw(); }
+    if (x.hasAttribute("data-gm")) { B.gm = x.value; return draw(); }
     if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
   }
   async function onSubmit(e) {

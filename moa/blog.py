@@ -34,6 +34,7 @@ from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
 from .blog_log import Log
+from .blog_goal import Goal
 from .blog_stats import Stats
 from .blog_supply import Supply
 from .egolite import DOWNLOAD as EGO_DOWNLOAD, EgoLite
@@ -363,6 +364,7 @@ class Blog:
         _BC.MASCOT_EXTRA = os.path.join(data_dir or ".", "mascot")      # 나중에 받은 갈래별 캐릭터(v6.60)
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
+        self.goal = Goal(self)                    # 월 100만 원 로드맵(v7.20)
         self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
         self.supply = Supply(self)                # 글감 지키기: 모자라면 다시 모으고 기준을 단계적으로 낮춘다(v6.36)
         self._ego_checking = False

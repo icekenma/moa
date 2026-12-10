@@ -1816,6 +1816,18 @@ def create_app(rt, updater=None):
     def blog_stats():
         return _blog(rt.blog.stats.view)
 
+    @app.get("/api/blog/goal")
+    def blog_goal():
+        return _blog(rt.blog.goal.view)
+
+    @app.put("/api/blog/goal/check")
+    def blog_goal_check():
+        return _blog(rt.blog.goal.check, body().get("key"), body().get("done"))
+
+    @app.put("/api/blog/goal/rev")
+    def blog_goal_rev():
+        return _blog(rt.blog.goal.set_rev, body().get("month"), body().get("rev"))
+
     @app.post("/api/blog/stats/pull")
     def blog_stats_pull():
         return _blog(rt.blog.stats_pull_bg)

@@ -638,7 +638,9 @@ class EgoLite:
     const ok = await vis('button', '^(확인|등록|완료)$');
     if (ok) { await page.mouse.click(ok.x, ok.y, { label: 'confirm place' }); }
     for (let i = 0; i < 16; i++) { await page.waitForTimeout(400); if ((await nPlace()) > n0) { out.place_log.push(pl.name + ': ok (' + hit.text + ')'); return true; } }
-    out.place_log.push(pl.name + ': not inserted'); await closePlace(); return false; };
+    const seen = await page.evaluate(() => [...document.querySelectorAll('button, a[role="button"]')].filter((x) => x.offsetParent && !x.closest('.se-main-container'))
+      .map((x) => ((x.innerText || x.getAttribute('aria-label') || '').trim() + '@' + (x.className || '').toString().slice(0, 30))).filter((t) => t.length > 1).slice(-14).join(' | ') + ' || comps=' + [...document.querySelectorAll('.se-main-container .se-component')].map((c) => (c.className || '').toString().replace(/se-component|se-l-default|se-section/g, '').trim().slice(0, 25)).slice(-6).join(','));
+    out.place_log.push(pl.name + ': not inserted (row=' + !!hit.row + ' w=' + hit.w + '; ' + seen.slice(0, 600) + ')'); await closePlace(); return false; };
   if (D.blocks && D.blocks.length) {
     let first = true;
     for (const b of D.blocks) {

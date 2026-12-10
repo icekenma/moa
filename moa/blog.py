@@ -1513,7 +1513,7 @@ class Blog:
                     self.notify(f"네이버에 올렸어요: {nv['title']}", "블로그 · 네이버 발행", key=f"blog:nvpub:{pid}", link=f"#blog/post?id={pid}")
                     return
                 if r.get("places_want"):                 # 가게 위치(지도 장소) 결과는 기록에 남긴다
-                    self.db.log("system", "info", f"네이버 지도 장소 #{pid}: {r.get('places', 0)}/{r['places_want']}곳 붙임 · " + "; ".join(r.get("place_log") or [])[:400], _iso())
+                    self.db.log("system", "info", f"네이버 지도 장소 #{pid}: {r.get('places', 0)}/{r['places_want']}곳 붙임 · " + "; ".join(r.get("place_log") or [])[:2400], _iso())
                 if r.get("style"):
                     self.db.set_setting("blog_nv_style", r["style"])       # 형광펜·글꼴이 편집기에 남았는지 본 마지막 결과
                 msg = {"dry": f"발행 직전까지 확인했어요: 카테고리 {cname}({'맞음' if str(r.get('cat')) == str(no) else '안 맞음'}) · 전체공개 {'예' if r.get('public') else '아니오'} · 태그 {r.get('tags', 0)}개 · 그림 {r.get('imgs', 0)}장. 올리지는 않았어요",

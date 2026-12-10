@@ -65,6 +65,14 @@ class Off(Exception):
     """팀을 부르지 못한 사정(업무 중지·키 없음·한도·연결 오류)."""
 
 
+class Manual(Exception):
+    """사장이 직접 대화창에서 받아 올 질의문(v7.09). 조사팀 대신 사장이 붙여 넣는 길에서만 생긴다."""
+
+    def __init__(self, prompt, what):
+        super().__init__(what)
+        self.prompt, self.what = prompt, what
+
+
 def _hm(iso):
     return (iso or "")[11:16]
 
@@ -456,6 +464,21 @@ class Team:
                                  "블로그(팀) · 경비", key=f"team:cost:{m}:{w}", link="#team/cost")
 
     def _llm(self, team, system, user, what, post=None):
+        man = getattr(self, "_man", None)
+        if man and man["team"] == team and man["tid"] == __import__("threading").get_ident():      # 사장이 대화창에서 받아 오는 길(v7.09): 부르지 않는다
+            if man["text"] is None or man["used"]:
+                raise Manual(f"[우석World 블로그(팀) · {TEAMS[team]['name']} 대신 묻기 — {what}]\n\n{system}\n\n{user}\n\n"
+                             "답은 위 '답 형식'의 JSON 한 덩어리로만 주세요(설명 글 없이).", what)
+            man["used"] = True
+            try:
+                data = extract_json(man["text"])
+                if not isinstance(data, dict):
+                    raise ValueError("JSON 객체가 아니에요")
+            except Exception as e:
+                raise ValueError(f"붙여 넣은 답을 읽지 못했어요({str(e)[:80]}). 대화창 답을 통째로 다시 붙여 넣어 주세요")
+            self.log(team, "work", f"{what} — 사장이 대화창에서 받아 옴", post=post,
+                     detail={"manual": 1, "req": user[:6000], "resp": str(man["text"])[:6000], "assumed": "사장이 직접 받아 온 답이라 경비 없음"})
+            return data
         with self._lock:                            # 확인 → 호출 → 기록을 한 덩어리로(동시에 두 호출이 한도를 같이 통과하지 못하게)
             why = self.ready(team)
             if why:
@@ -513,7 +536,7 @@ class Team:
                         "model": c[k.lower() + "_model"], "p_in": c[k.lower() + "_in"], "p_out": c[k.lower() + "_out"]}
         for r in rows:
             det = json.loads(r["detail"] or "{}")
-            if "req" not in det:                     # 팀을 실제로 부른 기록만(보낸 요청이 남아 있는 줄)
+            if "req" not in det or det.get("manual"):      # 팀을 실제로 부른 기록만(보낸 요청이 남아 있는 줄, 사장이 받아 온 답은 빼고)
                 continue
             t = teams[r["team"]]
             t["month"] += r["cost"]
@@ -1232,10 +1255,11 @@ class Team:
             return {"open": False, "asks": []}
         now = _iso()
         lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}       # 아직 쓰는 중인 글감(다른 확인이 받아 감)
+        mine = {k for k, v in dict(self.db.get_setting("team_hand") or {}).items() if v > now}          # 사장이 직접 쓰는 글감(v7.09)
         fixes = self.db.q("""SELECT a.id, a.prompt, p.title FROM bl_asks a JOIN bl_posts p ON p.id=a.ref
                              WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' AND p.status='pending' ORDER BY a.id LIMIT 20""")      # 검수팀이 되돌린 글 고쳐 쓰기가 새 글보다 먼저(v6.85)
         news = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 20")
-        rows = [r for r in fixes + news if str(r["id"]) not in lease][:self.DESK_MAX]
+        rows = [r for r in fixes + news if str(r["id"]) not in lease and str(r["id"]) not in mine][:self.DESK_MAX]
         for r in rows:
             lease[str(r["id"])] = _iso(_now() + timedelta(minutes=self.LEASE_MIN))
         self.db.set_setting("team_lease", lease)
@@ -1572,6 +1596,84 @@ class Team:
         self.db.set_setting("team_done", d)
         return True
 
+    # ---------- 내가 직접(v7.09, 2026-12-10 사용자: "제미나이가 연결이 안 되거나 클로드 예약 시간을 기다려야 할 때 불편해. 기존 블로그처럼
+    # 내가 직접 대화창에 묻고 붙여 넣을 수 있게") — 앱은 질의문을 보여 주고, 사장이 대화창에서 받은 답을 붙여 넣으면 팀이 받은 것처럼 이어 간다.
+    HAND_MIN = 60           # 사장이 '직접 쓰기'로 가져간 글감은 이만큼 작성팀 예약 작업에 내주지 않는다
+
+    def _hand_asks(self):
+        """작성팀 몫으로 열려 있는 글 요청(고쳐 쓰기 먼저). 사장이 직접 쓰는 중인 것 표시."""
+        now, mine = _iso(), {k: v for k, v in dict(self.db.get_setting("team_hand") or {}).items() if v > _iso()}
+        lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}
+        fixes = self.db.q("""SELECT a.id, a.kind, a.prompt, p.title FROM bl_asks a JOIN bl_posts p ON p.id=a.ref
+                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' AND p.status='pending' ORDER BY a.id LIMIT 10""")
+        news = self.db.q("SELECT a.id, a.kind, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 10")
+        return [{"id": r["id"], "title": r["title"], "kind": "고쳐 쓰기" if r["kind"] != "article" else "새 글", "prompt": r["prompt"],
+                 "mine": str(r["id"]) in mine, "busy": str(r["id"]) in lease and str(r["id"]) not in mine} for r in fixes + news]
+
+    def hand(self):
+        """'내가 직접' 화면: 작성팀 몫 글 요청들과 조사팀 상태."""
+        if not self.cfg()["open"]:
+            raise ValueError("업무가 멈춰 있어요. 총무에서 업무를 시작해 주세요")
+        left = self._quota() - self._today_works()
+        return {"asks": self._hand_asks(), "c_why": self.ready("C"), "c_left": max(0, left), "c_more": self._extra() < self.EXTRA_MAX,
+                "chat": str(self.blog.cfg().get("chat_url") or "") or "https://claude.ai/new", "a_next": self._when(self._a_next())}
+
+    def hand_take(self, aid):
+        """사장이 작성팀 글 요청을 직접 쓰겠다고 가져감: HAND_MIN분 동안 예약 작업에 내주지 않는다."""
+        a = next((x for x in self._hand_asks() if x["id"] == int(aid)), None)
+        if not a:
+            raise ValueError("이미 처리됐거나 없는 요청이에요")
+        d = {k: v for k, v in dict(self.db.get_setting("team_hand") or {}).items() if v > _iso()}
+        d[str(a["id"])] = _iso(_now() + timedelta(minutes=self.HAND_MIN))
+        self.db.set_setting("team_hand", d)
+        self.log("S", "admin", f"사장이 직접 쓰기로 가져감: 「{a['title']}」({a['kind']})")
+        return {"id": a["id"], "prompt": a["prompt"]}
+
+    def hand_answer(self, aid, text):
+        """사장이 대화창에서 받은 글 답을 넣는다(기존 블로그의 답 넣기와 같은 길). 넣은 뒤 원고를 따라간다."""
+        a = next((x for x in self._hand_asks() if x["id"] == int(aid)), None)
+        if not a:
+            raise ValueError("이미 처리됐거나 없는 요청이에요(작성팀이 먼저 썼을 수 있어요)")
+        r = self.blog.answer(a["id"], str(text or ""))
+        d = dict(self.db.get_setting("team_hand") or {})
+        d.pop(str(a["id"]), None)
+        self.db.set_setting("team_hand", d)
+        self.log("S", "work", f"사장이 대화창에서 받은 글을 넣음: 「{a['title']}」")
+        self.track()
+        return dict(self.hand(), done=r)
+
+    def hand_c(self, text=None):
+        """조사팀 대신 묻기: text 가 없으면 질의문을, 있으면 그 답으로 글감을 고른다. 오늘 몫이 찼으면 질의문을 받을 때 한 편 더 맡긴다.
+        고르는 동안 1분 순환의 조사는 30분 쉰다(겹치지 않게). 경비는 들지 않는다."""
+        import threading
+        if not self.cfg()["open"]:
+            raise ValueError("업무가 멈춰 있어요. 총무에서 업무를 시작해 주세요")
+        if not self._busy.acquire(blocking=False):
+            raise ValueError("조사팀·검수팀이 일하는 중이에요. 1~2분 뒤에 다시 해 주세요")
+        before = self._today_works()
+        self._man = {"team": "C", "text": text, "used": False, "tid": threading.get_ident()}
+        try:
+            if text is None and self._quota() - before <= 0:
+                self.more()
+            for k in ("food", "stock"):
+                self.db.set_setting(f"team_{k}_wait", "")
+            self._res_at = time.time()
+            try:
+                self.research()
+            except Manual as m:
+                got = self._today_works() - before
+                return {"prompt": m.prompt, "what": m.what, "picked": got,
+                        "msg": (f"받은 답으로 {got}편을 맡겼어요. " if got else "") + ("한 번 더 물어야 해요. 아래 질의문을 대화창에 붙여 넣어 주세요" if text is not None else "")}
+            if text is not None and not self._man["used"]:
+                raise ValueError("지금은 조사팀에 물을 일이 없어요(오늘 몫이 찼거나 고를 글감이 없음)")
+            got = self._today_works() - before
+            if text is None:
+                return {"prompt": None, "picked": got, "msg": "지금은 물을 것이 없어요(고를 글감이 없거나 오늘 몫이 찼어요)"}
+            return dict(self.hand(), picked=got, prompt=None, msg=f"받은 답으로 글감 {got}편을 작성팀에 맡겼어요" if got else "받은 답에서 맡길 글감을 찾지 못했어요(이미 다룬 주제이거나 형식이 달라요)")
+        finally:
+            self._man = None
+            self._busy.release()
+
     # ---------- 지금 실행(v7.06, 2026-12-10 사용자: "담당별로 내가 지시하는 즉시 실행 버튼") ----------
     def _run_btn(self, k, today, b_why, c_why, rv_n):
         """자리 카드의 버튼: {"label", "can", "why"}. 읽기만 한다."""
@@ -1714,6 +1816,7 @@ class Team:
             off = {"state": "업무 중지", "now": "업무가 멈춰 있어요", "next": "총무에서 업무를 시작하면 일합니다", "at": ""}
             return {"today": today, "writer": writer, "teams": {k: dict(off) for k in TEAMS}, "works": [], "head": "업무가 멈춰 있어요", "sub": "총무에서 '업무 시작'을 누르면 세 팀이 일을 시작합니다."}
         lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > _iso()}
+        hand = {k for k, v in dict(self.db.get_setting("team_hand") or {}).items() if v > _iso()}
         etas = {}
         try:
             etas = self.blog.etas()
@@ -1726,7 +1829,9 @@ class Team:
             if w["stage"] in ("draft", "rewrite"):
                 a = self.db.one("SELECT id FROM bl_asks WHERE id=? AND status='open'", (w["ask_id"],)) if w["stage"] == "draft" else (self._open_ask(w["post_id"]) if w["post_id"] else None)
                 word = "초안" if w["stage"] == "draft" else "고쳐 쓰기"
-                if a and str(a["id"]) in lease:
+                if a and str(a["id"]) in hand:
+                    r.update(next=f"사장이 직접 {word}를 쓰는 중(대화창)", at="직접", tone="on")
+                elif a and str(a["id"]) in lease:
                     got = datetime.fromisoformat(lease[str(a["id"])]) - timedelta(minutes=self.LEASE_MIN)
                     r.update(next=f"작성팀이 {word} 쓰는 중({got:%H:%M}에 받아 감)", at="쓰는 중", tone="on")
                 else:

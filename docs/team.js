@@ -46,7 +46,7 @@
   // ---------- 사무실 ----------
   const downCard = (k, dn) => `<section class="tm-card tm-down"><div class="tm-row"><b>${seal(k)} ${NAME[k]}이 일을 못 하고 있어요</b>${pill(hm(dn.at) + "부터", "bad")}</div>
       <p class="tm-sub"><b>${esc(dn.why)}</b><br>${esc(dn.fix)}</p>
-      <div class="tm-btns">${dn.link ? `<a class="tm-btn" href="${esc(dn.link)}"${dn.link[0] === "#" ? "" : ' target="_blank" rel="noopener"'}>${dn.link[0] === "#" ? "확인하러 가기" : "충전하러 가기"}</a>` : ""}<button type="button" class="tm-btn main" data-act="retry" data-k="${k}">다시 연결</button></div>
+      <div class="tm-btns">${dn.link ? `<a class="tm-btn" href="${esc(dn.link)}"${dn.link[0] === "#" ? "" : ' target="_blank" rel="noopener"'}>${dn.link[0] === "#" ? "확인하러 가기" : "충전하러 가기"}</a>` : ""}<button type="button" class="tm-btn main" data-act="retry" data-k="${k}">다시 연결</button>${k === "C" ? `<button type="button" class="tm-btn" data-act="hand" data-k="C">내가 직접 묻기</button>` : ""}</div>
       <p class="tm-meta">그동안 다른 팀은 계속 일합니다. 연결되지 않아도 30분마다 스스로 다시 해 봅니다.</p></section>`;
 
   function office(v) {
@@ -56,7 +56,7 @@
     const tone = (t) => ({ on: "lime", bad: "bad", boss: "k-B" })[t] || "";
     const desk = (d) => { const p = d.plan; return `<div class="tm-card tm-desk">${seal(d.team, 1)}<div><div class="tm-row"><b>${NAME[d.team]} <i>${esc(v.teams[d.team].boss)}</i></b>${pill(d.state, p ? (p.tone === "on" ? "k-" + d.team : tone(p.tone)) : d.busy ? "k-" + d.team : "")}</div>
       ${p ? `<div class="tm-nx"><span>지금</span><b>${esc(p.now)}</b></div><div class="tm-nx"><span>다음</span><b>${esc(p.next)}${p.at ? ` <em>${esc(p.at)}</em>` : ""}</b></div>
-        ${p.run ? `<div class="tm-run"><button type="button" class="tm-btn${p.run.can ? (d.team === "A" ? "" : " main") : " off"}" data-act="run" data-k="${d.team}"${p.run.can ? "" : " disabled"}>${esc(p.run.label)}</button>${p.run.why ? `<span class="tm-meta">${esc(p.run.why)}</span>` : ""}</div>` : ""}`
+        ${p.run ? `<div class="tm-run"><button type="button" class="tm-btn${p.run.can ? (d.team === "A" ? "" : " main") : " off"}" data-act="run" data-k="${d.team}"${p.run.can ? "" : " disabled"}>${esc(p.run.label)}</button>${d.team !== "B" ? `<button type="button" class="tm-btn" data-act="hand" data-k="${d.team}">내가 직접</button>` : ""}${p.run.why ? `<span class="tm-meta">${esc(p.run.why)}</span>` : ""}</div>` : ""}`
         : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || "")}</span>`}
       <span class="tm-meta">${d.n ? `오늘 ${d.n}건 · 마지막 ${d.last}${d.last_what ? ` ${esc(d.last_what)}` : ""}` : "오늘 한 일이 아직 없어요"} · <a href="#team/log" data-logteam="${d.team}">업무일지</a></span></div></div>`; };
     const nowCard = () => `<section class="tm-card tm-now">${h2("지금 상황", `${hm(v.now)} 기준`)}
@@ -378,6 +378,79 @@
     if (keepForm) window.scrollTo(0, y);
   }
   const post = async (act, body, msg) => { const r = await api("POST", `/api/team/${act}`, body); if (msg) toast(msg); await draw(); return r; };
+  // ---------- 내가 직접(v7.09): 조사팀이 연결이 안 되거나 작성팀 예약 시간을 기다리기 싫을 때, 대화창에 직접 묻고 답을 붙여 넣는다 ----------
+  const H = { k: "C", v: null, q: null, msg: "" };
+  async function copyPlain(text, ok) {
+    try { await navigator.clipboard.writeText(text); toast(ok); return true; } catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;opacity:0;top:0";
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+      let done = false;
+      try { done = document.execCommand("copy"); } catch (x) { /* 안 되는 브라우저 */ }
+      ta.remove(); toast(done ? ok : "복사하지 못했어요. 글을 길게 눌러 복사해 주세요", !done); return done;
+    }
+  }
+  const handStep = (n, title, body) => `<div class="tm-hs"><b><i>${n}</i>${esc(title)}</b>${body}</div>`;
+  function handHtml() {
+    const v = H.v, chat = `<a class="tm-btn" href="${esc(v.chat)}" target="_blank" rel="noopener">대화창 열기</a>`;
+    if (H.k === "C") {
+      const q = H.q;
+      return `<div class="tm-help tm-hand"><p>조사팀(제미나이) 대신 대화창에 직접 묻고, 받은 답을 붙여 넣으면 조사팀이 고른 것처럼 작성팀에 맡깁니다. 경비는 들지 않습니다.${v.c_why ? ` 지금 조사팀: <b>${esc(v.c_why)}</b>` : ""}</p>
+        ${H.msg ? `<p class="tm-hmsg">${esc(H.msg)}</p>` : ""}
+        ${handStep(1, "질의문 받기", q ? `<textarea class="tm-hq" readonly rows="5">${esc(q.prompt)}</textarea><div class="tm-btns"><button type="button" class="tm-btn main" data-h="copyc">질의문 복사</button>${chat}</div>`
+          : `<p class="tm-meta">오늘 남은 몫 ${v.c_left}편${v.c_left ? "" : v.c_more ? " — 받으면 오늘 한 편을 더 맡깁니다" : " — 오늘은 더 맡길 수 없어요"}</p><div class="tm-btns"><button type="button" class="tm-btn main" data-h="askc"${!v.c_left && !v.c_more ? " disabled" : ""}>질의문 받기</button></div>`)}
+        ${q ? handStep(2, "받은 답 붙여 넣기", `<textarea class="tm-in tm-ha" id="tmHandC" rows="5" placeholder="대화창 답을 통째로 붙여 넣어도 돼요"></textarea><div class="tm-btns"><button type="button" class="tm-btn main" data-h="ansc">답 넣기</button></div>`) : ""}</div>`;
+    }
+    const asks = v.asks;
+    return `<div class="tm-help tm-hand"><p>작성팀 예약 확인(다음 ${esc(v.a_next)})을 기다리지 않고, 요청문을 대화창에 붙여 넣어 받은 글을 직접 넣습니다. 복사한 요청은 1시간 동안 작성팀에 넘기지 않습니다. 삽화는 작성팀이 다음 확인 때 만듭니다.</p>
+      ${H.msg ? `<p class="tm-hmsg">${esc(H.msg)}</p>` : ""}
+      ${asks.length ? asks.map((a) => `<section class="tm-ha-card"><div class="tm-row"><b>${esc(a.title || "제목 없음")}</b><span class="tm-pill dk">${esc(a.kind)}</span></div>
+        ${a.busy ? `<p class="tm-meta">작성팀이 지금 쓰고 있어요. 직접 쓰면 먼저 넣은 쪽이 들어갑니다.</p>` : a.mine ? `<p class="tm-meta">내가 쓰는 중</p>` : ""}
+        <div class="tm-btns"><button type="button" class="tm-btn main" data-h="copya" data-id="${a.id}">요청문 복사</button>${chat}</div>
+        <textarea class="tm-in tm-ha" id="tmHandA${a.id}" rows="3" placeholder="받은 답을 통째로 붙여 넣기"></textarea>
+        <div class="tm-btns"><button type="button" class="tm-btn" data-h="ansa" data-id="${a.id}">답 넣기</button></div></section>`).join("")
+        : `<p class="tm-meta">지금 작성팀 몫으로 열린 글 요청이 없어요. 조사팀이 글감을 맡기면 여기에 나옵니다.</p>`}</div>`;
+  }
+  const handDraw = () => openSheet(H.k === "C" ? "조사팀 대신 내가 묻기" : "작성팀 대신 내가 쓰기", handHtml(), (body) => { body.onclick = (e) => { Promise.resolve(handClick(e)).catch((err) => { if (!err.shown) toast(err.message, true); }); }; });
+  async function handOpen(k) {
+    H.k = k; H.q = null; H.msg = "";
+    H.v = await api("POST", "/api/team/hand", {});
+    handDraw();
+  }
+  async function handClick(e) {
+    const b = e.target.closest("[data-h]");
+    if (!b) return;
+    const h = b.dataset.h, id = Number(b.dataset.id);
+    if (h === "copyc") return copyPlain(H.q.prompt, "질의문을 복사했어요. 대화창에 붙여 넣어 주세요");
+    if (h === "copya") {
+      const a = H.v.asks.find((x) => x.id === id);
+      await copyPlain(a.prompt, "요청문을 복사했어요. 대화창에 붙여 넣어 주세요");
+      await api("POST", "/api/team/hand_take", { ask: id }); a.mine = true; return;
+    }
+    b.disabled = true;
+    try {
+      if (h === "askc") {
+        b.textContent = "만드는 중";
+        const r = await api("POST", "/api/team/hand_c", {});
+        H.q = r.prompt ? r : null; H.msg = r.prompt ? "" : r.msg;
+      } else if (h === "ansc") {
+        const t = $("#tmHandC").value.trim();
+        if (t.length < 5) { toast("받은 답을 붙여 넣어 주세요", true); return; }
+        b.textContent = "넣는 중";
+        const r = await api("POST", "/api/team/hand_c", { text: t });
+        H.q = r.prompt ? r : null; H.msg = r.msg || "";
+        if (r.asks) H.v = r;
+        toast(r.msg || "넣었어요");
+      } else if (h === "ansa") {
+        const t = $("#tmHandA" + id).value.trim();
+        if (t.length < 20) { toast("받은 답을 붙여 넣어 주세요", true); return; }
+        b.textContent = "넣는 중";
+        H.v = await api("POST", "/api/team/hand_answer", { ask: id, text: t });
+        H.msg = "넣었어요. 검수팀이 1~3분 안에 봅니다"; toast(H.msg);
+      }
+      handDraw(); draw();
+    } finally { if (b.isConnected) b.disabled = false; }
+  }
   async function onClick(e) {
     const j = e.target.closest("[data-logteam],[data-logfail],[data-logday]");
     if (j) { T.log = { day: j.dataset.logday || "", team: j.dataset.logteam || "", fail: j.dataset.logfail ? 1 : 0, q: "" }; return; }
@@ -407,6 +480,7 @@
       } else if (d.act === "rate") { const i = $("#tmRate" + d.k); await post("rate", { team: d.k, good: d.good === "1", text: i ? i.value : "" }, "평가를 남겼어요");
       } else if (d.act === "note") { await post("note_set", { id: Number(d.id), pin: d.pin == null ? null : d.pin === "1", off: d.off == null ? null : d.off === "1" });
       } else if (d.act === "more") { if (confirm("오늘 글 한 편을 더 맡길까요? 조사팀이 글감을 하나 더 고릅니다.")) await post("more", {}, "한 편 더 맡겼어요. 조사팀이 곧 고릅니다");
+      } else if (d.act === "hand") { await handOpen(d.k);
       } else if (d.act === "run") {           // 지금 실행(v7.06): 함께 줄 지시를 적을 수 있다(작성팀은 지시가 꼭 있어야 함)
         const txt = prompt(d.k === "A" ? "작성팀에 남길 지시를 적어 주세요. 다음 확인 때 읽고 합니다." : `${NAME[d.k]}이 지금 바로 일합니다. 함께 줄 지시가 있으면 적어 주세요(비워 두어도 됩니다).`, "");
         if (txt === null) return;

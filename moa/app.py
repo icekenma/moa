@@ -2026,7 +2026,9 @@ def create_app(rt, updater=None):
               "note": lambda: t.note_add("S", b.get("text"), "사장이 직접 적음"), "note_set": lambda: t.note_set(b.get("id"), b.get("pin"), b.get("off")),
               "trail": lambda: t.trail(b.get("id")), "reply": lambda: t.reply(b.get("text"), b.get("msg"), b.get("meet")),
               "meet": lambda: {"id": t.meeting("adhoc", b.get("topic"))}, "more": t.more, "retry": lambda: t.retry(b.get("team")),
-              "run": lambda: t.run(b.get("team"), b.get("text"))}.get(act)
+              "run": lambda: t.run(b.get("team"), b.get("text")),
+              "hand": t.hand, "hand_take": lambda: t.hand_take(b.get("ask")), "hand_answer": lambda: t.hand_answer(b.get("ask"), b.get("text")),
+              "hand_c": lambda: t.hand_c(b.get("text"))}.get(act)
         if not fn:
             return jsonify({"error": "없는 동작이에요"}), 404
         return _blog(fn)

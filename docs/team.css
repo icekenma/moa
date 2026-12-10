@@ -134,3 +134,8 @@ html[data-sec="team"] .tabbar .tab{position:relative}
 .tm-nx em{font-style:normal;font-weight:800;color:var(--tm-a);white-space:nowrap}
 .tm-sch.bad{border:2px solid var(--tm-red)}.tm-nxl{color:var(--tm-a)}
 .tm-run{display:flex;align-items:center;gap:10px;margin-top:4px}.tm-run>.tm-btn{flex:none;min-height:40px;padding:0 16px;font-size:14px}.tm-run>.tm-meta{flex:1;min-width:0;line-height:1.4}
+.tm-hand{gap:12px}.tm-hs{display:flex;flex-direction:column;gap:8px}.tm-hs>b{display:flex;align-items:center;gap:8px;font-size:15px}
+.tm-hs>b>i{font-style:normal;width:24px;height:24px;border-radius:50%;background:var(--tm-deep);color:#EAF2EF;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+.tm-hq,.tm-ha{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:13px/1.5 inherit;resize:vertical;background:#F6F8F7}
+.tm-ha{background:#fff;font-size:14px}.tm-hmsg{background:#E8F4EF;border-radius:10px;padding:10px 12px;font-weight:700;color:#0F5A4C}
+.tm-ha-card{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:14px;padding:12px}

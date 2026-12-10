@@ -1177,6 +1177,41 @@ def test_calc_lines_become_card_and_text_breathes(env, tmp_path):
     blocks = R.naver_blocks({"intro": ["a"], "sections": [{"heading": "공제율", "lines": lines}]}, "")      # 카드를 못 그리면 글 그대로
     assert "148만 5,000원" in "".join(b.get("html", "") for b in blocks)
 
+def test_hand_mode_boss_asks_chat_and_pastes(env):
+    """v7.09(사용자: "제미나이가 연결이 안 되거나 클로드 예약 시간을 기다려야 할 때 불편해. 기존 블로그처럼 내가 직접 대화창에 묻고 붙여 넣게"):
+    조사팀 질의문을 받아 대화창 답을 넣으면 조사팀이 고른 것처럼 맡기고(경비 없음, 조사팀이 끊겨 있어도), 작성팀 글 요청은 가져가 직접 쓴다."""
+    rt, _ = env
+    t = ready(rt)
+    t.save_cfg({"daily": 1})
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    def down(*a):
+        raise RuntimeError("부르면 안 됨")
+    t.call["C"] = down
+    t._wait["C"] = time.time() + 3600                                                # 조사팀이 쉬는 중이어도
+    q = t.hand_c()
+    assert q["prompt"] and "조사팀 대신 묻기" in q["prompt"] and "답 형식" in q["prompt"] and t._today_works() == 0
+    with pytest.raises(ValueError, match="읽지 못했어요"):
+        t.hand_c("이건 JSON 이 아님")
+    ans = json.dumps({"say": "골랐습니다", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]}, ensure_ascii=False)
+    r = t.hand_c("대화창 답입니다\n```json\n" + ans + "\n```")
+    assert r["picked"] == 1 and t._today_works() == 1 and "1편" in r["msg"]
+    ev = rt.db.one("SELECT * FROM tm_events WHERE team='C' AND what LIKE '%사장이 대화창에서 받아 옴' ORDER BY id DESC")
+    assert ev and ev["cost"] == 0 and t.cost()["teams"]["C"]["calls_today"] == 0          # 경비 장부에 호출로 잡지 않는다
+    assert t.hand_c()["prompt"] and t._quota() == 2                                  # 몫이 찼으면 질의문을 받을 때 한 편 더
+    assert t._man is None and t._busy.acquire(blocking=False)
+    t._busy.release()
+    # 작성팀 몫: 가져가면 예약 작업에 내주지 않고, 넣으면 검수로
+    h = t.hand()
+    assert h["asks"] and h["asks"][0]["kind"] == "새 글" and h["chat"].startswith("https://")
+    aid = h["asks"][0]["id"]
+    assert t.hand_take(aid)["prompt"]
+    assert not t.desk()["asks"] and "사장이 직접" in t.plan()["works"][0]["next"]
+    a = next(x for x in rt.blog.asks(team=True) if x["id"] == aid)
+    out = t.hand_answer(aid, article_answer(a["ref"]))
+    assert not [x for x in out["asks"] if x["id"] == aid] and rt.db.one("SELECT stage FROM tm_work WHERE ask_id=?", (aid,))["stage"] == "review"
+    with pytest.raises(ValueError, match="이미 처리"):
+        t.hand_answer(aid, "x")
+
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env
     t = ready(rt)

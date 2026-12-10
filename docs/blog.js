@@ -312,6 +312,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${nvGo(p) ? `<p class="bl-sub">승인하면 아래 '네이버에 올라갈 모습' 그대로 노트북의 Ego Lite가 네이버 블로그에 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.</p>`
           : p.naver_full && p.naver_full.warn && p.naver_full.warn.length ? `<p class="bl-err">네이버판에 근거 자료에서 못 찾은 숫자가 있어요: ${esc(p.naver_full.warn.join(", "))}. 승인한 뒤 아래 '숫자 확인하고 발행'으로 올려요</p>` : ""}</section>` : ""}
       ${ownPick(p)}
+      ${shopCard(p)}
       ${editable ? nvPrev(p) : ""}
       ${pub && p.target === "local" && B.v && B.v.conn.blogger ? `<section class="bl-card"><h2>원본 블로그로 다시 보내기</h2><p class="bl-sub">테스트 저장으로 나간 글이에요. 연결한 블로그스팟에 올릴 수 있어요.</p><button type="button" class="bl-btn main" data-republish>블로그스팟에 발행</button></section>` : ""}
       ${pub ? `<section class="bl-card"><h2>다른 채널</h2>
@@ -371,6 +372,30 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <p class="bl-sub">${p.own_ok ? "체크된 사진이 글에 들어가요. 바꾸려면 다시 고르고 확정해요." : "글에 넣을 사진을 골라 주세요. <b>사람 얼굴이 보이는 사진은 체크를 풀어 주세요.</b> 확정하기 전에는 네이버에 올리지 않아요."}</p>
       <div class="bl-ownp-g">${ph.map((x) => `<label><input type="checkbox" data-ownph="${x.id}" ${x.drop ? "" : "checked"}><img alt="" data-nimg="${esc(x.name)}"><span>${esc(x.note || "메모 없음")}</span></label>`).join("")}</div>
       <div class="bl-row"><button type="button" class="bl-btn ${p.own_ok ? "" : "main"}" data-ownok>${p.own_ok ? "다시 확정" : "이 사진으로 확정"}</button></div></section>`;
+  }
+  // 가게 비교 글에 내가 찍은 가게 사진(v7.21): 가게마다 넣으면 글에서 그 가게 구역 소제목 아래에 들어간다
+  function shopCard(p) {
+    const S = p.shop;
+    if (!S || !(S.shops || []).length) return "";
+    const any = S.shops.some((x) => x.photos.length);
+    if (!S.can && !any) return "";
+    return `<section class="bl-card bl-shop"><h2>가게 사진 <small>내가 찍은 것만 · 가게마다 ${S.max}장</small></h2>
+      ${S.can ? `<label class="bl-shop-ok"><input type="checkbox" id="blShopMine" ${B.shopMine ? "checked" : ""}><span>내가 직접 찍은 사진이에요<small>남의 사진·지도 앱 캡처는 넣지 않아요. 사람 얼굴이 보이면 빼 주세요. 촬영 위치 정보는 지워서 넣어요.</small></span></label>` : ""}
+      <ul class="bl-shop-l">${S.shops.map((x) => `<li><div class="bl-shop-h"><b>${esc(x.name)}</b>${S.can && x.photos.length < S.max ? `<label class="bl-btn soft bl-shop-add">사진 넣기<input type="file" accept="image/*" multiple hidden data-shopadd="${esc(x.name)}"></label>` : ""}</div>
+        ${x.photos.length ? `<div class="bl-shop-g">${x.photos.map((f) => `<figure><img alt="${esc(x.name)} 사진" data-nimg="${esc(f)}">${S.can ? `<button type="button" class="bl-shop-x" data-shopdel="${esc(f)}" aria-label="이 사진 빼기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14, 2.6)}</button>` : ""}</figure>`).join("")}</div>`
+          : `<p class="bl-sub">아직 사진 없음</p>`}</li>`).join("")}</ul>
+      <p class="bl-sub">넣은 사진은 글에서 그 가게 소제목 바로 아래에 '가게 이름 · 직접 찍은 사진'과 함께 들어가요. 아래 '네이버에 올라갈 모습'에서 바로 확인할 수 있어요.</p></section>`;
+  }
+  async function shrink(file) {   // 휴대폰 사진을 1600px JPEG로 줄인다(올리는 시간을 줄이고, 그림판을 거치며 촬영 정보도 빠진다)
+    const url = URL.createObjectURL(file);
+    try {
+      const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+      const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.88);
+    } finally { URL.revokeObjectURL(url); }
   }
   const ownKeep = () => [...document.querySelectorAll("[data-ownph]:checked")].map((x) => Number(x.dataset.ownph));
   function nvPrev(p) {
@@ -944,6 +969,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       } catch (err) { await reload(); }
       return;
     }
+    if ((b = t("[data-shopdel]"))) {
+      return void await act(() => api("POST", `/api/blog/post/${B.post.id}/shop_photo_del`, { name: b.dataset.shopdel }), "사진을 뺐어요").catch(() => {});
+    }
     if ((b = t("[data-helper]"))) {
       const k = b.dataset.helper, on = b.getAttribute("aria-pressed") !== "true";
       b.disabled = true;
@@ -1127,6 +1155,22 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (x.dataset.cfg) { await act(() => api("PUT", "/api/blog/config", { [x.dataset.cfg]: x.checked }), x.checked ? "켰어요" : "껐어요").catch(() => {}); return; }
     if (x.dataset.gcheck) { const r = await run(() => api("PUT", "/api/blog/goal/check", { key: x.dataset.gcheck, done: x.checked })).catch(() => null); if (r) B.goal = r; return draw(); }
     if (x.hasAttribute("data-gm")) { B.gm = x.value; return draw(); }
+    if (x.id === "blShopMine") { B.shopMine = x.checked; return; }
+    if (x.dataset.shopadd && B.post) {
+      const files = [...(x.files || [])];
+      if (!files.length) return;
+      if (!B.shopMine) { toast("'내가 직접 찍은 사진이에요'를 먼저 체크해 주세요", true); x.value = ""; return; }
+      let n = 0;
+      for (const f of files) {
+        try {
+          const data = await shrink(f);
+          await api("POST", `/api/blog/post/${B.post.id}/shop_photo`, { shop: x.dataset.shopadd, data, mine: true });
+          n++;
+        } catch (err) { toast(String((err && err.message) || "사진을 넣지 못했어요"), true); break; }
+      }
+      if (n) toast(`${x.dataset.shopadd}에 사진 ${n}장을 넣었어요`);
+      return void await reload();
+    }
     if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
   }
   async function onSubmit(e) {

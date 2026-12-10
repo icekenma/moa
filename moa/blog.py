@@ -1628,6 +1628,12 @@ class Blog:
                 heads["faq"] = safe("소제목 띠", lambda: BA.heading(pre + "-hfaq.png", "자주 묻는 질문", int(pid), pick(len(heads)), acc))
             extra["heads"] = {k: v for k, v in heads.items() if v}
         extra["places"] = self.places(nv, p)
+        if is_cmp:                                # 내가 찍은 가게 사진(v7.21): 가게 구역 소제목 아래에
+            img = os.path.join(self.ego.dir, "img")
+            sp = {}
+            for x in self.shop_photos(pid):
+                sp.setdefault(x["shop"], []).append(os.path.join(img, x["file"]))
+            extra["shop_photos"] = sp
         extra["calc_card"] = lambda rows, k: safe("계산 카드", lambda: BC.calc(f"{pre}-calc-{k}.png", "계산 예시", rows))      # v7.07: '경우: 식 = 결과' 줄 묶음 → 카드
         # 한장요약(v7.15, 2026-12-10 사용자: "글 중간에 한장요약 이미지도"): 글에 이미 있는 표·계산·순서·체크리스트·주의에서 골라 인포그래픽 한 장
         from . import blog_sheet as BS
@@ -1655,6 +1661,96 @@ class Blog:
                     pls.append({"name": name.strip()[:40], "addr": val.strip()[:80]})
                     break
         return pls[:PLACE_MAX]
+
+    # ---------- 가게 비교 글에 내가 찍은 가게 사진(v7.21, 2026-12-10 사용자: "맛집 비교 글 작성 시 내가 해당 음식점 관련 사진을 첨부하면 적절한 위치에 반영") ----------
+    # 사람이 '직접 찍은 사진'이라고 확인한 것만 받는다(남의 사진·지도 앱 캡처는 넣지 않는다). 촬영 정보(위치 등)는 지우고 1600px로 줄여 둔다.
+    # 글에서는 그 가게 구역의 소제목 바로 아래(없으면 '가게 위치'에서 지도 위)에 들어가고, 아래에 '가게 이름 · 직접 찍은 사진' 한 줄.
+    SHOP_MAX = 4            # 가게마다 사진 수
+    SHOP_TOTAL = 10         # 글 하나에 넣는 가게 사진 수
+
+    def _is_cmp(self, p):
+        return (self.own.meta(p["issue_id"]) or {}).get("kind") == "compare"
+
+    def shop_names(self, p, nv=None):
+        """사진을 붙일 수 있는 가게: 글의 가게 위치 → 비교 표 머리(첫 칸 빼고) 차례."""
+        nv = nv if nv is not None else (json.loads(p["naver"] or "null") or {})
+        out = [x["name"] for x in self.places(nv, p)]
+        for h in ((nv.get("compare") or {}).get("head") or [])[1:]:
+            h = re.sub(r"\s+", " ", str(h)).strip()[:40]
+            if h and h not in out and not re.search(r"^(구분|항목|비교)$", h):
+                out.append(h)
+        return out[:6]
+
+    def shop_photos(self, pid):
+        img = os.path.join(self.ego.dir, "img")
+        return [x for x in (dict(self.db.get_setting("blog_shop_photos") or {}).get(str(int(pid))) or []) if os.path.isfile(os.path.join(img, x["file"]))]
+
+    def _shop_save(self, pid, lst):
+        d = dict(self.db.get_setting("blog_shop_photos") or {})
+        d[str(int(pid))] = lst
+        self.db.set_setting("blog_shop_photos", d)
+
+    def shop_view(self, pid):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if not self._is_cmp(p) or not nv:
+            return None
+        ph = self.shop_photos(pid)
+        return {"shops": [{"name": n, "photos": [x["file"] for x in ph if x["shop"] == n]} for n in self.shop_names(p, nv)],
+                "can": p["status"] in ("pending", "approved") and not nv.get("posted"), "max": self.SHOP_MAX}
+
+    def shop_photo_add(self, pid, shop, data, mine=False):
+        import base64
+        import io
+        from PIL import Image, ImageOps
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if not self._is_cmp(p):
+            raise ValueError("가게 비교 글에만 가게 사진을 넣을 수 있어요")
+        if p["status"] not in ("pending", "approved") or nv.get("posted"):
+            raise ValueError("이미 네이버에 올라갔거나 닫힌 글이에요")
+        if not mine:
+            raise ValueError("직접 찍은 사진만 넣을 수 있어요(남의 사진·지도 앱 캡처는 안 돼요). '내가 찍은 사진' 확인을 눌러 주세요")
+        shop = str(shop or "").strip()
+        if shop not in self.shop_names(p, nv):
+            raise ValueError("이 글에 나오는 가게를 골라 주세요")
+        lst = self.shop_photos(pid)
+        if sum(1 for x in lst if x["shop"] == shop) >= self.SHOP_MAX or len(lst) >= self.SHOP_TOTAL:
+            raise ValueError(f"가게마다 {self.SHOP_MAX}장, 글 하나에 {self.SHOP_TOTAL}장까지 넣을 수 있어요")
+        raw = base64.b64decode(str(data or "").split(",", 1)[-1] or "", validate=False)
+        if not raw or len(raw) > 15_000_000:
+            raise ValueError("15MB 이하 사진을 골라 주세요")
+        try:
+            im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+            im = im.convert("RGB")
+        except Exception:
+            raise ValueError("사진을 읽지 못했어요. JPG·PNG 사진으로 넣어 주세요")
+        im.thumbnail((1600, 1600))
+        n = max([int(re.sub(r"\D", "", x["file"].split("-shop", 1)[-1]) or 0) for x in lst] + [0]) + 1
+        d = os.path.join(self.ego.dir, "img")
+        os.makedirs(d, exist_ok=True)
+        f = f"p{int(pid)}-shop{n}.jpg"
+        im.save(os.path.join(d, f), "JPEG", quality=88)        # exif 를 넘기지 않으므로 촬영 위치·기기 정보가 남지 않는다
+        lst.append({"file": f, "shop": shop, "at": _iso()})
+        self._shop_save(pid, lst)
+        self.db.log("system", "info", f"블로그 가게 사진 넣음: #{int(pid)} {shop}", _iso())
+        return self.shop_view(pid)
+
+    def shop_photo_del(self, pid, name):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if nv.get("posted"):
+            raise ValueError("이미 네이버에 올라간 글이에요")
+        lst = self.shop_photos(pid)
+        hit = next((x for x in lst if x["file"] == str(name)), None)
+        if not hit:
+            raise ValueError("없는 사진이에요")
+        try:
+            os.remove(os.path.join(self.ego.dir, "img", hit["file"]))
+        except OSError:
+            pass
+        self._shop_save(pid, [x for x in lst if x is not hit])
+        return self.shop_view(pid)
 
     def related(self, pid, n=3):
         """이 글과 이어 읽을 만한, 내가 네이버에 올린 글(제목, 주소). 같은 갈래이거나 제목·키워드 낱말이 둘 이상 겹치는 글만."""
@@ -2662,7 +2758,7 @@ class Blog:
         if nv:                       # 채점(v6.38): 그 분야에서 잘 읽히는 글을 만점으로 놓고 견준다(참고용)
             cat = (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
             imgs = [b["img"] for b in nprev if b.get("img")]
-            own = sum(1 for f in imgs if "-own" in f)
+            own = sum(1 for f in imgs if "-own" in f or "-shop" in f)      # 내가 찍은 가게 사진도 내 사진(v7.21)
             cards = sum(1 for f in imgs if f.endswith(".png"))          # 직접 그린 표·카드는 png, 사진·삽화는 jpg
             out["grade"] = self.grade.grade(nv.get("title") or p["title"], ntext, len(imgs), own, cards, len(nv.get("sections") or []), p["keyword"], cat,
                                             tags=len(nv.get("tags") or []), faq=len(nv.get("faq") or []), place=bool(nv.get("place")))
@@ -2679,7 +2775,7 @@ class Blog:
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,
-                    "art_wait": (self.art_state(p) if nv else None),
+                    "art_wait": (self.art_state(p) if nv else None), "shop": self.shop_view(pid),
                     "naver_wait": (self._naver_wait_why() if nv and nv.get("want") and not nv.get("posted") else None), "ego": self.ego_status(),
                     "asks": [a["kind"] for a in self.db.q("SELECT kind FROM bl_asks WHERE ref=? AND status='open' AND kind IN ('rewrite','naver')", (p["id"],))]})
         return out

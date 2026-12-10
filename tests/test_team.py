@@ -1415,3 +1415,49 @@ def test_team_app_hidden_and_one_look():
     assert Blog.TEAM_LOOK is False
     bj = open(os.path.join(os.path.dirname(__file__), "..", "docs", "blog.js"), encoding="utf-8").read()
     assert "data-helper" in bj and "/api/team/helpers" in bj and "검수팀이 보는 중" in bj
+
+
+def test_my_shop_photos_go_under_the_shop(env, tmp_path):
+    """가게 비교 글(v7.21, 사용자: "맛집 비교 글에 내가 음식점 사진을 첨부하면 적절한 위치에 반영"): 직접 찍은 사진만 받고,
+    촬영 정보를 지우고, 글에서는 그 가게 구역 소제목 바로 아래에 '가게 · 직접 찍은 사진'과 함께 들어간다."""
+    import base64
+    import io
+    from PIL import Image
+    from moa import blog_render as R
+    rt, _ = env
+    b = rt.blog
+    iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,keyword,category) VALUES(?,?,?,?,?,?,?,?)",
+                  ("팀", "종로 굴보쌈 비교", "team:compare:1", "team:cmp:1", "drafting", "2026-12-10T10:00:00", "종로 굴보쌈", "food"))
+    nv = {"title": "종로 굴보쌈 두 곳 비교", "intro": ["두 곳 비교"], "places": [{"name": "가가집", "addr": "서울 종로구 수표로 1"}, {"name": "나나집", "addr": "서울 종로구 돈화문로 2"}],
+          "compare": {"head": ["구분", "가가집", "나나집"], "rows": [["굴보쌈", "32,000원", "30,000원"]]},
+          "sections": [{"heading": "가가집 메뉴와 가격", "lines": ["굴보쌈 소 32,000원"]}, {"heading": "나나집 메뉴와 가격", "lines": ["굴보쌈 30,000원"]}, {"heading": "고르는 기준", "lines": ["가격을 보면 됩니다"]}]}
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,naver,content,created,updated) VALUES(?,?,?,?,?,?,?)",
+                  (iid, nv["title"], "pending", json.dumps(nv, ensure_ascii=False), "{}", "2026-12-10T10:00:00", "2026-12-10T10:00:00"))
+    b.own.meta = lambda i: {"kind": "compare", "photos": []} if i == iid else None
+    im = Image.new("RGB", (3000, 2000), (200, 120, 60))
+    exif = Image.Exif()
+    exif[0x010F] = "PhoneMaker"
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", exif=exif)
+    data = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    with pytest.raises(ValueError, match="직접 찍은"):
+        b.shop_photo_add(pid, "가가집", data, mine=False)
+    with pytest.raises(ValueError, match="가게를 골라"):
+        b.shop_photo_add(pid, "없는집", data, mine=True)
+    v = b.shop_photo_add(pid, "가가집", data, mine=True)
+    assert [x["name"] for x in v["shops"]] == ["가가집", "나나집"] and len(v["shops"][0]["photos"]) == 1 and v["can"]
+    f = os.path.join(b.ego.dir, "img", v["shops"][0]["photos"][0])
+    saved = Image.open(f)
+    assert max(saved.size) == 1600 and not saved.getexif()               # 줄이고 촬영 정보는 지움
+    blocks = b.naver_blocks(pid, nv, rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,)), "", "맛집")
+    order = [("img:" + os.path.basename(x["img"])) if x.get("img") else R.plain(x.get("text") or "") for x in blocks]
+    at = next(i for i, x in enumerate(order) if x == "img:" + os.path.basename(f))
+    head = max(i for i, x in enumerate(order[:at]) if "가가집 메뉴와 가격" in x or "h1" in x)
+    assert head < at and "가가집 · 직접 찍은 사진" in order[at + 1]
+    assert not any("나나집 · 직접 찍은 사진" in x for x in order)
+    # 빼기, 네이버에 올라간 뒤에는 넣지 못함
+    assert b.shop_photo_del(pid, os.path.basename(f))["shops"][0]["photos"] == [] and not os.path.exists(f)
+    nv["posted"] = "2026-12-10T12:00:00"
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    with pytest.raises(ValueError, match="네이버에 올라갔"):
+        b.shop_photo_add(pid, "가가집", data, mine=True)

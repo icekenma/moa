@@ -330,6 +330,20 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         out.append({"place": {"name": pl["name"], "addr": pl.get("addr", "")},
                     "html": _nv(f'📍 {t(pl["name"])} · {t(pl.get("addr", ""))} <a href="{escape(u)}">네이버 지도에서 보기</a>', 16, "#1f2d3d"),
                     "text": f"📍 {pl['name']} · {pl.get('addr', '')} 네이버 지도 {u}"})
+    shop_ph = {k: list(v) for k, v in (extra.get("shop_photos") or {}).items() if v}
+    key_of = lambda x: re.sub(r"\s+", "", str(x))      # noqa: E731
+
+    def shop_pics(name):                         # 내가 찍은 가게 사진(v7.21): 사진들 + '가게 · 직접 찍은 사진' 한 줄
+        fs = shop_ph.pop(name, [])
+        for f in fs:
+            out.append({"img": f, "alt": f"{name} 직접 찍은 사진"})
+        if fs:
+            txt([_nv(t(f"{name} · 직접 찍은 사진"), 13, "#8a8f98"), _NV_GAP], [f"{name} · 직접 찍은 사진"])
+
+    def shops_in(s):                             # 이 구역 제목에 이름이 든 가게의 사진
+        for name in [n for n in list(shop_ph) if key_of(n) and key_of(n) in key_of(s.get("heading", ""))]:
+            shop_pics(name)
+
     def _here(i, s):                             # 가게 이름이 제목에 있는 구역(가게별 정리) 끝에 그 가게 지도를
         key = re.sub(r"\s+", "", str(s.get("heading", "")))
         for pl in [x for x in left if re.sub(r"\s+", "", x["name"]) in key]:
@@ -357,16 +371,26 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
             from .blog_art import split_heading
             sub = split_heading(hd)[2]
             out.append({"img": heads[f"s{i}"]})
+            shops_in(s)
             body(([_nv(t(sub), 20, "#1f2d3d", True), _NV_GAP] if sub else []), ["", "■ " + plain(hd)], s.get("lines", []), f"s{i}")
             _here(i, s)
             continue
-        body([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(hd)], s.get("lines", []), f"s{i}")
+        if any(key_of(n) and key_of(n) in key_of(s.get("heading", "")) for n in shop_ph):
+            txt([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(hd)])
+            shops_in(s)
+            body([], [], s.get("lines", []), f"s{i}")
+        else:
+            body([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(hd)], s.get("lines", []), f"s{i}")
         _here(i, s)
-    if left:                                     # 구역 제목에 이름이 없던 가게는 '가게 위치'로 모아서
-        txt([_NV_GAP, _nv("▌ 가게 위치", 24, "#00a86b", True), _NV_GAP], ["", "■ 가게 위치"])
+    if left or shop_ph:                          # 구역 제목에 이름이 없던 가게는 '가게 위치'로 모아서(사진이 있으면 지도 위에)
+        head = "가게 위치" if left else "가게 사진"
+        txt([_NV_GAP, _nv("▌ " + head, 24, "#00a86b", True), _NV_GAP], ["", "■ " + head])
         for pl in list(left):
+            shop_pics(pl["name"])
             place(pl)
             left.remove(pl)
+        for name in list(shop_ph):
+            shop_pics(name)
     while dense and ph:                          # 내 사진은 남기지 않고 모두 넣는다
         photo()
     if extra.get("onepage") and table:

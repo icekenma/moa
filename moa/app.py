@@ -1917,6 +1917,7 @@ def create_app(rt, updater=None):
                 "naver_done": lambda: rt.blog.naver_done(pid, d.get("url", "")), "republish": lambda: rt.blog.republish(pid),
                 "threads": lambda: rt.blog.post_threads(pid, d.get("text")), "naver_ego": lambda: rt.blog.naver_ego(pid),
                 "naver_publish": lambda: rt.blog.naver_want(pid, ack=bool(d.get("ack"))), "own_photos": lambda: rt.blog.own.confirm(pid, d.get("keep") or []), "naver_dry": lambda: rt.blog.naver_want(pid, dry=True), "naver_cancel": lambda: rt.blog.naver_cancel(pid),
+                "shop_photo": lambda: rt.blog.shop_photo_add(pid, d.get("shop"), d.get("data"), bool(d.get("mine"))), "shop_photo_del": lambda: rt.blog.shop_photo_del(pid, d.get("name")),
                 "recheck": lambda: {"ok": bool(rt.blog.ego_recheck(pid))}, "mark": lambda: rt.blog.mark_channel(pid, d.get("ch"), d.get("done", True))}
         if act not in acts:
             return jsonify(error="없는 주소예요"), 404

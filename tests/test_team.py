@@ -1147,6 +1147,36 @@ def test_run_now_buttons_per_team(env):
     with pytest.raises(ValueError, match="없는 팀"):
         t.run("X")
 
+def test_calc_lines_become_card_and_text_breathes(env, tmp_path):
+    """v7.07(사용자: "가독성이 너무 떨어진다, 같은 내용이라도 한눈에 들어오게"): '- 경우: 식 = 결과' 줄 묶음은 계산 카드로,
+    목록 라벨은 굵게, 문장과 목록이 바뀌는 자리에는 한 줄을 띄운다. 식이 하나뿐이거나 일반 목록(날짜 등)은 카드로 만들지 않는다."""
+    from PIL import Image
+    from moa import blog_cards as BC, blog_render as R
+    r = R.calc_row("- 이미 400만 원 넣은 경우: 남은 200만 원 × 16.5% = 33만 원이 더 줄어듭니다")
+    assert r == {"case": "이미 400만 원 넣은 경우", "formula": "남은 200만 원 × 16.5%", "result": "33만 원", "note": "더 줄어듭니다"}
+    assert R.calc_row("- 5,500만 원 이하, 900만 원 납입: 900만 원 × 16.5% = 148만 5,000원")["result"] == "148만 5,000원"
+    assert R.calc_row("==결론 한 줄==") is None and R.calc_row("그냥 문장: 900만 원") is None
+    lines = ["==결론 문장입니다.==", "설명 문장입니다.",
+             "- 5,500만 원 이하, 900만 원 납입: 900만 원 × 16.5% = 148만 5,000원", "- 5,500만 원 초과, 900만 원 납입: 900만 원 × 13.2% = 118만 8,000원",
+             "- 연금저축 600만 원만 납입: 16.5% 구간 99만 원, 13.2% 구간 79만 2,000원", "다음 문장.",
+             "- 신청 기간: 2027년 1월 15일까지", "- 한 번만 계산: 100만 원 × 10% = 10만 원"]
+    runs = R.calc_runs(lines)
+    assert [(a, b) for a, b, _ in runs] == [(2, 5)]                                 # 식이 하나뿐인 끝 묶음은 카드가 아니다
+    made = []
+    def card(rows, k):
+        made.append(k)
+        return BC.calc(str(tmp_path / f"c{k}.png"), "계산 예시", rows)
+    blocks = R.naver_blocks({"intro": ["a"], "sections": [{"heading": "공제율", "lines": lines}]}, "", extra={"calc_card": card})
+    imgs = [b for b in blocks if b.get("img")]
+    assert made == ["s0-2"] and len(imgs) == 1 and Image.open(imgs[0]["img"]).size[0] == 1200 and "148만 5,000원" in imgs[0]["alt"]
+    html = "".join(b.get("html", "") for b in blocks)
+    assert "148만 5,000원" not in html                                               # 카드에 들어간 줄은 글로 되풀이하지 않는다
+    assert "<strong>신청 기간</strong>: 2027년 1월 15일까지" in html and "10만 원" in html
+    i = html.index("다음 문장."); j = html.index("신청 기간")
+    assert "<p><br></p>" in html[i:j]                                                # 문장 → 목록 사이에 숨 쉴 줄
+    blocks = R.naver_blocks({"intro": ["a"], "sections": [{"heading": "공제율", "lines": lines}]}, "")      # 카드를 못 그리면 글 그대로
+    assert "148만 5,000원" in "".join(b.get("html", "") for b in blocks)
+
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env
     t = ready(rt)

@@ -1617,6 +1617,7 @@ class Blog:
                 heads["faq"] = safe("소제목 띠", lambda: BA.heading(pre + "-hfaq.png", "자주 묻는 질문", int(pid), pick(len(heads)), acc))
             extra["heads"] = {k: v for k, v in heads.items() if v}
         extra["places"] = self.places(nv, p)
+        extra["calc_card"] = lambda rows, k: safe("계산 카드", lambda: BC.calc(f"{pre}-calc-{k}.png", "계산 예시", rows))      # v7.07: '경우: 식 = 결과' 줄 묶음 → 카드
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 
     def places(self, nv, p):

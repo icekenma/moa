@@ -136,6 +136,46 @@ def hl_sections(n):
     return out
 
 
+# 계산 줄(v7.07): '- 경우: 식 = 결과' 또는 '- 경우: 값' 줄을 읽어 계산 카드로 모은다(사용자: "가독성이 너무 떨어진다, 한눈에 들어오게")
+_AMT = r"(?:\d[\d,.]*\s*(?:억|만|천)\s*)*(?:\d[\d,.]*\s*)?(?:원|%p|%|배|개월|년|일|시간|명|곳)"
+
+
+def calc_row(x):
+    """계산 줄이면 {"case","formula","result","note"}, 아니면 None. formula 가 빈 줄은 값만 있는 줄(혼자서는 카드가 되지 않는다)."""
+    s = plain(str(x)).strip()
+    m = re.match(r"^[-•]\s*(.{2,40}?)\s*:\s*(.+)$", s)
+    if not m:
+        return None
+    case, rest = m.group(1).strip(), m.group(2).strip()
+    eq = re.split(r"\s*(?<![=<>!])=(?!=)\s*", rest, maxsplit=1)
+    if len(eq) == 2:
+        mm = re.match(r"^(" + _AMT + r")\s*(.*)$", eq[1])
+        if not mm or not re.search(r"\d", eq[0]):
+            return None
+        note = re.sub(r"^(이|가|을|를|은|는|만큼|의)\s*", "", mm.group(2)).strip(" .")
+        return {"case": case, "formula": eq[0].strip(), "result": mm.group(1).strip(), "note": note[:24]}
+    if len(rest) <= 40 and re.search(_AMT, rest):
+        return {"case": case, "formula": "", "result": rest.rstrip("."), "note": ""}
+    return None
+
+
+def calc_runs(lines):
+    """줄 목록에서 계산 카드로 그릴 묶음: [(시작, 끝(포함 안 함), 줄들)]. 이어진 계산 줄 가운데 식(=)이 있는 줄이 둘 이상인 묶음만."""
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        if calc_row(lines[i]):
+            j = i
+            while j < n and calc_row(lines[j]):
+                j += 1
+            rows = [calc_row(x) for x in lines[i:j]]
+            if sum(1 for r in rows if r["formula"]) >= 2:
+                out.append((i, j, rows))
+            i = j
+        else:
+            i += 1
+    return out
+
+
 def _nv(text, size=16, color="#222222", bold=False):
     # 색·굵기를 줄마다 직접 준다: 안 주면 바로 앞 소제목의 초록·굵게가 다음 문단에 묻어난다(2026-12-07 실제 화면)
     st = f"font-family:{NV_FONT};font-size:{size}px;color:{color};font-weight:{700 if bold else 400};"
@@ -208,9 +248,39 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         if caps.get(f):
             out.append({"html": _nv(t(caps[f]), 13, "#8a8f98"), "text": plain(caps[f])})
 
-    def line(x):                                 # "- 라벨: 내용" 은 점 목록으로, "1. …" 은 그대로
+    def line(x):                                 # "- 라벨: 내용" 은 점 목록으로(라벨은 굵게, v7.07), "1. …" 은 그대로
         x = str(x)
-        return _nv(("• " + t(x[2:].strip())) if x.startswith("- ") else t(x))
+        if not x.startswith("- "):
+            return _nv(t(x))
+        y = x[2:].strip()
+        m = re.match(r"^([^:*=]{2,24}?)\s*:\s*(.+)$", y)
+        if m and "**" not in y:
+            return _nv(f"• <strong>{t(m.group(1))}</strong>: {t(m.group(2))}")
+        return _nv("• " + t(y))
+
+    def body(hs, ts, lines, key):
+        """구역 본문(v7.07): 계산 줄 묶음은 계산 카드로, 문장과 목록이 바뀌는 자리·문장 두 줄마다 한 줄을 띄운다."""
+        runs = {a: (b, rows) for a, b, rows in calc_runs(lines)}
+        i, prev, prose = 0, None, 0
+        while i < len(lines):
+            if i in runs and extra.get("calc_card"):
+                b, rows = runs[i]
+                f = extra["calc_card"](rows, f"{key}-{i}")
+                if f:
+                    txt(hs + [_NV_GAP] if hs and prev else hs, ts)
+                    out.append({"img": f, "alt": "; ".join(f"{r['case']}: {r['formula'] + ' = ' if r['formula'] else ''}{r['result']}" for r in rows)})
+                    hs, ts, prev, prose, i = [], [], None, 0, b
+                    continue
+            x = str(lines[i])
+            kind = "list" if re.match(r"\s*(-|•|\d+\.)\s", x) else "text"
+            if prev and (kind != prev or (kind == "text" and prose >= 2)):
+                hs.append(_NV_GAP)
+                prose = 0
+            prose = prose + 1 if kind == "text" else 0
+            hs.append(line(x))
+            ts.append(plain(x))
+            prev, i = kind, i + 1
+        txt(hs + [_NV_GAP], ts)
 
     def txt(hs, ts):
         if hs:
@@ -260,12 +330,10 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
             from .blog_art import split_heading
             sub = split_heading(hd)[2]
             out.append({"img": heads[f"s{i}"]})
-            txt(([_nv(t(sub), 20, "#1f2d3d", True), _NV_GAP] if sub else []) + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
-                ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
+            body(([_nv(t(sub), 20, "#1f2d3d", True), _NV_GAP] if sub else []), ["", "■ " + plain(hd)], s.get("lines", []), f"s{i}")
             _here(i, s)
             continue
-        txt([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
-            ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
+        body([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP], ["", "■ " + plain(hd)], s.get("lines", []), f"s{i}")
         _here(i, s)
     if left:                                     # 구역 제목에 이름이 없던 가게는 '가게 위치'로 모아서
         txt([_NV_GAP, _nv("▌ 가게 위치", 24, "#00a86b", True), _NV_GAP], ["", "■ 가게 위치"])

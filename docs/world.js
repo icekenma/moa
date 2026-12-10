@@ -16,7 +16,8 @@
     <path d="M14 46l26-14 22 10 34-26" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="96" cy="16" r="5" fill="#fff"/></svg>`;
 
   const apps = appsInOrder;            // 앱 차례는 app.js의 APP_ORDER 한 곳(위쪽 바로가기 줄과 같다)
-  const tiles = (live) => apps().map((a) => tile(a, (live || {})[a.id], false)).join("");      // v6.65: 맨 위 큰 타일을 반으로 줄이고 그 옆에 블로그(팀)
+  // v7.19: 블로그(팀)을 블로그에 합쳐 타일이 홀수가 되면 블로그(메인)를 한 줄 전체로
+  const tiles = (live) => { const L = apps(); return L.map((a) => tile(a, (live || {})[a.id], L.length % 2 === 1 && a.id === "blog")).join(""); };
 
   const tile = (a, d, main) => {
     const t = a.tile || {}, lines = (a.live ? a.live(d) : []).filter(Boolean);
@@ -34,7 +35,7 @@
     async mount() {
       setTop("우석World", {});
       const now = new Date(), live = memo.get("world") || {};
-      const many = APPS.length > 4;           // 앱이 많으면 첫 화면 높이에 타일을 모두 맞춘다(v6.50: 아래 타일이 잘려 보였다)
+      const many = apps().length > 4;           // 앱이 많으면 첫 화면 높이에 타일을 모두 맞춘다(v6.50: 아래 타일이 잘려 보였다)
       view.innerHTML = `<div class="wd${many ? " wd-fit" : ""}"><div class="wd-first">
         <header class="wd-head">
           <div class="wd-globe">${GLOBE}</div>
@@ -45,7 +46,7 @@
         </header>
         <nav class="wd-apps" id="wdApps" aria-label="앱" ${many ? "data-many" : ""}>${tiles(live)}</nav></div>
         <section class="wd-todo" id="wdTodo" hidden></section>
-        <p class="wd-foot" id="wdFoot">앱 ${APPS.length}개${live.version ? ` · v${esc(live.version)}` : ""}</p>
+        <p class="wd-foot" id="wdFoot">앱 ${apps().length}개${live.version ? ` · v${esc(live.version)}` : ""}</p>
       </div>`;
       this.refresh().catch(() => {});
     },
@@ -57,7 +58,7 @@
       if (!host) return;
       memo.set("world", Object.assign({ version: d.version }, d.apps));
       host.innerHTML = tiles(d.apps);
-      if (d.version && $("#wdFoot")) $("#wdFoot").textContent = `앱 ${APPS.length}개 · v${d.version}`;
+      if (d.version && $("#wdFoot")) $("#wdFoot").textContent = `앱 ${apps().length}개 · v${d.version}`;
       this.todo().catch(() => {});
     },
     // 첫 화면 아래: 블로그 현황(메인 기능). '챙길 일'은 아래 작은 단추로 바꿔 볼 수 있다.

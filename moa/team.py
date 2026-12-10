@@ -82,7 +82,11 @@ def _hm(iso):
 class Team:
     DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
                 "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
-                "day_cap": 1.0, "total_cap": 20.0, "topic": "news", "art": True, "food_gather": False}
+                "day_cap": 1.0, "total_cap": 20.0, "topic": "news", "art": True, "food_gather": False,
+                "research": False, "review": False, "meet": False}
+    # v7.19(2026-12-10 사용자: "블로그(팀)이 기존 블로그보다 뭐가 나은지 모르겠고 복잡해" → "하나로 합쳐줘"): 블로그 화면 하나에 도우미 스위치 둘.
+    # research = 조사팀(제미나이)이 글감을 더 고름, review = 검수팀(챗GPT)이 모든 새 글(기본 글쓰기에서 온 글 포함)을 보고 통과하면 발행 대기열로.
+    # open 은 둘 중 하나라도 켜져 있으면 참(작성팀 예약 작업이 일감을 받으러 오는 조건). 주간 회의(meet)는 B·C를 부르므로 기본 꺼짐.
     # 조사팀이 글감을 고르는 분야(v6.84). food = 가게 2~3곳을 공개 정보로 견주는 글(방문 후기 아님, 결재를 거쳐 발행). stock = 전자공시의 일정 공시를 정리하는 글(v6.96, 투자 권유 아님, 결재를 거쳐 발행)
     TOPICS = {"news": "생활 이슈", "food": "맛집 비교 정리", "both": "생활 이슈 + 맛집", "stock": "증권 일정·공시 정리", "food_stock": "맛집 + 증권", "all": "셋 다"}
     TOPIC_PARTS = {"news": ("news",), "food": ("food",), "both": ("food", "news"), "stock": ("stock",), "food_stock": ("food", "stock"), "all": ("food", "stock", "news")}      # 앞에서부터 하루 몫을 고루 나누고, 남는 몫은 맨 뒤 분야가 쓴다
@@ -135,6 +139,7 @@ class Team:
         db.x("CREATE TABLE IF NOT EXISTS tm_dart(rcept_no TEXT PRIMARY KEY, corp TEXT, report TEXT, text TEXT NOT NULL, at TEXT NOT NULL)")      # 증권 글감에 쓴 공시 원문(검수의 숫자 대조용)
         self.blog.page_src.append(self._dart_page)
         self.blog.art_src.append(self.art_state)
+        self.blog.rv, self.blog.rv_fixes, self.blog.helpers = self.rv_info, self.rv_fixes, self.helpers_view
         db.x("""CREATE TABLE IF NOT EXISTS tm_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL,
                 post INTEGER, no TEXT, tos TEXT, acks TEXT)""")
         db.x("""CREATE TABLE IF NOT EXISTS tm_work(id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL, ask_id INTEGER, post_id INTEGER,
@@ -178,14 +183,79 @@ class Team:
 
     # ---------- 설정 ----------
     def cfg(self):
-        c = dict(self.DEFAULTS)
-        c.update({k: v for k, v in (self.db.get_setting("team_cfg") or {}).items() if k in c})
+        c, st = dict(self.DEFAULTS), self.db.get_setting("team_cfg") or {}
+        c.update({k: v for k, v in st.items() if k in c})
+        for k in ("research", "review"):            # v7.19 전 설정: 업무 시작(open)이 켜져 있었으면 둘 다 켠 것으로 본다
+            if k not in st:
+                c[k] = bool(c["open"])
         return c
+
+    def helpers_set(self, research=None, review=None):
+        """블로그 화면의 도우미 스위치(v7.19). 검수를 켜는 순간부터 새로 올라오는 글을 검수팀이 맡는다(이미 기다리는 글은 사람이 본다)."""
+        c = self.cfg()
+        if research is not None:
+            c["research"] = bool(research)
+        if review is not None:
+            if bool(review) and not c["review"]:
+                self.db.set_setting("team_adopt_since", _iso())
+            c["review"] = bool(review)
+        c["open"] = bool(c["research"] or c["review"])
+        self.db.set_setting("team_cfg", c)
+        self.log("S", "admin", f"도우미: 조사팀 {'켬' if c['research'] else '끔'}, 검수팀 {'켬' if c['review'] else '끔'}")
+        return self.helpers_view()
+
+    def helpers_view(self):
+        """블로그 화면 위쪽 한 줄: 도우미 둘의 상태와 이번 달 비용, 검수 중·검수 의견 있는 글 수."""
+        c = self.cfg()
+        month = self.spent(None, True)
+        n = lambda sql: self.db.one(sql)["n"]       # noqa: E731
+        why = {k: (self.ready(k) if c["open"] else "") for k in ("B", "C")}
+        return {"research": c["research"], "review": c["review"], "c_key": bool(self._key("C")), "b_key": bool(self._key("B")),
+                "c_why": why["C"] if c["research"] else "", "b_why": why["B"] if c["review"] else "",
+                "month": round(month, 2), "cap": c["total_cap"], "month_label": f"{_now().month}월",
+                "reviewing": n("SELECT COUNT(*) AS n FROM tm_work w JOIN bl_posts p ON p.id=w.post_id WHERE w.stage IN ('review','rewrite') AND p.status='pending'") if c["review"] else 0,
+                "picked_today": self._today_works(), "daily": int(c["daily"])}
+
+    def rv_info(self, pid):
+        """기존 블로그 화면에 보일 검수 상태(v7.19). busy = 검수팀이 아직 보는 중(사람이 승인할 차례가 아님)."""
+        try:
+            w = self.db.one("SELECT * FROM tm_work WHERE post_id=? ORDER BY id DESC", (int(pid),))
+        except Exception:
+            return None
+        if not w or w["stage"] not in ("review", "rewrite", "rejected"):
+            return None
+        hist = json.loads(w["comments"] or "[]")
+        last = hist[-1] if hist else {}
+        items = [("" if x.get("must", True) else "(다듬기) ") + str(x.get("say") or "") for x in last.get("items") or []] + [str(x) for x in last.get("auto") or []]
+        return {"stage": w["stage"], "round": w["round"], "busy": w["stage"] in ("review", "rewrite") and bool(self.cfg()["review"]),
+                "summary": str(last.get("summary") or ""), "items": items[:8], "rounds": len(hist)}
+
+    def rv_fixes(self):
+        """검수팀이 되돌려 고쳐 쓰는 글 번호들: 이 글들의 고쳐 쓰기 요청은 작성 작업(/api/team/desk)이 맡는다."""
+        try:
+            return {r["post_id"] for r in self.db.q("SELECT post_id FROM tm_work WHERE stage='rewrite' AND post_id IS NOT NULL")}
+        except Exception:
+            return set()
+
+    def adopt(self):
+        """검수가 켜진 뒤 기본 글쓰기에서 새로 올라온 글을 검수팀 몫으로 받는다(v7.19). 사람이 이미 손댄 글(승인·반려)은 받지 않는다."""
+        since = self.db.get_setting("team_adopt_since")
+        if not since:
+            since = _iso()
+            self.db.set_setting("team_adopt_since", since)
+        n = 0
+        for p in self.db.q("""SELECT id, issue_id, title FROM bl_posts WHERE status='pending' AND COALESCE(origin,'solo')<>'team' AND created >= ?
+                              AND id NOT IN (SELECT post_id FROM tm_work WHERE post_id IS NOT NULL) ORDER BY id""", (since,)):
+            self.db.x("INSERT INTO tm_work(issue_id,src,post_id,stage,round,title,why,created,updated) VALUES(?,?,?,?,?,?,?,?,?)",
+                      (p["issue_id"] or 0, p["issue_id"], p["id"], "review", 1, p["title"], "기본 글쓰기에서 온 글", _iso(), _iso()))
+            self.log("A", "draft", "1차 원고 올림(기본 글쓰기)", post=p["id"])
+            n += 1
+        return n
 
     def save_cfg(self, patch):
         c = self.cfg()
         for k, v in (patch or {}).items():
-            if k not in self.DEFAULTS or k == "open":
+            if k not in self.DEFAULTS or k in ("open", "research", "review"):
                 continue
             d = self.DEFAULTS[k]
             if k in ("art", "food_gather"):
@@ -256,7 +326,9 @@ class Team:
 
     def power(self, on):
         c = self.cfg()
-        c["open"] = bool(on)
+        c["open"] = c["research"] = c["review"] = bool(on)
+        if on:
+            self.db.set_setting("team_adopt_since", _iso())
         self.db.set_setting("team_cfg", c)
         self.log("S", "admin", "업무 시작" if on else "전 직원 업무 중지")
         self.say("boss", "업무를 시작합니다." if on else "지금부터 모든 업무를 멈춥니다.")
@@ -1148,6 +1220,8 @@ class Team:
             return None
         if self._art_waiting(p):                    # 작성팀이 대표 삽화를 넣을 때까지 잠깐 기다린다(통과하면 곧바로 나가므로)
             return None
+        if dict(p).get("origin") != "team" and (self.blog._art_wait(p) or (self.blog.cover_art_must(p) and not self.blog.art_files(p["id"]))):
+            return None                             # 기본 글쓰기 글: 그 작업이 삽화를 넣을 때까지(가게 비교 글은 그림이 꼭 있어야 한다)
         chk, res = json.loads(p["chk"] or "{}"), json.loads(p["research"] or "{}")
         facts = self._fact_lines(res)
         extra = self._brief("B")
@@ -1205,7 +1279,7 @@ class Team:
                                                                                      "검수는 통과했습니다. 실제 회사 이름과 돈에 관한 내용이 나오는 증권 공시 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_stock else
                                                                                      "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래)."), "items": [], "rounds": w["round"]})
             self.log("B", "reject", "검수 통과, 자동 발행 조건에 걸려 결재에 올림", post=p["id"], doc=did)
-            self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그(팀) · 결재", key=f"team:hold:{p['id']}", link="#team/appr")
+            self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그 · 사장 확인", key=f"team:hold:{p['id']}", link=f"#blog/post?id={p['id']}")
             return "rejected"
         if ok:
             try:
@@ -1229,7 +1303,7 @@ class Team:
         did = self.doc("reject", p["title"], "B", {"post": p["id"], "why": str(data.get("summary") or "")[:300], "items": tips[:6], "rounds": w["round"]})
         self.log("B", "reject", f"{w['round']}번 봤지만 통과시키지 못해 결재에 올림", post=p["id"], doc=did)
         self.say("B", f"「{p['title']}」은 {w['round']}번 고쳤지만 통과시키지 못했습니다. 규정 제4조에 따라 발행하지 않고 결재에 올립니다.", post=p["id"])
-        self.blog.notify(f"검수팀이 반려했어요: {p['title']}", "블로그(팀) · 결재", key=f"team:reject:{p['id']}", link="#team/appr")
+        self.blog.notify(f"검수팀이 반려했어요: {p['title']}", "블로그 · 검수 의견", key=f"team:reject:{p['id']}", link=f"#blog/post?id={p['id']}")
         return "rejected"
 
     def pass_by_boss(self, wid):
@@ -1272,7 +1346,7 @@ class Team:
         lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}       # 아직 쓰는 중인 글감(다른 확인이 받아 감)
         mine = {k for k, v in dict(self.db.get_setting("team_hand") or {}).items() if v > now}          # 사장이 직접 쓰는 글감(v7.09)
         fixes = self.db.q("""SELECT a.id, a.prompt, p.title FROM bl_asks a JOIN bl_posts p ON p.id=a.ref
-                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' AND p.status='pending' ORDER BY a.id LIMIT 20""")      # 검수팀이 되돌린 글 고쳐 쓰기가 새 글보다 먼저(v6.85)
+                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.status='pending' AND (p.origin='team' OR p.id IN (SELECT post_id FROM tm_work WHERE stage='rewrite')) ORDER BY a.id LIMIT 20""")      # 검수팀이 되돌린 글 고쳐 쓰기가 새 글보다 먼저(v6.85)
         news = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 20")
         rows = [r for r in fixes + news if str(r["id"]) not in lease and str(r["id"]) not in mine][:self.DESK_MAX]
         for r in rows:
@@ -1354,7 +1428,7 @@ class Team:
             if n >= (self.ART_TRIES_FOOD if food else self.ART_TRIES):
                 if food and self._once(f"artfail{p['id']}", "told"):          # 그림 없이는 못 나가는 글이다 → 사장에게 한 번 알린다
                     self.log("A", "fail", f"맛집 비교 글 대표 그림을 {n}번 받아 갔지만 넣지 못함", post=p["id"], ok=False)
-                    self.blog.notify(f"맛집 비교 글의 대표 그림을 만들지 못했어요: {p['title']}. fish.audio 로그인과 크레딧을 확인해 주세요", "블로그(팀) · 삽화", key=f"team:artfail:{p['id']}", link="#team/draft")
+                    self.blog.notify(f"맛집 비교 글의 대표 그림을 만들지 못했어요: {p['title']}. fish.audio 로그인과 크레딧을 확인해 주세요", "블로그(팀) · 삽화", key=f"team:artfail:{p['id']}", link=f"#blog/post?id={p['id']}")
                 continue
             tries[str(p["id"])] = n + 1
             out.append({"post": p["id"], "title": p["title"], "prompt": want})
@@ -1620,7 +1694,7 @@ class Team:
         now, mine = _iso(), {k: v for k, v in dict(self.db.get_setting("team_hand") or {}).items() if v > _iso()}
         lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}
         fixes = self.db.q("""SELECT a.id, a.kind, a.prompt, p.title FROM bl_asks a JOIN bl_posts p ON p.id=a.ref
-                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' AND p.status='pending' ORDER BY a.id LIMIT 10""")
+                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.status='pending' AND (p.origin='team' OR p.id IN (SELECT post_id FROM tm_work WHERE stage='rewrite')) ORDER BY a.id LIMIT 10""")
         news = self.db.q("SELECT a.id, a.kind, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 10")
         return [{"id": r["id"], "title": r["title"], "kind": "고쳐 쓰기" if r["kind"] != "article" else "새 글", "prompt": r["prompt"],
                  "mine": str(r["id"]) in mine, "busy": str(r["id"]) in lease and str(r["id"]) not in mine} for r in fixes + news]
@@ -1795,14 +1869,16 @@ class Team:
         self._last = time.time()
         day, hm = n.strftime("%Y-%m-%d"), n.strftime("%H:%M")
         self.track()
-        if self._today_works() < self._quota() and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
+        if c["review"]:
+            self.adopt()
+        if c["research"] and self._today_works() < self._quota() and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
             if self._busy.acquire(blocking=False):  # 사장의 '지금 실행'이 고르는 중이면 이번 순환은 건너뛴다
                 try:
                     self._res_at = time.time()      # 글감은 낮에 선별이 끝나야 생긴다 → 하루 몫이 찰 때까지 30분마다 다시 본다(글감이 없으면 조사팀을 부르지 않는다)
                     self.research()
                 finally:
                     self._busy.release()
-        if self._busy.acquire(blocking=False):
+        if c["review"] and self._busy.acquire(blocking=False):
             try:
                 for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
                     if self._open_ask(w["post_id"]) or self.ready("B"):
@@ -1823,7 +1899,7 @@ class Team:
             self.standup()
         if hm >= c["report"] and self._once("report", day):
             self.report()
-        if n.weekday() == 0 and hm >= c["weekly"] and self._once("weekly", day):
+        if c["meet"] and n.weekday() == 0 and hm >= c["weekly"] and self._once("weekly", day):
             self.weekly()
 
     # ---------- 앞으로 할 일(v7.03, 2026-12-10 사용자: "셋 다 대기 중이라고만 나오고 앞으로 뭘 언제 할 건지 전혀 알 수 없다") ----------

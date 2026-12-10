@@ -540,3 +540,21 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-focus{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .bl-focus .bl-sub{margin:0}
 .bl-goal-h span em{font-style:normal;font-weight:400;margin-left:6px;opacity:.85}
+/* 도우미(v7.19): 블로그(팀)을 합친 자리 — 검수팀·조사팀 스위치와 이번 달 비용 */
+.bl-hp{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:4px 14px 0;display:flex;flex-direction:column}
+.bl-hp-r{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.bl-hp-t{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.bl-hp-t b{font-size:14.5px;font-weight:800;letter-spacing:-.02em}
+.bl-hp-t small{font-size:12px;color:var(--ink2);line-height:1.4}
+.bl-hp-t em{font-style:normal;font-size:11.5px;font-weight:700;color:#B4471A}
+.bl-hp-r:not(.on) .bl-hp-t b{color:var(--ink2)}
+.bl-hp-sw{flex:none;width:48px;height:28px;border-radius:99px;border:0;background:#C9D3D0;position:relative;padding:0;cursor:pointer;transition:background .18s}
+.bl-hp-sw i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(11,43,48,.25);transition:transform .18s}
+.bl-hp-sw[aria-pressed="true"]{background:var(--deep,#0B2B30)}
+.bl-hp-sw[aria-pressed="true"] i{transform:translateX(20px);background:var(--hl,#D4F25C)}
+.bl-hp-sw:focus-visible{outline:2px solid var(--deep,#0B2B30);outline-offset:2px}
+.bl-hp-sw:disabled{opacity:.5}
+.bl-hp-f{display:flex;justify-content:space-between;gap:8px;padding:10px 0 11px;font-size:12px;color:var(--ink2);text-decoration:none}
+.bl-hp-f b{color:var(--ink);font-weight:800}
+.bl-rv{border-color:#E7D9A6;background:#FFFBEC}
+@media (prefers-reduced-motion:reduce){.bl-hp-sw,.bl-hp-sw i{transition:none}}

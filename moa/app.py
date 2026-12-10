@@ -2027,6 +2027,7 @@ def create_app(rt, updater=None):
               "trail": lambda: t.trail(b.get("id")), "reply": lambda: t.reply(b.get("text"), b.get("msg"), b.get("meet")),
               "meet": lambda: {"id": t.meeting("adhoc", b.get("topic"))}, "more": t.more, "retry": lambda: t.retry(b.get("team")),
               "run": lambda: t.run(b.get("team"), b.get("text")),
+              "helpers": lambda: t.helpers_set(b.get("research"), b.get("review")),
               "hand": t.hand, "hand_take": lambda: t.hand_take(b.get("ask")), "hand_answer": lambda: t.hand_answer(b.get("ask"), b.get("text")),
               "hand_c": lambda: t.hand_c(b.get("text")), "hand_art": lambda: t.hand_art(b.get("post"), b.get("url"), b.get("data"))}.get(act)
         if not fn:

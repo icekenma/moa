@@ -20,7 +20,7 @@
       "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(155deg,#12404A 0%,#0B2B30 70%)", ink: "#FFFFFF", sub: "#BFD6D1", accent: "#D4F25C" },
     badge: (d) => (d ? d.pending : 0),
-    live: (d) => (!d ? [] : [d.solo === false ? "자동 글쓰기 꺼짐" : d.asks ? `대화창 요청 ${d.asks}건` : d.pending ? `승인 대기 ${d.pending}편` : "오늘 할 일 없음",
+    live: (d) => (!d ? [] : [d.solo === false ? "자동 글쓰기 꺼짐" : d.asks ? `대화창 요청 ${d.asks}건` : d.pending ? `승인 대기 ${d.pending}편` : d.reviewing ? `검수 중 ${d.reviewing}편` : "오늘 할 일 없음",
       `오늘 발행 ${d.today}/${d.cap}${d.target === "local" ? " · 테스트 저장" : ""}`]),
     art: () => `<svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><rect x="26" y="18" width="62" height="80" rx="8" stroke="#fff" stroke-width="5"/>
       <path d="M38 42h38M38 56h38M38 70h22" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M70 92l26-26 10 10-26 26H70z" fill="currentColor"/></svg>`,
@@ -176,6 +176,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <div class="bl-goal-bar"><span style="width:${pct}%"></span></div>
         </div>
       </section>
+      ${helpCard(v)}
       ${c.target !== "blogger" ? `<p class="bl-warnline">원본 블로그가 아직 연결되지 않았어요. <a href="#blog/chan">채널에서 연결</a></p>` : ""}
       <section class="bl-run" aria-label="자동 흐름">
         <ol>${rows.map((r, i) => `<li class="f-${r.st}">${r.jump ? `<a href="#blog/today" data-jump="${r.jump}">` : "<div>"}
@@ -207,6 +208,20 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <a class="bl-btn soft" href="#blog/issues">모은 이슈 전체</a></div>`;
   }
 
+  // ---------- 도우미(v7.19): 블로그(팀)을 합친 자리. 조사팀(제미나이)·검수팀(챗GPT)을 켜고 끈다 ----------
+  function helpCard(v) {
+    const H = v.helpers;
+    if (!H) return "";
+    const row = (k, name, on, does, why, key) => `<div class="bl-hp-r${on ? " on" : ""}">
+        <span class="bl-hp-t"><b>${name}</b><small>${does}</small>${on && why ? `<em>${esc(why)}</em>` : !key ? `<em>연결 키가 없어요 · 자세히에서 넣어요</em>` : ""}</span>
+        <button type="button" class="bl-hp-sw" data-helper="${k}" aria-pressed="${on}" aria-label="${name} ${on ? "끄기" : "켜기"}"><i></i></button></div>`;
+    const rv = (v.rvg || []).length;
+    return `<section class="bl-hp" aria-label="도우미">
+      ${row("review", "검수팀", H.review, H.review ? `새 글을 모두 먼저 봐요 · 통과하면 바로 발행 대기${rv ? ` · 지금 ${rv}편 보는 중` : ""}` : "꺼짐 · 새 글은 내가 읽고 승인해요", H.b_why, H.b_key)}
+      ${row("research", "조사팀", H.research, H.research ? `글감을 하루 ${H.daily}편 더 골라요 · 오늘 ${H.picked_today}편` : "꺼짐 · 기본 글감만 써요", H.c_why, H.c_key)}
+      <a class="bl-hp-f" href="#team/office"><span>${esc(H.month_label)} 도우미 비용 <b>$${Number(H.month).toFixed(2)}</b> / $${H.cap}</span><span>자세한 기록 ›</span></a></section>`;
+  }
+
   function postCard(p) {
     const nvUp = p.status === "approved" && p.naver && p.naver.posted;          // 네이버에는 올라갔고 블로그스팟만 기다리는 글
     const [st, sc] = nvUp ? ["발행됨", "done"] : STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
@@ -214,7 +229,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 안 올림", "wait");
     return `<a class="bl-post${p.thumb ? " has-th" : ""} st-${p.status}" href="#blog/post?id=${p.id}">
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
-      <div class="bl-pt">${pill(st, sc)}${pill(p.origin === "team" ? "팀" : "기존", p.origin === "team" ? "o-team" : "o-solo")}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
+      <div class="bl-pt">${pill(st, sc)}${p.rv ? (p.rv.busy ? pill(`검수 중${p.rv.round > 1 ? ` · ${p.rv.round}차` : ""}`, "go") : pill("검수 의견 있음", "warn")) : ""}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
       ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그스팟 발행 ${whenLeft(p.eta.blog)}${p.eta.after_naver ? " (네이버 뒤)" : ""}</small>` : ""}
       ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
@@ -228,10 +243,10 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   // ---------- 글 목록 ----------
   function posts(v) {
-    const tabs = [["pending", "대기"], ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
+    const tabs = [["pending", "대기"], ...((v.rvg || []).length ? [["review", "검수 중"]] : []), ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
     // 네이버에 이미 올라간 글은 블로그스팟을 기다리는 중이어도 '발행됨'에 둔다(v6.46: 네이버가 먼저라 '발행 예정'에 있으면 안 올라간 것처럼 보였다)
     const onNv = (p) => !!(p.naver && p.naver.posted), at = (p) => (onNv(p) ? p.naver.posted : p.published) || p.published || "";
-    const P = { ...v.posts, queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
+    const P = { ...v.posts, review: v.rvg || [], queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
     if (!B.tabSet && !(P[B.tab] || []).length) B.tab = (tabs.find(([k]) => P[k].length) || ["pending"])[0];      // 처음 들어오면 글이 있는 탭부터
     const q = (B.pq || "").trim().toLowerCase(), nf = B.pnv || "all";
     let list = P[B.tab] || [];
@@ -244,7 +259,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <div class="bl-find"><input class="bl-in" id="blFind" type="search" placeholder="제목으로 찾기" value="${esc(B.pq || "")}" aria-label="제목으로 찾기">
         ${B.tab === "done" ? `<div class="bl-st-per" role="group" aria-label="네이버 상태">${[["all", "전체"], ["wait", "네이버 안 올림"], ["done", "네이버 완료"]].map(([k, l]) => `<button type="button" data-pnv="${k}" aria-pressed="${nf === k}">${l} ${cnt[k]}</button>`).join("")}</div>` : ""}</div>
       ${B.tab === "done" && total ? `<p class="bl-sub">보이는 글 ${list.length}편 · 네이버 조회 모두 ${total.toLocaleString("ko-KR")}회</p>` : ""}
-      ${list.length ? list.map(postCard).join("") : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
+      ${list.length ? list.map(postCard).join("") : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", review: "검수 중인 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
       <a class="bl-link" href="#blog/issues">모은 이슈 전체 보기</a>`;
   }
 
@@ -276,7 +291,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const chRow = (k, name, body) => `<div class="bl-ch"><div class="bl-chh"><b>${name}</b>${cd[k] ? pill(`${md(cd[k].at)} 올림`, "done") : ""}
       <button type="button" class="bl-tg" data-mark="${k}" aria-pressed="${!!cd[k]}">${cd[k] ? "올림 취소" : "올렸어요"}</button></div>${body}</div>`;
     return `<section class="bl-dhead">
-        <div class="bl-pt">${pill(st, sc)}<a href="#team/trail?post=${p.id}" style="text-decoration:none">${pill(p.origin === "team" ? "팀 글 · 이력" : "기존 글 · 이력", p.origin === "team" ? "o-team" : "o-solo")}</a>${pill(lv, lc)}${p.keyword ? `<span class="bl-when">키워드 ${esc(p.keyword)}</span>` : ""}</div>
+        <div class="bl-pt">${pill(st, sc)}${p.rv ? `<a href="#team/trail?post=${p.id}" style="text-decoration:none">${pill(p.rv.busy ? "검수 중 · 이력" : "검수 이력", p.rv.busy ? "go" : "warn")}</a>` : ""}${pill(lv, lc)}${p.keyword ? `<span class="bl-when">키워드 ${esc(p.keyword)}</span>` : ""}</div>
         <h1>${esc(p.title)}</h1>
         ${p.url ? `<a class="bl-url" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>` : pub && p.target === "local" ? `<small>테스트 저장으로 발행됨(노트북 data/blog_out)</small>` : ""}
         ${p.error ? `<p class="bl-err">${esc(p.error)}</p>` : ""}
@@ -286,11 +301,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${pendNav(p)}
         ${p.views != null ? `<p class="bl-sub">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b> · <a href="#blog/stats">통계 보기</a></p>` : ""}
       </section>
+      ${rvCard(p)}
       ${asks.map(askCard).join("")}
       ${gradeCard(p.grade)}
       ${p.check.flags && p.check.flags.length ? `<section class="bl-card"><h2>검수 결과 <small>본문 ${p.check.chars.toLocaleString("ko-KR")}자</small></h2>
         <ul class="bl-flags big">${p.check.flags.map((f) => `<li class="${f.level}">${esc(f.msg)}</li>`).join("")}</ul></section>` : ""}
-      ${editable ? `<section class="bl-card"><h2>제목 고르기</h2><div class="bl-titles">${titles.map((t, i) => `<label><input type="radio" name="blTitle" value="${esc(t)}" ${i === 0 ? "checked" : ""}><span>${esc(t)}<small>${t.length}자</small></span></label>`).join("")}</div>
+      ${editable && !(p.rv && p.rv.busy) ? `<section class="bl-card"><h2>제목 고르기</h2><div class="bl-titles">${titles.map((t, i) => `<label><input type="radio" name="blTitle" value="${esc(t)}" ${i === 0 ? "checked" : ""}><span>${esc(t)}<small>${t.length}자</small></span></label>`).join("")}</div>
         <div class="bl-row"><button type="button" class="bl-btn main" data-approve>${nvGo(p) ? "승인하고 네이버에 발행" : B.v && B.v.cfg.target === "blogger" ? "승인하고 발행" : "승인(테스트 저장)"}</button>
         <button type="button" class="bl-btn" data-rewrite>다시 쓰기 요청</button><button type="button" class="bl-btn ghost" data-reject>반려</button></div>
         ${nvGo(p) ? `<p class="bl-sub">승인하면 아래 '네이버에 올라갈 모습' 그대로 노트북의 Ego Lite가 네이버 블로그에 발행해요. 오늘 ${B.v.naver.today}/${B.v.cfg.naver_cap}개 올림.</p>`
@@ -326,6 +342,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${(R.unknowns || []).length ? `<p class="bl-sub">아직 모르는 것: ${esc(R.unknowns.join(" / "))}</p>` : ""}
         <p class="bl-sub">✓ 주소가 열리고 값도 찾음 · ! 열렸지만 값을 못 찾음 · ✕ 안 열림 · ? 확인 안 함</p></section>
       ${p.issue && p.issue.title ? `<p class="bl-foot">이슈: ${esc(p.issue.title)} · ${esc(p.issue.source || "")}${p.issue.traffic ? ` · 검색 ${esc(p.issue.traffic)}` : ""} · 다시 쓴 횟수 ${p.rewrites}</p>` : ""}`;
+  }
+
+  function rvCard(p) {           // 검수팀이 본 결과(v7.19). 보는 중이면 승인 단추 대신 이 안내만
+    const R = p.rv;
+    if (!R) return "";
+    const items = (R.items || []).length ? `<ul class="bl-flags big">${R.items.map((x) => `<li class="${x.startsWith("(다듬기)") ? "" : "warn"}">${esc(x)}</li>`).join("")}</ul>` : "";
+    if (R.busy) return `<section class="bl-card bl-rv"><h2>검수팀이 보는 중 <small>${R.round}차 원고</small></h2>
+      <p class="bl-sub">${R.stage === "rewrite" ? "검수팀 의견대로 작성 작업이 고쳐 쓰는 중이에요(20분마다 확인)." : "1~2분 안에 검수팀이 봐요."} 통과하면 바로 발행 대기열로 가고, 끝내 통과하지 못하면 여기서 직접 정해요.</p>
+      ${R.summary ? `<p class="bl-sub">지난 의견: ${esc(R.summary)}</p>` : ""}${items}</section>`;
+    return `<section class="bl-card bl-rv"><h2>검수팀 의견 <small>${R.rounds}번 봄</small></h2>
+      ${R.summary ? `<p>${esc(R.summary)}</p>` : ""}${items}<p class="bl-sub">읽어 보고 승인하거나 반려해 주세요.</p></section>`;
   }
 
   // ---------- 네이버 발행(v5.87): 글마다 사람이 승인해야만 올린다 ----------
@@ -808,6 +835,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   async function reload(full) {
     B.v = await GET("/api/blog");
+    {     // v7.19: 검수팀이 보는 중인 글은 '내 차례'에서 빼서 따로 둔다(승인 단추 없음)
+      const pend = B.v.posts.pending || [];
+      B.v.rvg = pend.filter((p) => p.rv && p.rv.busy);
+      B.v.posts.pending = pend.filter((p) => !(p.rv && p.rv.busy));
+    }
     if (full) B.picks = null;
     if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);
     if (B.sub === "stats") B.st = await GET("/api/blog/stats");
@@ -858,6 +890,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         if (r.post && B.sub !== "post") { location.hash = `#blog/post?id=${r.post}`; return; }
         await reload(r.kind === "triage");
       } catch (err) { await reload(); }
+      return;
+    }
+    if ((b = t("[data-helper]"))) {
+      const k = b.dataset.helper, on = b.getAttribute("aria-pressed") !== "true";
+      b.disabled = true;
+      await act(() => api("POST", "/api/team/helpers", { [k]: on }));
+      toast(`${k === "review" ? "검수팀" : "조사팀"}을 ${on ? "켰어요" : "껐어요"}`);
       return;
     }
     if ((b = t("[data-bulkok]"))) {

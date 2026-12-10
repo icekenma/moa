@@ -11,7 +11,7 @@
     co: '<path d="M4 21V5l8-2v18M12 9l8 2v10M2 21h20M7 8h2M7 12h2M7 16h2M15 14h2M15 17h2"/>',
   };
   addApp({
-    id: "team", name: "블로그(팀)", desc: "세 팀이 쓰고 검수하고 발행", home: "#team", secs: ["team"], icon: IC.co,
+    id: "team", hidden: true, name: "블로그(팀)", desc: "세 팀이 쓰고 검수하고 발행", home: "#team", secs: ["team"], icon: IC.co,
     tabs: [["team/office", "사무실", IC.office], ["team/drafts", "원고", IC.drafts], ["team/appr", "결재", IC.appr], ["team/meet", "회의", IC.meet], ["team/log", "일지", IC.log], ["team/co", "회사", IC.co]],
     skin: { meta: "#16313A", vars: { "--deep": "#16313A", "--deep2": "#24454F", "--bg": "#EEF1EF", "--hl": "#D6EE5A", "--solid": "#16313A",
       "--on-deep": "#EAF2EF", "--on-deep2": "#B7CBC6", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },

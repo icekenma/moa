@@ -350,6 +350,10 @@ class Blog:
         self.http = http or self._http
         self.art_src = []                           # 글 → 삽화 상태(블로그(팀)이 자기 글의 삽화 대기·실패를 여기에 건다, v7.01)
         self.page_src = []                          # 출처 주소 → 글자(있으면 열어 보는 대신 쓴다). 블로그(팀)이 전자공시 원문을 여기에 건다(v6.96)
+        # 검수(v7.19, 블로그 하나로 합침): 검수팀이 보는 글의 상태. 팀(moa/team.py)이 건다. rv(pid) → None | {"stage","round","busy",...}, rv_fixes() → 검수팀이 되돌려 고쳐 쓰는 글 번호들
+        self.rv = lambda pid: None
+        self.rv_fixes = lambda: set()
+        self.helpers = lambda: None                 # 도우미(조사팀·검수팀) 스위치·비용 요약 — 블로그 화면 한 곳에서 본다(v7.19)
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
         self.ego = EgoLite(data_dir)
         self.own = Own(self)
@@ -469,7 +473,7 @@ class Blog:
         posts = (min(left, max(0, c["auto_morning"] - wrote)) if am else left) if c["auto_on"] else 0
         arts = (min(art_left, max(0, c["auto_art_morning"] - art)) if am else art_left) if c["auto_on"] else 0
         one = lambda sql: (self.db.one(sql) or {"n": 0})["n"]       # noqa: E731
-        asks = one("SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind IN ('triage','rewrite','naver')")
+        asks = sum(1 for a in self.asks() if a["kind"] in ("triage", "rewrite", "naver"))
         writable = one(f"SELECT COUNT(*) n FROM bl_asks WHERE status='open' AND kind='article' AND {self.TEAM_ASK}") + one("SELECT COUNT(*) n FROM bl_issues WHERE status='accepted'")
         # work: 예약 작업이 이번에 할 일이 있는지. 거짓이면 브라우저를 더 만지지 않고 바로 끝낸다(2시간마다 돌아도 헛걸음이 짧게)
         work = bool(c["auto_on"]) and (asks > 0 or (posts > 0 and writable > 0))
@@ -644,6 +648,7 @@ class Blog:
         return self.db.x("INSERT INTO bl_asks(kind,ref,meta,prompt,status,created) VALUES(?,?,?,?,?,?)",
                          (kind, ref, json.dumps(meta or {}, ensure_ascii=False), prompt, "open", _iso()))
 
+    TEAM_LOOK = False       # 블로그(팀) 글을 빨간 목도리·테두리로 가르던 표시(v6.81). 하나로 합친 뒤(v7.19)에는 쓰지 않는다
     TEAM_ASK = "meta NOT LIKE '%\"team\"%'"        # 블로그(팀)이 맡긴 글 요청은 기존 흐름(화면·예약 작업·오늘 몫)에서 뺀다 — 팀 작성 작업이 /api/team/desk로 따로 받는다
 
     def _team_open(self):
@@ -661,8 +666,12 @@ class Blog:
     def asks(self, team=False):
         """열려 있는 요청. team=False(기존 블로그의 화면·예약 작업·모두 지우기)에는 블로그(팀)의 것을 넣지 않는다: 팀이 맡긴 글 요청과, 팀 글의 고쳐 쓰기 요청(v6.85).
         2026-12-09 실제: 팀 글의 고쳐 쓰기 요청이 기존 블로그의 '보강 요청'에 섞여 보여 사장이 모두 지웠고, 검수 의견이 반영되지 않은 채 글이 나갔다."""
-        return self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open'" + ("" if team else
+        rows = self.db.q("SELECT id, kind, ref, meta, prompt, created, error FROM bl_asks WHERE status='open'" + ("" if team else
                          f" AND (kind<>'article' OR {self.TEAM_ASK}) AND NOT (kind IN ('rewrite','naver') AND ref IN (SELECT id FROM bl_posts WHERE origin='team'))") + " ORDER BY id")
+        if team:
+            return rows
+        fx = self.rv_fixes()                        # 검수팀이 되돌린 글의 고쳐 쓰기는 작성 작업(20분마다)이 맡는다(v7.19: 두 작업이 같은 글을 두 번 쓰지 않게)
+        return [a for a in rows if not (a["kind"] in ("rewrite", "naver") and a["ref"] in fx)]
 
     def cancel(self, aid):
         a = self.db.one("SELECT * FROM bl_asks WHERE id=? AND status='open'", (int(aid),))
@@ -1581,7 +1590,7 @@ class Blog:
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
         mascot = bool(self.cfg().get("mascot"))
         mcat = BC.mascot_pick(cat, f"{p['keyword'] or ''} {nv.get('title', '')}")      # 맛집 글은 업종별 캐릭터(v6.90)
-        team = dict(p).get("origin") == "team"    # 블로그(팀) 글: 대표 그림에 빨간 테두리, 수달은 빨간 목도리(v6.81, 사용자: 기존 글과 구분되게)
+        team = self.TEAM_LOOK and dict(p).get("origin") == "team"    # v6.81 팀 글 빨간 표시 — v7.19 블로그를 하나로 합치며 끔(모든 글이 같은 모습)
         if team and cover:
             safe("팀 테두리", lambda: BC.frame(cover))
         if mascot and cover:
@@ -2059,7 +2068,7 @@ class Blog:
         """승인 대기 가운데 검수를 통과한 글을 한 번에 승인한다(사람이 누른 것). 걸린 점이 있는 글은 남긴다."""
         ok, left = [], 0
         for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' ORDER BY score DESC, id"):
-            if dict(p).get("origin") == "team":       # 블로그(팀) 글은 검수팀과 결재가 다룬다(기존 블로그의 한 번에 승인에 섞지 않는다)
+            if dict(p).get("origin") == "team" or self.rv(p["id"]):       # 검수팀이 맡았던 글은 한 번에 승인에 섞지 않는다(하나씩 본다)
                 continue
             if not self._auto_ok(p):
                 left += 1
@@ -2078,7 +2087,7 @@ class Blog:
             return 0
         n, cut = 0, _iso(_now() - timedelta(minutes=self.AUTO_WAIT_MIN))
         for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' AND created <= ? ORDER BY score DESC, id", (cut,)):
-            if not self._auto_ok(p) or self._art_wait(p) or dict(p).get("origin") == "team":      # 블로그(팀) 글은 검수팀이 통과시킬 때만 나간다(moa/team.py)
+            if not self._auto_ok(p) or self._art_wait(p) or dict(p).get("origin") == "team" or self.rv(p["id"]):      # 검수팀이 맡은 글은 검수팀이 통과시킬 때만 나간다(moa/team.py)
                 continue
             try:
                 r = self.approve(p["id"], naver=bool(c["auto_approve_naver"]))
@@ -2517,8 +2526,9 @@ class Blog:
     # ---------- 화면 ----------
     def brief(self):
         open_n = len(self.asks())                 # 블로그(팀)이 맡긴 글 요청은 세지 않는다
-        pend = (self.db.one("SELECT COUNT(*) n FROM bl_posts WHERE status='pending' AND COALESCE(origin,'solo')<>'team'") or {"n": 0})["n"]
-        return {"asks": open_n, "pending": pend, "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
+        busy = [bool((self.rv(r["id"]) or {}).get("busy")) for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending'")]
+        pend = busy.count(False)                    # 검수팀이 보는 중인 글은 내 차례가 아니다
+        return {"asks": open_n, "pending": pend, "reviewing": busy.count(True), "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
                 "target": self.cfg()["target"], "solo": self.solo_on()}
 
     def _follow(self, nv):
@@ -2593,7 +2603,8 @@ class Blog:
         posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]
                  for s, q, o in (("pending", "'pending'", "score DESC, id DESC"), ("queue", "'approved','publishing'", "approved"),
                                  ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
-        posts["pending"] = [p for p in posts["pending"] if p.get("origin") != "team"]      # 팀 글의 승인 대기는 블로그(팀) › 원고·결재에서 본다(v6.85: 여기서 승인하면 검수를 건너뛴다)
+        for p in posts["pending"]:                  # v7.19: 팀 글도 여기서 본다. 검수팀이 보는 중(busy)인 글은 화면이 '검수 중'으로 따로 두고 승인 단추를 감춘다(v6.85 사고)
+            p["rv"] = self.rv(p["id"])
         eta, exp_h = self.etas(), int(c["expire_h"])
         for k in ("queue", "done"):
             for p in posts[k]:
@@ -2613,7 +2624,7 @@ class Blog:
             p["views"] = (nviews.get(p["id"]) or {}).get("views")
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
-        return {"focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
+        return {"helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],
@@ -2661,7 +2672,8 @@ class Blog:
         out["eta"] = self.etas().get(p["id"])
         if p["status"] == "pending":
             out["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=int(self.cfg()["expire_h"])))
-        out["pending_ids"] = [r["id"] for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' ORDER BY score DESC, id DESC")]
+        out["pending_ids"] = [r["id"] for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' ORDER BY score DESC, id DESC") if not (self.rv(r["id"]) or {}).get("busy")]
+        out["rv"] = self.rv(pid)
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,

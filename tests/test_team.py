@@ -498,7 +498,8 @@ def test_unverified_numbers_block_the_pass(env):
     # 팀 글의 고쳐 쓰기 요청과 승인 대기는 기존 블로그 쪽에 섞이지 않는다(v6.85): 화면·모두 지우기·한 번에 승인이 건드리지 못하고, 작성팀 일감으로 간다
     assert ask["id"] not in [a["id"] for a in rt.blog.asks()]
     assert rt.blog.cancel_fixes()["n"] == 0 and rt.db.one("SELECT status FROM bl_asks WHERE id=?", (ask["id"],))["status"] == "open"
-    assert w["post_id"] not in [p["id"] for p in rt.blog.view()["posts"]["pending"]]
+    pv = next(p for p in rt.blog.view()["posts"]["pending"] if p["id"] == w["post_id"])      # v7.19: 한 화면에 보이되 '검수 중'(승인 단추 없음)
+    assert pv["rv"]["busy"] and pv["rv"]["stage"] == "rewrite" and rt.blog.brief()["pending"] == 0 and rt.blog.brief()["reviewing"] == 1
     assert rt.blog.approve_bulk()["n"] == 0 and rt.db.one("SELECT status FROM bl_posts WHERE id=?", (w["post_id"],))["status"] == "pending"
     d = t.desk()
     assert d["asks"][0]["id"] == ask["id"] and "고칠 점" in d["asks"][0]["prompt"]
@@ -1354,3 +1355,63 @@ def test_compare_posts_show_store_locations(env, tmp_path):
     src = inspect.getsource(type(rt.blog.ego).naver_draft)
     assert "addPlace" in src and "b.place" in src and "places_want" in src and "closePlace" in src
 
+
+
+def test_one_blog_helpers_review_every_new_post(env):
+    """하나로 합침(v7.19, 사용자: "블로그(팀)이 뭐가 나은지 모르겠고 복잡해" → "하나로 합쳐줘"): 블로그 화면 하나에 도우미 스위치 둘.
+    검수팀을 켜면 기본 글쓰기에서 새로 올라온 글도 검수팀이 먼저 보고, 보는 동안은 '내 차례'가 아니며 승인 대기에서 '검수 중'으로 보인다."""
+    rt, _ = env
+    t = ready(rt)
+    calls = []
+    t.call["C"] = fake({"say": "네", "picks": []}, calls)
+    h = t.helpers_set(research=False, review=True)
+    assert h["review"] and not h["research"] and t.cfg()["open"]
+    assert rt.blog.view()["helpers"]["review"] is True
+    b = rt.blog                                     # 기본 글쓰기(예약 작업)가 쓴 글 둘
+    b.request_articles([c["id"] for c in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")])
+    pids = [b.answer(a["id"], article_answer(a["ref"], "제목 " + str(i) + " 신청 방법과 대상 총정리"))["post"] for i, a in enumerate(x for x in b.asks() if x["kind"] == "article")]
+    assert len(pids) == 2
+    old = "2020-01-01T00:00:00"                     # 삽화 기다리는 시간은 지난 것으로(검수를 미루지 않게)
+    rt.db.x("UPDATE bl_posts SET created=? WHERE id IN (?,?)", (old, *pids))
+    rt.db.set_setting("team_adopt_since", old)
+    for a in [x for x in b.asks() if x["kind"] in ("rewrite", "naver")]:
+        b.cancel(a["id"])
+    t._last = 0
+    t.call["B"] = fake({"pass": False, "checks": {"rule": True, "voice": True, "title": True, "facts": False},
+                        "comments": [{"where": "지급일", "say": "출처에 없는 날짜", "must": True}], "summary": "날짜 확인", "note": ""})
+    t.tick()
+    assert not calls                                # 조사팀을 끄면 제미나이를 부르지 않는다
+    ws = {w["post_id"]: w for w in rt.db.q("SELECT * FROM tm_work")}
+    assert set(pids) <= set(ws)                     # 두 글 모두 검수팀 몫
+    assert all(rt.db.one("SELECT origin FROM bl_posts WHERE id=?", (p,))["origin"] == "solo" for p in pids)
+    v = rt.blog.view()
+    assert {p["id"] for p in v["posts"]["pending"] if p["rv"] and p["rv"]["busy"]} == set(pids)
+    assert rt.blog.brief()["pending"] == 0 and rt.blog.brief()["reviewing"] == 2
+    assert rt.blog.approve_bulk()["n"] == 0         # 검수 중인 글은 한 번에 승인에 섞이지 않는다
+    fixed = next(w for w in rt.db.q("SELECT * FROM tm_work") if w["stage"] == "rewrite")
+    ask = rt.db.one("SELECT id FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (fixed["post_id"],))
+    assert ask and ask["id"] not in [a["id"] for a in rt.blog.asks()]     # 고쳐 쓰기는 작성 작업(20분마다)이 맡는다 — 두 작업이 같은 글을 두 번 쓰지 않게
+    assert ask["id"] in [a["id"] for a in t.desk()["asks"]]
+    assert rt.blog.detail(fixed["post_id"])["rv"]["busy"]
+    # 검수를 끄면 검수 중이던 글은 내 차례(사람 승인)로 돌아온다
+    t.helpers_set(review=False)
+    assert rt.blog.brief()["pending"] == 2 and not t.cfg()["open"]
+    t._last = 0
+    t.tick()                                        # 도우미가 모두 꺼지면 아무것도 하지 않는다
+    # 새 글은 검수를 켠 뒤에 올라온 것만 맡는다(켜기 전부터 기다리던 글은 사람이 본다)
+    rt.db.x("DELETE FROM tm_work")
+    t.helpers_set(review=True)
+    t._last = 0
+    t.tick()
+    assert not rt.db.q("SELECT id FROM tm_work")
+
+
+def test_team_app_hidden_and_one_look():
+    """블로그(팀) 타일은 첫 화면·바로가기에서 빠지고(주소로는 열림 — 작성 예약 작업이 #team/office 를 연다), 글 모습은 하나로."""
+    from moa.blog import Blog
+    js = open(os.path.join(os.path.dirname(__file__), "..", "docs", "team.js"), encoding="utf-8").read()
+    app = open(os.path.join(os.path.dirname(__file__), "..", "docs", "app.js"), encoding="utf-8").read()
+    assert 'id: "team", hidden: true' in js and "APPS.filter((a) => !a.hidden)" in app
+    assert Blog.TEAM_LOOK is False
+    bj = open(os.path.join(os.path.dirname(__file__), "..", "docs", "blog.js"), encoding="utf-8").read()
+    assert "data-helper" in bj and "/api/team/helpers" in bj and "검수팀이 보는 중" in bj

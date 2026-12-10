@@ -125,3 +125,11 @@ html[data-sec="team"] .tabbar .tab{position:relative}
 .tm-pub{display:flex;flex-direction:column;gap:6px;padding:14px 0;border-top:1px solid var(--line)}.tm-pub:first-of-type{border-top:0;padding-top:4px}.tm-pub>b{font-size:15.5px;line-height:1.4}
 .tm-btn.off{color:var(--ink2)!important;background:#EEF1EF;font-weight:600}.tm-stat-a{display:contents;color:inherit!important;text-decoration:none}
 .tm-set select{min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;font-weight:700;color:var(--ink);max-width:60%}
+/* 지금 상황·다음 할 일(v7.03) */
+.tm-now{border:2px solid var(--tm-deep)}.tm-now-h{font-size:16px;line-height:1.45;overflow-wrap:anywhere}
+.tm-six{flex-wrap:wrap}.tm-six .tm-stat{flex:1 1 30%;padding:8px 10px}.tm-six .tm-stat b{font-size:17px}
+.tm-flow{display:flex;flex-direction:column}.tm-flow>a{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #E4E9E7;text-decoration:none;color:var(--ink)!important;min-height:44px}
+.tm-flow>a>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}.tm-flow .tm-pill{flex:none}
+.tm-nx{display:flex;gap:8px;font-size:13px;line-height:1.45}.tm-nx>span{flex:none;width:28px;color:var(--ink2);font-size:12px;padding-top:1px}.tm-nx>b{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.tm-nx em{font-style:normal;font-weight:800;color:var(--tm-a);white-space:nowrap}
+.tm-sch.bad{border:2px solid var(--tm-red)}.tm-nxl{color:var(--tm-a)}

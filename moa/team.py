@@ -105,6 +105,9 @@ class Team:
     RETRY_MIN = 30
     RESEARCH_MIN = 30
     DESK_MAX = 2            # 작성팀이 한 번 확인할 때 쓰는 글 수
+    A_MINS = (1, 20, 40)    # 작성팀 예약 작업 셋이 도는 분(매시). 화면의 '다음 확인 시각'을 여기서 셈한다 — 예약 작업 시각을 바꾸면 같이 고친다
+    A_STALE_MIN = 50        # 작성팀이 이만큼 확인하러 오지 않으면 화면에 알린다(예약 작업·노트북이 멈춘 것)
+    EXTRA_MAX = 3           # 사장이 '오늘 한 편 더'로 늘릴 수 있는 하루 몫(누를 때마다 1편, v7.03)
     LEASE_MIN = 25          # 작성팀에 내준 글감은 이만큼 다른 확인에 다시 내주지 않는다(예약 작업 셋이 20분마다 번갈아 돌아도 같은 글을 두 번 쓰지 않게, v6.82)
 
     def __init__(self, rt):
@@ -533,7 +536,30 @@ class Team:
 
     # ---------- 조사팀: 주제 고르기 ----------
     def _today_works(self):
-        return self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE created LIKE ?", (_now().strftime("%Y-%m-%d") + "%",))["n"]
+        """오늘 작성팀에 맡긴 글 수. 같은 주제의 글이 이미 있어 맡기지도 않고 넘긴 줄(요청·원고가 없는 버림)은 세지 않는다(v7.03: 그 줄이 하루 몫을 먹었다)."""
+        return self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE created LIKE ? AND NOT (stage='dropped' AND ask_id IS NULL AND post_id IS NULL)", (_now().strftime("%Y-%m-%d") + "%",))["n"]
+
+    def _extra(self):
+        d = self.db.get_setting("team_extra") or {}
+        return int(d.get("n") or 0) if d.get("day") == _now().strftime("%Y-%m-%d") else 0
+
+    def _quota(self):
+        """오늘 맡길 글 수: 총무의 하루 몫 + 사장이 오늘 '한 편 더'로 더한 몫."""
+        return int(self.cfg()["daily"]) + self._extra()
+
+    def more(self):
+        """사장이 누른 '오늘 한 편 더': 오늘 몫을 한 편 늘리고 조사팀이 곧 다시 고르게 한다. 하루 EXTRA_MAX편까지. 경비 한도는 그대로 걸린다."""
+        if not self.cfg()["open"]:
+            raise ValueError("업무가 멈춰 있어요. 총무에서 업무를 시작해 주세요")
+        n = self._extra()
+        if n >= self.EXTRA_MAX:
+            raise ValueError(f"오늘은 {self.EXTRA_MAX}편까지 더할 수 있어요")
+        self.db.set_setting("team_extra", {"day": _now().strftime("%Y-%m-%d"), "n": n + 1})
+        self.db.set_setting("team_food_wait", "")
+        self.db.set_setting("team_stock_wait", "")
+        self._res_at = 0
+        self.log("S", "admin", f"오늘 한 편 더 맡김(오늘 몫 {self._quota()}편)")
+        return self.view("office")
 
     def pool(self):
         """조사팀이 보는 글감: 최근에 모은 이슈 전부(기존 블로그의 선별·채택과 상관없이). 내 자료 글감과 이미 본 글감은 뺀다."""
@@ -914,7 +940,7 @@ class Team:
 
     def research(self):
         c = self.cfg()
-        need = int(c["daily"]) - self._today_works()
+        need = self._quota() - self._today_works()
         parts = self.TOPIC_PARTS.get(c["topic"]) or ("news",)
         got = 0
         for part in parts[:-1]:                     # 고루: 오늘 맡긴 글 가운데 이 분야가 제 몫(하루 몫 ÷ 분야 수, 올림)이 안 되면 이 분야부터
@@ -1020,6 +1046,18 @@ class Team:
                 self.db.x("UPDATE bl_issues SET status='rejected', reason='블로그(팀) 글감(쓰지 않음)' WHERE id=? AND source='팀'", (w["issue_id"],))      # 베낀 줄이 기존 블로그의 후보로 넘어가지 않게
                 self.log("A", "note", f"글이 되지 못함: {w['title']}", ok=False)
         for w in self.db.q("SELECT * FROM tm_work WHERE stage='rewrite'"):
+            p = self.db.one("SELECT status FROM bl_posts WHERE id=?", (w["post_id"],))
+            if not p or p["status"] != "pending":   # 고쳐 쓰는 사이에 글이 승인·발행되거나 버려졌다(v7.03) → 고쳐 쓰기 요청을 거둔다(나간 글을 작성팀이 다시 쓰지 않게)
+                a = self._open_ask(w["post_id"])
+                if a:
+                    try:
+                        self.blog.cancel(a["id"])
+                    except Exception:
+                        self.db.x("UPDATE bl_asks SET status='cancelled' WHERE id=?", (a["id"],))
+                gone = not p or p["status"] in ("rejected", "expired")
+                self._set(w, stage="dropped" if gone else "passed")
+                self.log("S", "note" if gone else "pass", "고쳐 쓰는 중에 글이 버려져 요청을 거둠" if gone else "사장이 직접 승인(고쳐 쓰기 요청은 거둠)", post=w["post_id"])
+                continue
             if not self._open_ask(w["post_id"]):
                 last = self.db.one("SELECT status FROM bl_asks WHERE kind IN ('rewrite','naver') AND ref=? ORDER BY id DESC", (w["post_id"],))
                 self._set(w, stage="review", round=w["round"] + 1)
@@ -1044,6 +1082,7 @@ class Team:
             elif p["status"] == "failed" and w["stage"] == "passed" and not self.db.one("SELECT id FROM tm_events WHERE post=? AND team='P' AND ok=0", (w["post_id"],)):
                 self.log("P", "fail", f"「{w['title']}」 발행 실패", post=w["post_id"], ok=False, detail={"why": p["error"] or "", "did": "글은 그대로 두고 사장에게 알림", "fix": "기존 블로그의 글 화면에서 다시 발행"})
                 self.blog.notify(f"발행에 실패했어요: {w['title']}", "블로그(팀) · 발행 실패", key=f"team:pubfail:{w['post_id']}", link="#team/log")
+        self._close_docs()
 
     def _text(self, p):
         nv = json.loads(p["naver"] or "null")
@@ -1174,14 +1213,26 @@ class Team:
         self.log("S", "hold", "사장이 발행을 멈춤", post=w["post_id"])
         return {"ok": True}
 
+    def _close_docs(self):
+        """글이 이미 처리됐는데(다른 화면에서 승인·발행·버림) 결재에 열려 있는 문서를 닫는다(v7.03: 결재 숫자가 남아 있던 일)."""
+        for d in self.db.q("SELECT * FROM tm_docs WHERE state='open' AND kind='reject'"):
+            pid = (json.loads(d["body"] or "{}") or {}).get("post")
+            p = self.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,)) if pid else None
+            if p and p["status"] == "pending":
+                continue
+            state = "approved" if p and p["status"] in ("approved", "publishing", "published", "failed") else "rejected"
+            self.db.x("UPDATE tm_docs SET state=?, decided=?, opinion=? WHERE id=?", (state, _iso(), "글 화면에서 직접 처리함", d["id"]))
+            self.log("S", "decide", f"{d['no']} 닫음(글이 이미 {'승인' if state == 'approved' else '버려'}짐): {d['title']}"[:200], doc=d["id"])
+
     def desk(self):
         """작성팀(예약 작업)이 확인할 때 읽는 일감: 블로그(팀)이 맡긴 글 요청. 답은 기존 주소(/api/blog/ask/<번호>/answer)로 올린다."""
+        self.db.set_setting("team_desk_at", _iso())          # 작성팀이 마지막으로 확인하러 온 시각(화면의 '다음 확인'과 멈춤 알림에 쓴다)
         if not self.cfg()["open"]:
             return {"open": False, "asks": []}
         now = _iso()
         lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > now}       # 아직 쓰는 중인 글감(다른 확인이 받아 감)
         fixes = self.db.q("""SELECT a.id, a.prompt, p.title FROM bl_asks a JOIN bl_posts p ON p.id=a.ref
-                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' ORDER BY a.id LIMIT 20""")      # 검수팀이 되돌린 글 고쳐 쓰기가 새 글보다 먼저(v6.85)
+                             WHERE a.status='open' AND a.kind IN ('rewrite','naver') AND p.origin='team' AND p.status='pending' ORDER BY a.id LIMIT 20""")      # 검수팀이 되돌린 글 고쳐 쓰기가 새 글보다 먼저(v6.85)
         news = self.db.q("SELECT a.id, a.prompt, w.title FROM bl_asks a JOIN tm_work w ON w.ask_id=a.id WHERE a.status='open' AND a.kind='article' AND w.stage='draft' ORDER BY a.id LIMIT 20")
         rows = [r for r in fixes + news if str(r["id"]) not in lease][:self.DESK_MAX]
         for r in rows:
@@ -1527,7 +1578,7 @@ class Team:
         self._last = time.time()
         day, hm = n.strftime("%Y-%m-%d"), n.strftime("%H:%M")
         self.track()
-        if self._today_works() < int(c["daily"]) and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
+        if self._today_works() < self._quota() and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
             self._res_at = time.time()              # 글감은 낮에 선별이 끝나야 생긴다 → 하루 몫이 찰 때까지 30분마다 다시 본다(글감이 없으면 조사팀을 부르지 않는다)
             self.research()
         for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
@@ -1539,12 +1590,156 @@ class Team:
             except Off:
                 pass
             break                                   # 한 번에 한 편만(나머지는 다음 1분에)
+        seen = str(self.db.get_setting("team_desk_at") or "")
+        if seen and (n - datetime.fromisoformat(seen)).total_seconds() >= self.A_STALE_MIN * 60 and self.db.one("SELECT 1 AS x FROM tm_work WHERE stage IN ('draft','rewrite')") and self._once("a_stale", day):
+            self.log("A", "fail", f"작성팀이 {self.A_STALE_MIN}분 넘게 일감을 확인하러 오지 않음", ok=False, detail={"why": "예약 작업이 돌지 않았거나 노트북·Claude 앱이 닿지 않음", "did": "맡긴 글은 그대로 두고 사장에게 알림", "fix": "Claude 앱의 작성팀 예약 작업 3개가 켜져 있는지 확인"})
+            self.blog.notify("작성팀이 일감을 확인하러 오지 않고 있어요. Claude 앱의 작성팀 예약 작업과 노트북을 확인해 주세요", "블로그(팀) · 작성팀", key=f"team:astale:{day}", link="#team/office")
         if hm >= c["standup"] and self._once("standup", day):
             self.standup()
         if hm >= c["report"] and self._once("report", day):
             self.report()
         if n.weekday() == 0 and hm >= c["weekly"] and self._once("weekly", day):
             self.weekly()
+
+    # ---------- 앞으로 할 일(v7.03, 2026-12-10 사용자: "셋 다 대기 중이라고만 나오고 앞으로 뭘 언제 할 건지 전혀 알 수 없다") ----------
+    def _a_next(self, t=None):
+        """작성팀 예약 작업의 다음 확인 시각(매시 A_MINS분)."""
+        t = (t or _now()).replace(second=0, microsecond=0)
+        for h in (0, 1):
+            for m in self.A_MINS:
+                x = t.replace(minute=m) + timedelta(hours=h)
+                if x > t:
+                    return x
+        return t + timedelta(hours=1)
+
+    @staticmethod
+    def _when(t, now=None):
+        """시각을 화면 말로: 오늘이면 14:20, 내일이면 내일 00:00."""
+        now = now or _now()
+        return ("" if t.date() == now.date() else "내일 " if t.date() == (now + timedelta(days=1)).date() else f"{t.month}/{t.day} ") + t.strftime("%H:%M")
+
+    def plan(self):
+        """세 팀이 지금 무엇을 하고 있고 다음에 무엇을 언제 하는지. 기록과 설정에서 읽기만 한다(API를 부르지 않고, 아무것도 바꾸지 않는다).
+        시각은 어림이다: 작성팀은 예약 작업이 도는 분, 조사팀은 30분 간격, 검수팀은 1분 간격에서 셈한다."""
+        c, now = self.cfg(), _now()
+        day, W = now.strftime("%Y-%m-%d"), self._when
+        rows = self.db.q("SELECT * FROM tm_work WHERE created LIKE ? AND NOT (stage='dropped' AND ask_id IS NULL AND post_id IS NULL)", (day + "%",))
+        act = self.db.q("SELECT * FROM tm_work WHERE stage IN ('draft','rewrite','review','rejected','passed') ORDER BY id")
+        quota, given = self._quota(), len(rows)
+        today = {"daily": int(c["daily"]), "extra": self._extra(), "quota": quota, "given": given, "left": max(0, quota - given),
+                 "doing": sum(1 for w in act if w["stage"] in ("draft", "rewrite", "review")), "boss": sum(1 for w in act if w["stage"] == "rejected"),
+                 "queue": sum(1 for w in act if w["stage"] == "passed"),
+                 "pub": self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"],
+                 "dropped": sum(1 for w in rows if w["stage"] == "dropped"), "can_more": bool(c["open"]) and self._extra() < self.EXTRA_MAX}
+        a_next = self._a_next(now)
+        seen = str(self.db.get_setting("team_desk_at") or "")
+        late = int((now - datetime.fromisoformat(seen)).total_seconds() // 60) if seen else None
+        writer = {"last": seen, "next": _iso(a_next), "at": W(a_next), "late": late, "stale": bool(c["open"] and late is not None and late >= self.A_STALE_MIN)}
+        if not c["open"]:
+            off = {"state": "업무 중지", "now": "업무가 멈춰 있어요", "next": "총무에서 업무를 시작하면 일합니다", "at": ""}
+            return {"today": today, "writer": writer, "teams": {k: dict(off) for k in TEAMS}, "works": [], "head": "업무가 멈춰 있어요", "sub": "총무에서 '업무 시작'을 누르면 세 팀이 일을 시작합니다."}
+        lease = {k: v for k, v in dict(self.db.get_setting("team_lease") or {}).items() if v > _iso()}
+        etas = {}
+        try:
+            etas = self.blog.etas()
+        except Exception:
+            pass
+        b_why, works = self.ready("B"), []
+        for w in act:
+            p = self.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],)) if w["post_id"] else None
+            r = {"id": w["id"], "post": w["post_id"], "title": w["title"], "stage": w["stage"], "label": STAGES.get(w["stage"], w["stage"]), "round": w["round"], "who": "A", "next": "", "at": "", "tone": ""}
+            if w["stage"] in ("draft", "rewrite"):
+                a = self.db.one("SELECT id FROM bl_asks WHERE id=? AND status='open'", (w["ask_id"],)) if w["stage"] == "draft" else (self._open_ask(w["post_id"]) if w["post_id"] else None)
+                word = "초안" if w["stage"] == "draft" else "고쳐 쓰기"
+                if a and str(a["id"]) in lease:
+                    got = datetime.fromisoformat(lease[str(a["id"])]) - timedelta(minutes=self.LEASE_MIN)
+                    r.update(next=f"작성팀이 {word} 쓰는 중({got:%H:%M}에 받아 감)", at="쓰는 중", tone="on")
+                else:
+                    r.update(next=f"작성팀이 다음 확인 때 {word}를 씁니다", at=W(a_next))
+            elif w["stage"] == "review":
+                r["who"] = "B"
+                if p and self._art_waiting(p):
+                    r.update(who="A", next="작성팀이 대표 삽화를 만든 뒤 검수합니다", at=W(a_next))
+                elif b_why:
+                    r.update(next=f"검수팀을 부를 수 없어 기다립니다: {b_why}", at="멈춤", tone="bad")
+                else:
+                    r.update(next=f"검수팀이 {w['round']}차 원고를 봅니다", at="1~3분 안", tone="on")
+            elif w["stage"] == "rejected":
+                r.update(who="S", next="사장 결재를 기다립니다(결재에서 다시 쓰게 하기·버리기·발행)", at="결재 대기", tone="boss")
+            else:                                   # passed: 발행 대기열
+                r["who"] = "P"
+                e, nv = etas.get(w["post_id"]) or {}, (json.loads(p["naver"] or "null") or {}) if p else {}
+                if nv.get("warn") and not nv.get("posted"):
+                    r.update(next="네이버는 '숫자 확인'을 기다립니다(글 화면에서 사장이 확인). 블로그스팟은 순서대로 나갑니다", at="확인 필요", tone="boss")
+                elif e.get("hold"):
+                    r.update(next=f"발행 대기: {e['hold']}", at="멈춤", tone="bad")
+                else:
+                    t = e.get("naver") or e.get("blog")
+                    r.update(next="발행 순서를 기다립니다(간격·하루 한도)", at=W(datetime.fromisoformat(t)) if t else "곧")
+            works.append(r)
+        teams = {}
+        # 작성팀
+        mine = [w for w in works if w["who"] == "A"]
+        busy = [w for w in mine if w["tone"] == "on"]
+        if busy:
+            teams["A"] = {"state": "쓰는 중", "now": f"「{busy[0]['title']}」 쓰는 중" + (f" 외 {len(mine) - 1}건" if len(mine) > 1 else ""), "next": "다 쓰면 검수팀으로 넘어갑니다", "at": ""}
+        elif mine:
+            teams["A"] = {"state": "일감 있음", "now": f"맡은 일 {len(mine)}건: 「{mine[0]['title']}」" + (f" 외 {len(mine) - 1}건" if len(mine) > 1 else ""), "next": "다음 확인 때 받아서 씁니다", "at": W(a_next)}
+        else:
+            teams["A"] = {"state": "대기 중", "now": "맡은 글이 없어요", "next": "조사팀이 글감을 맡기면 다음 확인 때 씁니다", "at": W(a_next)}
+        if writer["stale"]:
+            teams["A"].update(state="확인 없음", tone="bad", at="", next=f"{late}분째 일감을 확인하러 오지 않았어요. Claude 앱의 작성팀 예약 작업 3개와 노트북이 켜져 있는지 확인해 주세요")
+        # 검수팀
+        rv = [w for w in works if w["stage"] == "review" and w["who"] == "B"]
+        coming = [w for w in works if w["stage"] in ("draft", "rewrite") or (w["stage"] == "review" and w["who"] == "A")]
+        if b_why:
+            teams["B"] = {"state": "부를 수 없음", "tone": "bad", "now": b_why, "next": "풀리면 밀린 원고부터 봅니다" if rv else "원고가 올라와도 볼 수 없어요", "at": ""}
+        elif rv:
+            teams["B"] = {"state": "검수 중", "now": f"「{rv[0]['title']}」 {rv[0]['round']}차 검수" + (f" 외 {len(rv) - 1}편" if len(rv) > 1 else ""), "next": "통과면 발행 대기열(가게 비교·증권 글은 결재)로, 아니면 작성팀에 돌려보냅니다", "at": "1~3분 안"}
+        elif coming:
+            teams["B"] = {"state": "대기 중", "now": f"작성팀 원고 {len(coming)}편을 기다리는 중", "next": "원고가 올라오면 바로 검수합니다", "at": f"{W(a_next)} 이후"}
+        else:
+            teams["B"] = {"state": "대기 중", "now": "검수할 원고가 없어요", "next": "원고가 올라오면 바로 검수합니다", "at": ""}
+        # 조사팀
+        c_why, parts = self.ready("C"), self.TOPIC_PARTS.get(c["topic"]) or ("news",)
+        topic = self.TOPICS.get(c["topic"], "")
+        tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if c_why:
+            teams["C"] = {"state": "부를 수 없음", "tone": "bad", "now": c_why, "next": "30분마다 스스로 다시 연결해 봅니다" if c_why == "연결 오류 뒤 쉬는 중" else "풀리면 글감을 다시 고릅니다", "at": ""}
+        elif today["left"] <= 0:
+            teams["C"] = {"state": "오늘 몫 끝", "now": f"오늘 몫 {quota}편을 모두 맡겼어요", "next": f"내일 새 글감 {int(c['daily'])}편을 고릅니다({topic})", "at": W(tomorrow)}
+        else:
+            t = max(now + timedelta(minutes=1), datetime.fromtimestamp(getattr(self, "_res_at", 0) + self.RESEARCH_MIN * 60) if getattr(self, "_res_at", 0) else now)
+            waits = [str(self.db.get_setting(f"team_{k}_wait") or "") for k in parts if k in ("food", "stock")]
+            held = len(waits) == len(parts) and all(x > _iso() for x in waits)
+            if held:                                 # 고르지 못해 쉬는 중(맛집·증권)
+                t = max(t, datetime.fromisoformat(min(waits)))
+            now_s = f"글감 {today['left']}편을 더 고를 차례({topic})"
+            if held:
+                now_s = f"글감을 고르지 못해 쉬는 중({topic})"
+            elif parts == ("news",) and not self.pool():
+                now_s = "모인 이슈 가운데 고를 것이 없어요"
+            teams["C"] = {"state": "쉬는 중" if held else "대기 중", "now": now_s, "next": f"글감 {today['left']}편을 다시 고릅니다", "at": W(t)}
+        for k in teams:
+            teams[k].setdefault("tone", "on" if teams[k]["state"] in ("쓰는 중", "검수 중") else "")
+        # 한 줄 요약: 지금 공이 어디에 있고 다음에 무슨 일이 언제 일어나는가
+        boss = [w for w in works if w["tone"] == "boss"]
+        live = [w for w in works if w["tone"] != "boss"]
+        if writer["stale"] and any(w["who"] == "A" for w in works):
+            head, sub = "작성팀이 일감을 확인하러 오지 않고 있어요", teams["A"]["next"]
+        elif live:
+            w = live[0]
+            head, sub = f"「{w['title']}」 — {w['next']}", (f"예정: {w['at']}" if w["at"] else "") + (f" · 진행 중인 원고 {len(live)}편" if len(live) > 1 else "")
+        elif boss:
+            head, sub = f"사장이 정할 글이 {len(boss)}편 있어요", f"「{boss[0]['title']}」 — {boss[0]['next']}"
+        elif c_why:
+            head, sub = f"조사팀을 부를 수 없어 새 글감을 고르지 못하고 있어요: {c_why}", teams["C"]["next"]
+        elif today["left"] <= 0:
+            head = f"오늘 맡긴 {given}편을 모두 마쳤어요(발행 {today['pub']}편 · 버림 {today['dropped']}편)"
+            sub = f"다음 글감은 {teams['C']['at']}에 고릅니다. 오늘 더 쓰게 하려면 '오늘 한 편 더'를 누르세요."
+        else:
+            head, sub = f"진행 중인 원고가 없어요. 조사팀이 {teams['C']['at']}에 {teams['C']['next']}", teams["C"]["now"]
+        return {"today": today, "writer": writer, "teams": teams, "works": works, "head": head, "sub": sub}
 
     # ---------- 화면 ----------
     def brief(self):
@@ -1554,7 +1749,7 @@ class Team:
         pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (_now().strftime("%Y-%m-%d"),))["n"]
         return {"open": c["open"], "docs": docs, "doing": q["draft"] + q["review"] + q["rewrite"], "pub": pub, "todo": self.badges()["all"]}
 
-    def _desk(self, k):
+    def _desk(self, k, plan=None):
         day = _now().strftime("%Y-%m-%d")
         ev = self.db.q("SELECT at, what, kind, ok FROM tm_events WHERE day=? AND team=? ORDER BY id", (day, k))
         stage = {"A": ("draft", "rewrite"), "B": ("review",), "C": ()}[k]
@@ -1563,7 +1758,11 @@ class Team:
         state = ("부를 수 없음" if why and k != "A" and why != "업무 중지 중" else "업무 중지" if why else
                  {"A": "초안 쓰는 중", "B": "검수 중", "C": "조사 중"}[k] if cur else "대기 중")
         dn = self.down(k) if k != "A" and why and why != "업무 중지 중" else None
-        return {"team": k, "state": state, "why": (dn or {}).get("why") or why, "down": dn, "busy": bool(cur) and not why, "work": dict(cur) if cur else None,
+        pl = (plan or {}).get("teams", {}).get(k)
+        if pl:                                      # 상태·지금·다음은 plan 한 곳에서(v7.03)
+            state = pl["state"]
+        return {"team": k, "state": state, "why": (dn or {}).get("why") or why, "down": dn, "busy": (pl["tone"] == "on") if pl else (bool(cur) and not why), "work": dict(cur) if cur else None,
+                "plan": pl,
                 "first": _hm(ev[0]["at"]) if ev else "", "last": _hm(ev[-1]["at"]) if ev else "", "n": len(ev), "last_what": ev[-1]["what"] if ev else ""}
 
     def _work_row(self, w):
@@ -1607,11 +1806,15 @@ class Team:
             for s in sched:
                 s["done"] = done.get(s["k"]) == day
             pub = self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"]
-            return dict(base, desks=[self._desk(k) for k in ("A", "B", "C")], docs=[dict(d) for d in docs], report=rep["day"] if rep else None, msgs=msgs, sched=sched,
+            pl = self.plan()
+            return dict(base, plan=pl, desks=[self._desk(k, pl) for k in ("A", "B", "C")], docs=[dict(d) for d in docs], report=rep["day"] if rep else None, msgs=msgs, sched=sched,
                         pub=pub, cap=self.blog.cfg().get("publish_cap"), fails=self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND ok=0", (day,))["n"],
                         a_times=str(self.db.get_setting("blog_auto_times") or ""))
         if tab == "drafts":
             ws = [self._work_row(w) for w in self.db.q("SELECT * FROM tm_work ORDER BY id DESC LIMIT 60")]
+            nx = {x["id"]: x for x in self.plan()["works"]}
+            for w in ws:                             # 진행 중인 원고에는 다음에 누가 무엇을 언제 하는지 붙인다
+                w["next"], w["at"], w["tone"] = (nx[w["id"]]["next"], nx[w["id"]]["at"], nx[w["id"]]["tone"]) if w["id"] in nx else ("", "", "")
             return dict(base, works=ws, count={s: sum(1 for w in ws if w["stage"] == s) for s in STAGES}, b_ready=self.ready("B"))
         if tab == "draft":
             w = self.db.one("SELECT * FROM tm_work WHERE id=?", (int(a.get("id") or 0),))

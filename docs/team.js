@@ -51,23 +51,35 @@
 
   function office(v) {
     const why = {}; v.desks.forEach((d) => { why[d.team] = d.down; });
-    const work = v.desks.filter((d) => d.busy).length, todo = v.docs.length + (v.report ? 1 : 0) + (v.fails ? 1 : 0);
-    const desk = (d) => `<div class="tm-card tm-desk">${seal(d.team, 1)}<div><div class="tm-row"><b>${NAME[d.team]} <i>${esc(v.teams[d.team].boss)}</i></b>${pill(d.state, d.busy ? "k-" + d.team : d.why && d.why !== "업무 중지 중" && d.team !== "A" ? "bad" : "")}</div>
-      ${d.work ? `<a class="tm-title" href="#team/draft?id=${d.work.id}">${esc(d.work.title || "")}</a>` : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || { A: "20분마다 일감을 확인합니다", B: "원고가 올라오면 바로 봅니다", C: "글감이 모이면 바로 고릅니다" }[d.team])}</span>`}
-      <span class="tm-meta">${d.n ? `오늘 ${d.n}건 · 마지막 ${d.last}` : "오늘 한 일이 아직 없어요"} · <a href="#team/log" data-logteam="${d.team}">업무일지</a></span></div></div>`;
+    const work = v.desks.filter((d) => d.busy).length, stale = !!(v.plan && v.plan.writer.stale), todo = v.docs.length + (v.report ? 1 : 0) + (v.fails ? 1 : 0) + (stale ? 1 : 0);
+    const P = v.plan || { today: {}, writer: {}, teams: {}, works: [], head: "", sub: "" }, td = P.today, live = P.works.filter((w) => w.tone !== "boss");
+    const tone = (t) => ({ on: "lime", bad: "bad", boss: "k-B" })[t] || "";
+    const desk = (d) => { const p = d.plan; return `<div class="tm-card tm-desk">${seal(d.team, 1)}<div><div class="tm-row"><b>${NAME[d.team]} <i>${esc(v.teams[d.team].boss)}</i></b>${pill(d.state, p ? (p.tone === "on" ? "k-" + d.team : tone(p.tone)) : d.busy ? "k-" + d.team : "")}</div>
+      ${p ? `<div class="tm-nx"><span>지금</span><b>${esc(p.now)}</b></div><div class="tm-nx"><span>다음</span><b>${esc(p.next)}${p.at ? ` <em>${esc(p.at)}</em>` : ""}</b></div>`
+        : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || "")}</span>`}
+      <span class="tm-meta">${d.n ? `오늘 ${d.n}건 · 마지막 ${d.last}${d.last_what ? ` ${esc(d.last_what)}` : ""}` : "오늘 한 일이 아직 없어요"} · <a href="#team/log" data-logteam="${d.team}">업무일지</a></span></div></div>`; };
+    const nowCard = () => `<section class="tm-card tm-now">${h2("지금 상황", `${hm(v.now)} 기준`)}
+      <b class="tm-now-h">${esc(P.head)}</b>${P.sub ? `<p class="tm-sub">${esc(P.sub)}</p>` : ""}
+      <div class="tm-stats tm-six">${stat(`${td.given}/${td.quota}`, "오늘 맡김")}${stat(td.doing, "진행 중")}${stat(td.boss, "결재 대기")}${stat(td.queue, "발행 대기")}${stat(td.pub, "발행")}${stat(td.dropped, "버림")}</div>
+      ${P.works.length ? `<div class="tm-flow">${P.works.map((w) => `<a href="${w.stage === "rejected" ? "#team/appr" : `#team/draft?id=${w.id}`}">${seal(w.who)}<span><b>${esc(w.title || "제목 없음")}</b><br><span class="tm-meta">${esc(w.next)}</span></span>${w.at ? pill(w.at, tone(w.tone)) : ""}</a>`).join("")}</div>` : ""}
+      ${v.open && !live.length && td.left <= 0 ? `<div class="tm-btns"><button type="button" class="tm-btn${td.can_more ? " main" : " off"}" data-act="more"${td.can_more ? "" : " disabled"}>오늘 한 편 더 맡기기</button><a class="tm-btn" href="#team/admin">하루 몫 바꾸기</a></div>
+        <p class="tm-meta">누르면 조사팀이 1~2분 안에 글감 하나를 더 고릅니다(오늘 ${td.extra}편 더함, 하루 3편까지). 경비 한도는 그대로 지켜집니다.</p>` : ""}
+      <p class="tm-meta">시각은 어림입니다: 작성팀은 매시 01·20·40분에 확인하고, 검수팀은 원고가 오면 1~3분 안에, 조사팀은 몫이 남아 있으면 30분마다 봅니다.</p></section>`;
     const msg = (m) => m.who === "sys" ? `<p class="tm-line"><span>${hm(m.at)} ${esc(m.text)}</span></p>`
       : say(m.who, hm(m.at), m.text, m.no ? `${esc(m.no)} · ${(m.tos || []).map((k) => `${NAME[k]} ${m.acks[k] ? hm(m.acks[k]) + " 읽음" : k === "A" ? "다음 확인 때 읽음(20분마다)" : !v.open ? "업무 중지" : why[k] ? "답하지 못함" : "답하는 중"}`).join(" · ")}` : "");
     return head("오늘의 사무실", "세 팀이 지금 무엇을 하고 있는지 봅니다.",
-      pill(v.open ? (work ? `일하는 중 ${work}팀` : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + `<a class="tm-pill dk" href="#team/pub">오늘 발행 ${v.pub}편</a>` + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
+      pill(v.open ? (work ? `일하는 중 ${work}팀` : v.plan && v.plan.today.left <= 0 && !v.plan.works.length ? "오늘 몫 끝" : "세 팀 대기 중") : "업무 중지", v.open ? "lime" : "bad") + `<a class="tm-pill dk" href="#team/pub">오늘 발행 ${v.pub}편</a>` + `<a class="tm-pill dk" href="#team/appr">결재 대기 ${v.docs.length}건</a>` + money(v)) + `<div class="tm-body">
       ${v.open ? "" : closed()}
       ${v.open ? v.desks.filter((d) => d.down).map((d) => downCard(d.team, d.down)).join("") : ""}
+      ${v.plan ? nowCard() : ""}
       <section class="tm-card tm-list">${h2("내가 할 일", `${todo}건`)}
+        ${stale ? `<a href="#team/log" data-logteam="A"><span><b>작성팀이 ${P.writer.late}분째 확인하러 오지 않아요</b><br><span class="tm-meta">Claude 앱의 작성팀 예약 작업 3개와 노트북을 확인해 주세요</span></span><i>›</i></a>` : ""}
         ${v.docs.length ? `<a href="#team/appr"><span><b>결재 ${v.docs.length}건</b><br><span class="tm-meta">${esc(v.docs[0].title)}${v.docs.length > 1 ? ` 외 ${v.docs.length - 1}건` : ""}</span></span><i>›</i></a>` : ""}
         ${v.report ? `<a href="#team/report?day=${v.report}"><span><b>안 읽은 보고 1건</b><br><span class="tm-meta">${md(v.report)} 일일 업무 보고</span></span><i>›</i></a>` : ""}
         ${v.fails ? `<a href="#team/log" data-logfail="1"><span><b>오늘 실패 ${v.fails}건</b><br><span class="tm-meta">업무일지에서 경위서를 봅니다</span></span><i>›</i></a>` : ""}
         ${todo ? "" : empty("지금 정할 일이 없어요.")}</section>
       ${h2("오늘 일정")}<div class="tm-grid2">${v.sched.map((s) => `<div class="tm-sch${s.done ? " done" : ""}"><span>${esc(s.t)}</span><b>${esc(s.what)}</b><span>${s.done ? "끝남" : v.open ? "예정" : "업무 중지"}</span></div>`).join("")}
-        <div class="tm-sch"><span>월요일</span><b>주간 회의</b><span>${v.open ? "예정" : "업무 중지"}</span></div><div class="tm-sch"><span>20분마다</span><b>작성팀 일감 확인</b><span>예약 작업</span></div></div>
+        <div class="tm-sch"><span>월요일</span><b>주간 회의</b><span>${v.open ? "예정" : "업무 중지"}</span></div><div class="tm-sch${stale ? " bad" : ""}"><span>${v.plan && v.open ? `다음 ${esc(P.writer.at)}` : "20분마다"}</span><b>작성팀 일감 확인</b><span>${v.plan && P.writer.last ? `마지막 ${hm(P.writer.last)} 확인` : "예약 작업"}</span></div></div>
       ${h2("자리")}${v.desks.map(desk).join("")}
       ${h2("사내 메신저", "팀이 실제로 한 말과 한 일")}
       ${v.msgs.length ? v.msgs.map(msg).join("") : empty("아직 오간 말이 없어요.")}
@@ -82,7 +94,7 @@
     return head("원고", "글 한 편이 누구 손을 거쳐 나가는지 봅니다.",
       pill(`작성 ${c.draft + c.rewrite}`, "dk") + pill(`검수 ${c.review}`, c.review ? "lime" : "dk") + pill(`발행 대기 ${c.passed}`, "dk") + `<a class="tm-pill dk" href="#team/pub">발행 ${c.published} ›</a>`) + `<div class="tm-body">
       ${v.open ? "" : closed()}${v.b_ready && v.b_ready !== "업무 중지 중" && c.review ? `<p class="tm-warn">검수팀을 부를 수 없어요(${esc(v.b_ready)}). 검수 대기 글은 원고 화면에서 직접 통과시킬 수 있어요.</p>` : ""}
-      <section class="tm-card tm-list">${v.works.length ? v.works.map((w) => `<a href="#team/draft?id=${w.id}"><span><b>${esc(w.title || "제목 없음")}</b><br><span class="tm-meta">${md(w.created)} ${hm(w.created)} 맡김${w.round ? ` · ${w.round}차` : ""}${w.published ? ` · ${hm(w.published)} 발행` : ""}</span></span>${pill(w.label, stageCls(w.stage))}</a>`).join("")
+      <section class="tm-card tm-list">${v.works.length ? v.works.map((w) => `<a href="#team/draft?id=${w.id}"><span><b>${esc(w.title || "제목 없음")}</b><br><span class="tm-meta">${md(w.created)} ${hm(w.created)} 맡김${w.round ? ` · ${w.round}차` : ""}${w.published ? ` · ${hm(w.published)} 발행` : ""}</span>${w.next ? `<br><span class="tm-meta tm-nxl">다음: ${esc(w.next)}${w.at ? ` · ${esc(w.at)}` : ""}</span>` : ""}</span>${pill(w.label, stageCls(w.stage))}</a>`).join("")
         : empty("아직 맡긴 원고가 없어요. 글감이 모이면 조사팀이 골라 작성팀에 넘깁니다.")}</section></div>`;
   }
   function draft(v) {
@@ -393,6 +405,7 @@
       } else if (d.act === "hold") { if (confirm("이 글의 발행을 멈출까요?")) await post("hold", { id: Number(d.id) }, "발행을 멈췄어요");
       } else if (d.act === "rate") { const i = $("#tmRate" + d.k); await post("rate", { team: d.k, good: d.good === "1", text: i ? i.value : "" }, "평가를 남겼어요");
       } else if (d.act === "note") { await post("note_set", { id: Number(d.id), pin: d.pin == null ? null : d.pin === "1", off: d.off == null ? null : d.off === "1" });
+      } else if (d.act === "more") { if (confirm("오늘 글 한 편을 더 맡길까요? 조사팀이 글감을 하나 더 고릅니다.")) await post("more", {}, "한 편 더 맡겼어요. 조사팀이 곧 고릅니다");
       } else if (d.act === "retry") {
         b.textContent = "연결해 보는 중";
         const r = await post("retry", { team: d.k });

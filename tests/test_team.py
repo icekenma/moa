@@ -1033,3 +1033,72 @@ def test_flow_icons_one_family(env, tmp_path):
     n = K.SETS["navy"]
     assert BI.render("shield", 60, n["head"], n["acc"], n["soft"]).tobytes() != BI.render("shield", 60, st["head"], st["acc"], st["soft"]).tobytes()
 
+
+
+def test_plan_says_what_happens_next_and_when(env):
+    """v7.03(사용자: "셋 다 대기 중이라고만 나오고 앞으로 뭘 언제 할 건지 알 수 없다"): 지금·다음·언제를 기록에서 읽어 보여 준다."""
+    rt, _ = env
+    t = rt.team
+    assert t.plan()["head"] == "업무가 멈춰 있어요" and t.plan()["teams"]["A"]["state"] == "업무 중지"
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    t.save_cfg({"daily": 1})
+    p0 = t.plan()
+    assert p0["today"]["left"] == 1 and "글감 1편" in p0["teams"]["C"]["next"] and p0["teams"]["C"]["at"] and p0["teams"]["A"]["state"] == "대기 중"
+    t.call["C"] = fake({"say": "네", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    assert t.research()["picked"] == 1
+    p1 = t.plan()                                                                    # 맡긴 글: 작성팀이 다음 확인 때 쓴다(시각이 보인다)
+    assert p1["works"][0]["stage"] == "draft" and "다음 확인" in p1["works"][0]["next"] and re.fullmatch(r"(내일 )?\d\d:\d\d", p1["works"][0]["at"])
+    assert p1["teams"]["A"]["state"] == "일감 있음" and p1["teams"]["B"]["now"].startswith("작성팀 원고 1편") and p1["teams"]["C"]["state"] == "오늘 몫 끝" and "내일" in p1["teams"]["C"]["at"]
+    assert "고유가 피해지원금 신청 방법" in p1["head"]
+    assert t.desk()["asks"] and t.plan()["works"][0]["at"] == "쓰는 중" and t.plan()["teams"]["A"]["state"] == "쓰는 중"      # 받아 간 뒤에는 '쓰는 중'
+    assert rt.db.get_setting("team_desk_at")
+    draft(rt, t)
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    t.save_cfg({"art": "0"})
+    p2 = t.plan()
+    assert p2["works"][0]["stage"] == "review" and p2["works"][0]["who"] == "B" and p2["teams"]["B"]["state"] == "검수 중"
+    v = t.view("office")
+    assert v["plan"]["head"] and v["desks"][1]["plan"]["state"] == "검수 중" and t.view("drafts")["works"][0]["next"]
+    # 작성팀이 오래 안 오면 알린다
+    from datetime import datetime, timedelta
+    rt.db.set_setting("team_desk_at", (datetime.now() - timedelta(minutes=t.A_STALE_MIN + 5)).isoformat(timespec="seconds"))
+    assert t.plan()["writer"]["stale"] and t.plan()["teams"]["A"]["state"] == "확인 없음"
+    # 다 끝난 뒤: 오늘 몫 끝 + 한 편 더
+    rt.blog.reject(p2["works"][0]["post"], "x")
+    t.track()
+    rt.db.set_setting("team_desk_at", datetime.now().isoformat(timespec="seconds"))
+    p3 = t.plan()
+    assert not p3["works"] and p3["today"]["left"] == 0 and "모두 마쳤어요" in p3["head"] and p3["today"]["can_more"]
+    t.more()
+    assert t.plan()["today"]["left"] == 1 and t._quota() == 2
+    t.more(), t.more()
+    with pytest.raises(ValueError, match="3편까지"):
+        t.more()
+
+
+def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
+    rt, _ = env
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    rt.db.x("INSERT INTO tm_work(issue_id,src,stage,title,why,created,updated) VALUES(?,?,?,?,?,datetime('now','localtime'),datetime('now','localtime'))", (ids[1], ids[1], "dropped", "같은 주제", "같은 주제의 글이 이미 있음"))
+    rt.db.x("UPDATE tm_work SET created=replace(created,' ','T'), updated=replace(updated,' ','T')")
+    assert t._today_works() == 0                                                     # 맡기지도 않고 넘긴 줄은 하루 몫을 먹지 않는다
+    t.save_cfg({"daily": 1})
+    t.call["C"] = fake({"say": "네", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    assert t.research()["picked"] == 1 and t._today_works() == 1
+    draft(rt, t)
+    w = rt.db.one("SELECT * FROM tm_work WHERE stage='review'")
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    rt.blog.request_naver(w["post_id"], "검수팀 의견\n- 고칠 것")
+    t._set(w, stage="rewrite")
+    did = t.doc("reject", "제목", "B", {"post": w["post_id"], "why": "x", "items": [], "rounds": 1})
+    assert [a["id"] for a in t.desk()["asks"]]
+    rt.db.set_setting("team_lease", {})
+    rt.db.x("UPDATE bl_posts SET status='published' WHERE id=?", (w["post_id"],))     # 고쳐 쓰는 사이에 사장이 글 화면에서 직접 내보냄
+    assert not t.desk()["asks"]                                                      # 나간 글의 고쳐 쓰기는 작성팀에 내주지 않는다
+    t.track()
+    assert not t._open_ask(w["post_id"]) and rt.db.one("SELECT stage FROM tm_work WHERE id=?", (w["id"],))["stage"] in ("passed", "published")
+    assert rt.db.one("SELECT state FROM tm_docs WHERE id=?", (did,))["state"] == "approved" and t.badges()["appr"] == 0      # 열려 있던 결재도 닫힌다

@@ -394,3 +394,22 @@ html[data-sec="gather"] .tab:not(.on),html[data-sec="gather"] .tab svg{color:rgb
 .ga-tools.ga-lg-tools{margin:-6px 16px 12px;justify-content:flex-end}
 .ga-fresh.ga-found a{display:flex;flex-direction:column;gap:3px}
 .ga-found strong{align-self:flex-start}
+
+/* 웹수집기 연결(v7.23): 따로 도는 프로그램이라 점선 테두리의 '연결 단자' 카드. 연결되면 실선 + 초록 점 */
+.ga-k-wc{background:#E7ECF7;color:var(--ga-ink)}
+.ga-wc{display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--ga-card);border:1px dashed var(--ga-line);border-radius:16px}
+.ga-wc.on{border-style:solid}
+.ga-wc.bad{border-style:solid;border-color:#F0C4BA}
+.ga-wch{display:flex;gap:11px;align-items:flex-start}
+.ga-wch h2{font-size:16px;font-weight:800;letter-spacing:-.02em}
+.ga-wch p{font-size:12.5px;color:var(--ga-ink2);margin-top:2px}
+.ga-wcst{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700}
+.ga-wcst i{flex:none;width:8px;height:8px;border-radius:50%;background:#A6AECB}
+.ga-wc.on .ga-wcst i{background:var(--ga-ok)}
+.ga-wc.bad .ga-wcst{color:var(--ga-bad)}.ga-wc.bad .ga-wcst i{background:var(--ga-bad)}
+.ga-wcf .ga-btn{align-self:stretch}
+.ga-wcfiles{min-width:120px}
+.ga-wcfiles .ga-link{display:block;padding:2px 0;text-align:left;background:none;border:0;font-size:12.5px;word-break:break-all}
+.ga-wcpic{padding:0;border:0;background:none;width:48px;height:48px;border-radius:8px;overflow:hidden;margin:0 4px 4px 0;vertical-align:top}
+.ga-wcpic img{width:100%;height:100%;object-fit:cover;display:block}
+.ga-clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:110px;max-width:220px;word-break:break-all;white-space:pre-line}

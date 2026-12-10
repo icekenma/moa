@@ -31,6 +31,8 @@
     news: '<path d="M5 5h11v14H7a2 2 0 0 1-2-2z"/><path d="M16 9h3v8a2 2 0 0 1-2 2"/><path d="M8 9h5M8 13h5"/>',
     reviews: '<path d="M4 6h16v10H11l-4 4v-4H4z"/><path d="M8 10h8M8 13h5"/>',
     price: '<path d="M4 4h8l8 8-8 8-8-8z"/><circle cx="9" cy="9" r="1.4"/>',
+    // 웹수집기: 창 하나 + 집게(따로 도는 프로그램)
+    wc: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M8 13h8M8 16h5"/>',
   };
 
   addApp({
@@ -72,6 +74,23 @@
       <span>${e.installed ? "켜 두면 정해 둔 시각에 알아서 모으고, '지금 모으기'도 눌러져요." : "lite.ego.app에서 받아 설치하고 첫 실행 안내를 마치면 여기서 바로 쓸 수 있어요."}</span></div>`;
   }
 
+  // 웹수집기 연결(v7.23): 노트북에서 따로 도는 웹수집기 프로그램의 결과를 읽어 온다. 실행·설정은 그 프로그램에서만
+  function wcCard(v) {
+    const w = v.wc || {};
+    const st = !w.on ? "연결 안 됨" : w.busy ? "받아 오는 중…" : w.ok === false ? w.msg : w.ok ? `${w.msg}${w.at ? ` · ${when(w.at)}` : ""}` : "연결해 두었어요. 곧 받아 와요";
+    return `<section class="ga-wc ${!w.on ? "" : w.ok === false ? "bad" : "on"}" aria-labelledby="gaWcT">
+      <div class="ga-wch"><span class="ga-glyph ga-k-wc">${svg(KI.wc, 20, 1.9)}</span>
+        <div><h2 id="gaWcT">웹수집기 연결</h2><p>노트북에서 따로 도는 웹수집기 프로그램의 결과를 여기로 받아 와요. 수집 실행과 설정은 그 프로그램에서 해요.</p></div></div>
+      <p class="ga-wcst"><i aria-hidden="true"></i>${esc(st)}</p>
+      ${w.on ? `<div class="ga-acts"><button type="button" class="ga-btn main" data-wcsync ${w.busy ? "disabled" : ""}>지금 받아 오기</button><button type="button" class="ga-btn" data-wcoff>연결 끄기</button></div>
+        <p class="ga-note">켜져 있으면 ${w.every || 5}분마다 새 결과를 받아 와요. 받은 수집 ${w.jobs || 0}개, 연결 키 ${esc(w.key)}</p>`
+      : `<form id="gaWcForm" class="ga-form ga-wcf">
+          <label class="ga-f"><span>웹수집기 주소</span><input type="text" name="url" value="${esc(w.url || "http://127.0.0.1:8765")}" inputmode="url" autocomplete="off" spellcheck="false"></label>
+          <label class="ga-f"><span>연결 키</span><input type="text" name="token" placeholder="${w.key ? `비워 두면 예전 키(${esc(w.key)})` : "wc_로 시작하는 값"}" autocomplete="off" spellcheck="false"><small>웹수집기 › 설정 › 우석World 연결을 켜면 주소와 키가 나와요. 우석World 서버와 같은 노트북에서 켜 두세요.</small></label>
+          <button type="submit" class="ga-btn main">연결하기</button></form>`}
+    </section>`;
+  }
+
   // 가격 범위 띠: 가장 싼 값 ─ 중간값 ─ 가장 비싼 값
   function range(st) {
     if (!st) return "";
@@ -82,15 +101,18 @@
 
   function jobLine(j) {
     const L = j.last, [sl, sc] = L ? STATE[L.state] || ["", ""] : ["", ""];
-    const lastTxt = j.running ? `지금 모으는 중${j.since ? ` · ${since(j.since)}` : "…"}` : !L ? "아직 안 모았어요" : L.state === "ok" ? `${when(L.ts)} · ${L.n}건${L.new_n ? "" : " · 새 항목 없음"}` : `${when(L.ts)} · ${sl}`;
+    const wc = j.kind === "wc" ? j.wc || {} : null;
+    const lastTxt = wc && wc.running ? "웹수집기가 모으는 중" : j.running ? `지금 모으는 중${j.since ? ` · ${since(j.since)}` : "…"}` : !L ? "아직 안 모았어요" : L.state === "ok" ? `${when(L.ts)} · ${L.n}건${L.new_n ? "" : " · 새 항목 없음"}` : `${when(L.ts)} · ${sl}`;
     return `<li class="ga-job ${j.on ? "" : "off"}" data-job="${j.id}">
       <a class="ga-jmain" href="${j.kind === "auto" ? `#gather/auto?id=${j.id}` : `#gather/rows?id=${j.id}`}">
         <span class="ga-glyph ga-k-${j.kind}">${svg(KI[j.kind], 20, 1.9)}</span>
         <span class="ga-jtxt"><b>${esc(j.name)}${L && L.state === "ok" && L.new_n && !j.running ? `<mark>새 ${L.new_n}</mark>` : ""}</b>
-          <small>${esc(j.kind_name)} · ${esc(j.sched_text)}${j.on ? (j.next && j.kind !== "auto" && !j.running ? ` · 다음 ${esc(when(j.next))}` : "") : " · 쉬는 중"}</small>
+          <small>${esc(j.kind_name)} · ${esc(j.sched_text)}${j.on || wc ? (j.next && j.kind !== "auto" && !j.running ? ` · 다음 ${esc(when(j.next))}` : "") : " · 쉬는 중"}</small>
           <small class="ga-last ${j.running ? "go" : sc}">${j.running ? '<i class="ga-dot"></i>' : ""}${esc(lastTxt)}</small></span>
       </a>
-      <button type="button" class="ga-run" data-run="${j.id}" ${j.running ? "disabled" : ""} aria-label="${esc(j.name)} 지금 모으기">${j.running ? "모으는 중" : "지금 모으기"}</button>
+      ${wc ? `<button type="button" class="ga-run" data-run="${j.id}" ${wc.busy || wc.gone ? "disabled" : ""} aria-label="${esc(j.name)} 결과 새로 받기">${wc.busy ? "받는 중" : "새로 받기"}</button>`
+        : `<button type="button" class="ga-run" data-run="${j.id}" ${j.running ? "disabled" : ""} aria-label="${esc(j.name)} 지금 모으기">${j.running ? "모으는 중" : "지금 모으기"}</button>`}
+      ${wc && wc.gone ? `<p class="ga-jmsg warn">웹수집기에서 지운 수집이에요. 받아 둔 결과만 남아 있어요.</p>` : ""}
       ${L && L.stat && j.kind === "price" ? range(L.stat) : ""}
       ${j.streak >= 2 && !j.running ? `<p class="ga-jmsg bad">${j.streak}번 잇달아 못 모았어요. ${L && L.state === "wall" ? "사람 확인 화면이 떠요. 잠시 쉬었다가 다시 해 보세요." : "주소나 검색어가 바뀌었는지 설정을 확인해 보세요."}</p>` : ""}
       ${L && L.msg && !j.running ? `<p class="ga-jmsg ${L.state === "ok" ? "" : (STATE[L.state] || ["", ""])[1]}">${esc(L.msg)}</p>` : ""}
@@ -103,7 +125,7 @@
       <section class="ga-start"><h2>무엇을 모을까요</h2>
         <p>갈래를 고르면 넣을 칸이 열려요. 만든 뒤 '지금 모으기'를 누르거나 시각을 정해 두면 돼요.</p>
         <div class="ga-kinds">${v.kinds.map((k) => `<a class="ga-kind" href="#gather/new?kind=${k.id}"><span class="ga-glyph ga-k-${k.id}">${svg(KI[k.id], 22, 1.9)}</span><b>${esc(k.name)}</b><small>${esc(k.desc)}</small></a>`).join("")}</div>
-      </section>`;
+      </section>${wcCard(v)}`;
     const F = G.find, U = v.usage || {};
     const mark = (f) => { const a = esc(f.hit.slice(0, f.at)), b = esc(f.hit.slice(f.at, f.at + f.len)), c = esc(f.hit.slice(f.at + f.len)); return `${a}<mark>${b}</mark>${c}`; };
     const found = G.fq && G.fq.trim().length >= 2 ? (!F || F.q !== G.fq.trim() ? `<p class="ga-note ga-fnote">찾는 중…</p>` : F.rows.length
@@ -118,6 +140,7 @@
         <small>${esc(f.job_name)}${f.src ? `, ${esc(f.src)}` : ""} <time>${esc(when(f.ts))}</time></small></a></li>`).join("")}</ol>` : ""}
       <section class="ga-sec"><div class="ga-sh"><h2>내 수집 ${v.jobs.length}개</h2><a class="ga-link" href="#gather/new">새로 만들기</a></div>
         <ul class="ga-jobs">${v.jobs.map(jobLine).join("")}</ul></section>
+      ${wcCard(v)}
       <p class="ga-foot">주소를 열어 보이는 글자와 링크만 읽어요. 사람 확인 화면이 뜨면 넘기지 않고 멈춰요. 정해 둔 시각의 자동 실행은 수집마다 하루 한 번, 자동수집은 하루 몫 안에서 돌아요.${U.rows ? ` 지금 ${U.rows.toLocaleString("ko-KR")}줄, 사진 ${Number(U.pics || 0).toLocaleString("ko-KR")}장(${U.mb || 0}MB)을 보관하고 있어요.` : ""}</p>`;
   }
 
@@ -140,9 +163,12 @@
 
   function cellOf(d, key, i) {
     const v = d[key];
+    if (key === "_files") return `<td class="ga-wcfiles">${(d.imgs || []).map((im) => im.f ? `<button type="button" class="ga-wcpic" data-pic data-wcfile="${esc(im.p)}" data-row="${d._id}" aria-label="사진 원본 받기">${pic(G.rows.job.id, im.f)}</button>` : "").join("")}
+      ${(d.files || []).concat((d.imgs || []).filter((im) => !im.f).map((im) => ({ n: (im.p || "").split("/").pop(), p: im.p }))).map((f) => `<button type="button" class="ga-link" data-wcfile="${esc(f.p)}" data-row="${d._id}">${esc(f.n)}</button>`).join("")}</td>`;
     if (key === "price") return `<td class="num"><b>${won(v)}</b>${d.was ? `<small class="${v < d.was ? "dn" : "up"}">${v < d.was ? "내림" : "오름"} ${won(Math.abs(v - d.was))}</small>` : ""}</td>`;
     const t = esc(v == null ? "" : String(v));
     if (i === 0) return `<th scope="row">${d._new ? '<i class="ga-new" title="새 항목"></i>' : ""}${d.link ? `<a href="${esc(d.link)}" target="_blank" rel="noopener">${t || "(제목 없음)"}</a>` : t}</th>`;
+    if (G.rows && G.rows.job.kind === "wc") return `<td><div class="ga-clip">${t}</div></td>`;          // 웹수집기 칸은 본문·주소가 길 수 있어 세 줄까지
     return `<td class="${key === "desc" ? "wide" : ""}">${t}</td>`;
   }
 
@@ -153,15 +179,16 @@
     if (!R) return `${head("결과", "")}${pick}<p class="ga-note">불러오는 중…</p>`;
     const j = R.job, L = j.last, cols = R.cols, dir = G.sort.startsWith("-"), sk = G.sort.replace(/^-/, "");
     if (j.kind === "topic" || j.kind === "auto") return `${head("결과", "")}${egoStrip(v.ego)}${pick}${jobHead(j, R)}${topicView(j, R)}${hiddenNote(R)}${runLog(R)}`;
+    const strip = j.kind === "wc" ? "" : egoStrip(v.ego);
     const th = (c) => `<th scope="col" ${sk === c[0] ? `aria-sort="${dir ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${esc(c[0])}">${esc(c[1])}</button></th>`;
     const body = R.rows.map((d) => `<tr class="${d._gone ? "gone" : ""}">${cols.map((c, i) => cellOf(d, c[0], i)).join("")}<td class="day">${esc(d._first.slice(5).replace("-", "."))}</td><td class="x"><button type="button" data-hide="${d._id}" aria-label="이 줄 빼기">×</button></td></tr>`).join("");
-    return `${head("결과", "")}${egoStrip(v.ego)}${pick}${jobHead(j, R)}
+    return `${head("결과", "")}${strip}${pick}${jobHead(j, R)}
       ${j.kind === "price" ? trend(R.runs) : ""}
       <div class="ga-tools"><label class="ga-find"><span class="ga-sr">결과에서 찾기</span><input type="search" id="gaQ" value="${esc(G.q)}" placeholder="결과에서 찾기" autocomplete="off" enterkeyhint="search"></label>
         <button type="button" class="ga-tog" data-new aria-pressed="${G.onlyNew}">새 항목만</button></div>
       ${R.match ? `<div class="ga-tw" tabindex="0" role="region" aria-label="${esc(j.name)} 결과 표"><table class="ga-tbl"><thead><tr>${cols.map(th).join("")}<th scope="col" ${sk === "_first" ? `aria-sort="${dir ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="_first">처음 본 날</button></th><th scope="col"><span class="ga-sr">빼기</span></th></tr></thead><tbody>${body}</tbody></table></div>
-        <p class="ga-note">${R.match}줄${R.shown < R.match ? ` 가운데 ${R.shown}줄만 보여요. 전부는 엑셀로 받을 수 있어요` : ""}. 흐리게 보이는 줄은 마지막 수집 때 더는 안 보인 것이에요. 상관없는 줄은 ×로 뺄 수 있어요.</p>`
-        : `<section class="ga-empty"><h2>${j.total ? "찾는 줄이 없어요" : "아직 모은 줄이 없어요"}</h2><p>${j.total ? "찾는 말이나 '새 항목만'을 풀어 보세요." : "'지금 모으기'를 누르면 노트북의 Ego Lite가 열어 보고 채워요. 한 번에 1~2분쯤 걸려요."}</p></section>`}
+        <p class="ga-note">${R.match}줄${R.shown < R.match ? ` 가운데 ${R.shown}줄만 보여요. 전부는 엑셀로 받을 수 있어요` : ""}. ${j.kind === "wc" ? "파일 이름을 누르면 노트북의 웹수집기에서 받아 와요." : "흐리게 보이는 줄은 마지막 수집 때 더는 안 보인 것이에요."} 상관없는 줄은 ×로 뺄 수 있어요.</p>`
+        : `<section class="ga-empty"><h2>${j.total ? "찾는 줄이 없어요" : "아직 모은 줄이 없어요"}</h2><p>${j.total ? "찾는 말이나 '새 항목만'을 풀어 보세요." : j.kind === "wc" ? "웹수집기에서 이 수집을 실행하면 몇 분 안에 여기로 받아 와요." : "'지금 모으기'를 누르면 노트북의 Ego Lite가 열어 보고 채워요. 한 번에 1~2분쯤 걸려요."}</p></section>`}
       ${hiddenNote(R)}${runLog(R)}`;
   }
   const hiddenNote = (R) => (R.hidden ? `<p class="ga-note ga-hid">뺀 것 ${R.hidden}개는 안 보여요. <button type="button" class="ga-link" data-unhide="${R.job.id}">모두 되돌리기</button></p>` : "");
@@ -171,8 +198,10 @@
     return `
       <section class="ga-jhead"><div class="ga-jt"><span class="ga-glyph ga-k-${j.kind}">${svg(KI[j.kind], 20, 1.9)}</span>
           <div><h2>${esc(j.name)}</h2><p>${esc(j.kind_name)} · ${esc(j.sched_text)}${L ? ` · 마지막 ${esc(when(L.ts))}` : ""}</p><p class="ga-opens">${j.opens.map(esc).join(", ")}</p></div></div>
-        <div class="ga-acts"><button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>${j.running ? `<i class="ga-dot"></i>모으는 중${j.since ? ` · ${since(j.since)}` : ""}` : "지금 모으기"}</button>
-          <button type="button" class="ga-btn" data-xlsx="${j.id}" ${R.match ? "" : "disabled"}>엑셀로 받기</button>${j.kind === "auto" ? `<a class="ga-btn" href="#gather/auto?id=${j.id}">${esc(j.auto.unit)}별 보기</a>` : `<a class="ga-btn" href="#gather/new?id=${j.id}">설정</a>`}</div>
+        <div class="ga-acts">${j.kind === "wc" ? `<button type="button" class="ga-btn main" data-run="${j.id}" ${j.wc.busy || j.wc.gone ? "disabled" : ""}>${j.wc.busy ? `<i class="ga-dot"></i>받아 오는 중` : "결과 새로 받기"}</button>`
+          : `<button type="button" class="ga-btn main" data-run="${j.id}" ${j.running ? "disabled" : ""}>${j.running ? `<i class="ga-dot"></i>모으는 중${j.since ? ` · ${since(j.since)}` : ""}` : "지금 모으기"}</button>`}
+          <button type="button" class="ga-btn" data-xlsx="${j.id}" ${R.match ? "" : "disabled"}>엑셀로 받기</button>${j.kind === "auto" ? `<a class="ga-btn" href="#gather/auto?id=${j.id}">${esc(j.auto.unit)}별 보기</a>` : j.kind === "wc" ? `<button type="button" class="ga-btn" data-wcdel="${j.id}">여기서 빼기</button>` : `<a class="ga-btn" href="#gather/new?id=${j.id}">설정</a>`}</div>
+        ${j.kind === "wc" ? `<p class="ga-note">수집 실행과 설정은 노트북의 웹수집기에서 해요. ${j.wc.running ? "지금 웹수집기가 모으는 중이에요." : ""}</p>` : ""}
         ${L && L.state !== "ok" ? `<p class="ga-jmsg ${STATE[L.state][1]}">${esc(STATE[L.state][0])}${L.msg ? `: ${esc(L.msg)}` : ""}</p>` : L && L.msg ? `<p class="ga-jmsg">${esc(L.msg)}</p>` : ""}
       </section>`;
   }
@@ -533,7 +562,7 @@
   // 모으는 중이면 4초마다 다시 본다(끝나면 멈춤). 글을 넣는 중(새 수집 화면)에는 다시 그리지 않는다
   function watch() {
     clearTimeout(G.timer);
-    if (!G.v || !G.v.jobs.some((j) => j.running)) return;
+    if (!G.v || !(G.v.jobs.some((j) => j.running) || (G.v.wc && G.v.wc.busy))) return;
     G.timer = setTimeout(async () => {
       if (!$("#gaApp")) return;
       try {
@@ -542,7 +571,7 @@
         for (const j of G.v.jobs) { if (!was.includes(j.id) || j.running || !j.last) continue;          // 방금 끝난 수집을 알려 준다
           const L = j.last; toast(L.state === "ok" ? `${j.name}: ${L.new_n ? `새 항목 ${L.new_n}건을 모았어요` : "다 봤어요. 새 항목은 없어요"}` : `${j.name}: ${(STATE[L.state] || [L.state])[0]}`, L.state !== "ok" && L.state !== "empty"); }
         if (G.sub === "log") G.lg = await logGet();
-        if (G.sub === "rows" && !G.v.jobs.some((j) => j.id === G.job && j.running)) await loadRows();
+        if (G.sub === "rows" && !G.v.jobs.some((j) => j.id === G.job && j.running) && !(G.rows && G.rows.job.kind === "wc" && G.v.wc.busy)) await loadRows();
         else if (G.sub === "rows" && G.rows) G.rows.job = G.v.jobs.find((j) => j.id === G.job) || G.rows.job;
         if (G.sub === "auto" && G.av === "plan" && G.plan) G.plan = await GET(`/api/gather/job/${G.plan.job.id}/auto`);
         if (G.sub !== "new" && G.sub !== "read" && !(G.sub === "auto" && G.av === "wiz")) draw();
@@ -589,7 +618,8 @@
     if (G.sub === "auto" && !t("[data-del]") && await autoClick(e)) return;
     if ((x = t("[data-run]"))) {
       x.disabled = true;
-      try { G.v = await api("POST", `/api/gather/job/${x.dataset.run}/run`); toast("노트북의 Ego Lite가 모으기 시작했어요"); }
+      const isWc = (G.v.jobs.find((j) => j.id === Number(x.dataset.run)) || {}).kind === "wc";
+      try { G.v = await api("POST", `/api/gather/job/${x.dataset.run}/run`); toast(isWc ? "웹수집기에서 새 결과를 받아 오는 중이에요" : "노트북의 Ego Lite가 모으기 시작했어요"); }
       catch (err) { x.disabled = false; throw err; }
       if (G.rows && G.rows.job.id === Number(x.dataset.run)) G.rows.job = G.v.jobs.find((j) => j.id === G.rows.job.id) || G.rows.job;
       if (G.plan && G.plan.job.id === Number(x.dataset.run)) G.plan.job = G.v.jobs.find((j) => j.id === G.plan.job.id) || G.plan.job;
@@ -605,6 +635,16 @@
         await bkSave(blob, name); }
       finally { x.disabled = false; }
       return;
+    }
+    if ((x = t("[data-wcfile]"))) {
+      const blob = await apiBlob(`/api/gather/job/${G.rows.job.id}/row/${x.dataset.row}/file`, { p: x.dataset.wcfile });
+      return bkSave(blob, x.dataset.wcfile.split("/").pop());
+    }
+    if (t("[data-wcsync]")) { await api("POST", "/api/gather/wc/sync"); toast("웹수집기에서 받아 오는 중이에요"); await reload(); return; }
+    if (t("[data-wcoff]")) { await api("POST", "/api/gather/wc/off"); toast("웹수집기 연결을 껐어요. 받아 둔 결과는 그대로예요"); await reload(); return; }
+    if ((x = t("[data-wcdel]"))) {
+      if (x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "받아 둔 결과를 지워요. 한 번 더 누르기"; return; }
+      G.v = await api("DELETE", `/api/gather/job/${x.dataset.wcdel}`); G.rows = null; G.job = null; toast("뺐어요. 웹수집기의 수집과 결과는 그대로예요"); location.hash = "#gather/home"; return;
     }
     if ((x = t("[data-kind]"))) { G.kind = x.dataset.kind; return draw(); }
     if ((x = t("[data-onoff]"))) { G.v = await api("PUT", `/api/gather/job/${x.dataset.onoff}`, { on: !G.edit.on }); G.edit = G.v.jobs.find((j) => j.id === G.edit.id); toast(G.edit.on ? "자동 실행을 다시 켰어요" : "자동 실행을 쉬어요"); return draw(); }
@@ -633,6 +673,14 @@
     qTimer = setTimeout(() => { loadRows().then(draw).catch(() => {}); }, 280);
   }
   async function onSubmit(e) {
+    if (e.target.id === "gaWcForm") {
+      e.preventDefault();
+      const fd = new FormData(e.target), b = e.target.querySelector("button[type=submit]");
+      b.disabled = true;
+      try { await api("POST", "/api/gather/wc", { url: fd.get("url"), token: fd.get("token") }); toast("웹수집기와 연결했어요. 결과를 받아 오는 중이에요"); await reload(); }
+      finally { b.disabled = false; }
+      return;
+    }
     if (e.target.id !== "gaForm") return;
     e.preventDefault();
     const E = G.edit, d = readForm(e.target, E ? E.kind : G.kind);

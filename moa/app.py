@@ -1776,6 +1776,34 @@ def create_app(rt, updater=None):
         return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Cache-Control": "no-store", "X-File-Name": urlquote(name)})
 
+    # 웹수집기 연결(v7.23, gather_wc.py): 노트북의 웹수집기 결과를 읽어 오기만 한다
+    @app.get("/api/gather/wc")
+    def gather_wc_status():
+        return jsonify(rt.gather.wc.status())
+
+    @app.post("/api/gather/wc")
+    def gather_wc_connect():
+        return _ga(rt.gather.wc.connect, body())
+
+    @app.post("/api/gather/wc/off")
+    def gather_wc_off():
+        return _ga(rt.gather.wc.off)
+
+    @app.post("/api/gather/wc/sync")
+    def gather_wc_sync():
+        if not rt.gather.wc.cfg()["on"]:
+            return jsonify({"error": "웹수집기 연결이 꺼져 있어요"}), 400
+        rt.gather.wc.kick()
+        return jsonify(rt.gather.wc.status())
+
+    @app.post("/api/gather/job/<int:jid>/row/<int:rid>/file")
+    def gather_wc_file(jid, rid):
+        try:
+            data, name, ctype = rt.gather.wc.file(jid, rid, str(body().get("p") or ""))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        return Response(data, mimetype=ctype, headers={"Cache-Control": "no-store", "X-File-Name": urlquote(name)})
+
     # ---------- 블로그(이슈형 반자동 블로그, v5.74) ----------
     def _blog(fn, *a):
         try:

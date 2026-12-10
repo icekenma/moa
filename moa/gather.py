@@ -1,4 +1,4 @@
-"""수집(v6.31): 노트북의 Ego Lite 브라우저로 원하는 정보를 모아 표로 쌓는다.
+"""수집(v6.31): 노트북의 Ego Lite 브라우저로 원하는 정보를 모아 표로 쌓는다. 웹수집기 프로그램 결과도 비춰 본다(v7.23, gather_wc.py, 읽기만).
 
 - 사용자 요청(2026-12-08): "에고라이트 브라우저를 활용해서 원하는 정보를 자동으로 수집하는 프로그램". 갈래는 넷:
   page(주소·항목을 직접 지정), news(뉴스·이슈·정책 공지), reviews(가게 후기 글 목록), price(가격·중고 시세).
@@ -32,7 +32,9 @@ KINDS = {
     "news": ("뉴스·공지", "검색어로 최신 기사, 주소로 공지 게시판"),
     "reviews": ("가게 후기", "가게 이름으로 블로그 후기 글 목록"),
     "price": ("가격·시세", "제품 이름으로 신품가·중고 시세"),
+    "wc": ("웹수집기", "노트북의 웹수집기 프로그램 결과(읽기만)"),
 }
+NO_NEW = ("auto", "wc")          # '새 수집'에서 고르는 갈래가 아닌 것(자동수집은 따로, 웹수집기는 그 프로그램에서 만든다)
 PRICE_SITES = {
     "bunjang": ("번개장터", "https://m.bunjang.co.kr/search/products?q={q}"),
     "joongna": ("중고나라", "https://web.joongna.com/search/{q}"),
@@ -385,6 +387,8 @@ class Gather:
         for _name, _act in (("add", "수집 만들기"), ("save", "수집 고치기"), ("remove", "수집 지우기")):      # 수집을 만들고 고치고 지운 일도 로그에 적는다(v6.51)
             setattr(self, _name, self._logged(getattr(self, _name), _name, _act))
         self.auto = Auto(self)           # 자동수집: 분류를 골라 두면 돌아가며 모은다(gather_auto.py)
+        from .gather_wc import WebCollectorLink
+        self.wc = WebCollectorLink(self)    # 웹수집기 결과 비춰 보기(읽기만, gather_wc.py)
 
     @property
     def ego(self):
@@ -396,6 +400,8 @@ class Gather:
         kind = (old or {}).get("kind") or d.get("kind")
         if kind == "auto":
             return self.auto.clean(d, old)
+        if kind == "wc":
+            raise ValueError("웹수집기 수집은 노트북의 웹수집기 프로그램에서 만들고 고쳐요. 여기서는 결과를 받아 보기만 해요")
         if kind not in KINDS:
             raise ValueError("수집 갈래를 골라 주세요")
         c = d.get("cfg") or {}
@@ -501,7 +507,7 @@ class Gather:
 
     def add(self, d):
         name, kind, cfg, sched = self._clean(d)
-        if (self.db.one("SELECT COUNT(*) AS n FROM ga_jobs") or {"n": 0})["n"] >= 40:
+        if (self.db.one("SELECT COUNT(*) AS n FROM ga_jobs WHERE kind!='wc'") or {"n": 0})["n"] >= 40:
             raise ValueError("수집은 40개까지 둘 수 있어요. 안 쓰는 것을 지워 주세요")
         if kind == "auto" and (self.db.one("SELECT COUNT(*) AS n FROM ga_jobs WHERE kind='auto'") or {"n": 0})["n"] >= self.auto.limits()["max_plans"]:
             raise ValueError("자동수집은 8개까지 둘 수 있어요. 안 쓰는 것을 지워 주세요")
@@ -523,6 +529,8 @@ class Gather:
         self._job(jid)
         if jid in self.running:
             raise ValueError("지금 모으는 중이에요. 끝난 뒤에 지워 주세요")
+        if self._job(jid)["kind"] == "wc":
+            self.wc.forget(self._job(jid)["cfg"].get("wc"))
         for t in ("ga_rows", "ga_runs", "ga_targets", "ga_stores"):
             self.db.x(f"DELETE FROM {t} WHERE job_id=?", (jid,))
         shutil.rmtree(os.path.join(self.img_dir, str(int(jid))), ignore_errors=True)
@@ -541,7 +549,7 @@ class Gather:
     def pages(self, job):
         """이 수집이 여는 주소들: [{url, src, opt}]"""
         k, c = job["kind"], job["cfg"]
-        if k == "auto":
+        if k in NO_NEW:
             return []
         q = quote(c.get("query") or "")
         out = []
@@ -623,6 +631,11 @@ class Gather:
     def run(self, jid, auto=False):
         """화면의 '지금 모으기'. 뒤에서 돌리고 바로 돌아온다."""
         job = self._job(jid)
+        if job["kind"] == "wc":           # 웹수집기 수집은 그 프로그램이 모은다. 여기서는 결과를 지금 다시 받아 오기만
+            if not self.wc.cfg()["on"]:
+                raise ValueError("웹수집기 연결이 꺼져 있어요. 수집함 맨 아래 '웹수집기 연결'에서 켜 주세요")
+            self.wc.kick()
+            return self.view()
         with self._mu:
             if jid in self.running:
                 raise ValueError("이미 모으는 중이에요")
@@ -871,6 +884,8 @@ class Gather:
         job = self._job(jid)
         if job["kind"] == "auto":
             raise ValueError("자동수집은 '자동수집 더 만들기'로 만들어 주세요")
+        if job["kind"] == "wc":
+            raise ValueError("웹수집기 수집은 그 프로그램에서 복사해 주세요")
         return self.add({"kind": job["kind"], "name": (job["name"][:36] + " 복사"), "cfg": job["cfg"], "sched": dict(job["sched"], mode="off")})
 
     def find(self, q, limit=60):
@@ -916,6 +931,8 @@ class Gather:
     # ---------- 자동 실행(1분에 한 번 불린다) ----------
     def due(self, job, now=None):
         now = now or datetime.now()
+        if job["kind"] == "wc":
+            return False
         if job["kind"] == "auto":
             return self.auto.due(job, now)
         s = job["sched"]
@@ -927,6 +944,10 @@ class Gather:
 
     def tick(self, now=None):
         now = now or datetime.now()
+        try:
+            self.wc.tick()              # 웹수집기 결과 받아 오기(5분마다, 뒤에서)
+        except Exception:
+            pass
         for jid, ts in list(self.running.items()):          # 한 시간 넘게 안 끝난 수집은 멈춘 것으로 보고 풀어 준다(다른 수집이 계속 밀리지 않게)
             try:
                 old = (datetime.now() - datetime.fromisoformat(ts)).total_seconds() > STUCK_MIN * 60
@@ -958,6 +979,8 @@ class Gather:
 
     def next_at(self, job, now=None):
         now = now or datetime.now()
+        if job["kind"] == "wc":
+            return job["cfg"].get("next")
         if job["kind"] == "auto":
             return self.auto.next_at(job, now)
         s = job["sched"]
@@ -977,6 +1000,11 @@ class Gather:
 
     # ---------- 보기 ----------
     def cols_of(self, job):
+        if job["kind"] == "wc":
+            cols = [[c["id"], c["name"]] for c in job["cfg"].get("cols") or []] or [["title", "제목"]]
+            if self.db.one("""SELECT 1 AS x FROM ga_rows WHERE job_id=? AND (data LIKE '%"files":%' OR data LIKE '%"imgs":%') LIMIT 1""", (job["id"],)):
+                cols.append(["_files", "파일"])
+            return cols
         if job["kind"] != "page":
             return [list(c) for c in COLS[job["kind"]]]
         c = job["cfg"]
@@ -1010,6 +1038,11 @@ class Gather:
             return {"id": jid, "name": job["name"], "kind": "auto", "kind_name": f"자동수집 {pr['sector_name']}", "on": job["on"], "cfg": job["cfg"], "sched": job["sched"],
                     "sched_text": pr["every"], "next": self.next_at(job), "last": last, "total": total, "running": jid in self.running, "opens": ["네이버 플레이스", "블로그"] if pr["mode"] == "store" else ["블로그", "뉴스"],
                     "auto": pr, **more}
+        if job["kind"] == "wc":
+            c = job["cfg"]
+            return {"id": jid, "name": job["name"], "kind": "wc", "kind_name": "웹수집기", "on": job["on"], "cfg": {"mode": c.get("mode"), "url": c.get("url")}, "sched": job["sched"],
+                    "sched_text": c.get("sched_text") or "직접 실행", "next": c.get("next"), "last": last, "total": total, "running": False, "opens": ["웹수집기"],
+                    "wc": {"gone": bool(c.get("gone")), "running": bool(c.get("running")), "busy": self.wc.st["busy"]}, **more}
         return {"id": jid, "name": job["name"], "kind": job["kind"], "kind_name": KINDS[job["kind"]][0], "on": job["on"], "cfg": job["cfg"], "sched": job["sched"],
                 "sched_text": self._sched_text(job["sched"]), "next": self.next_at(job), "last": last, "total": total, "running": jid in self.running,
                 "opens": list(dict.fromkeys(p.get("type") if p.get("as") in ("reviews", "news") and job["kind"] == "topic" else _host(p["url"]) for p in self.pages(job))), **more}
@@ -1032,7 +1065,7 @@ class Gather:
         if st.get("ready") is None and not self.ego.runner:
             self.ego.job(lambda: self.ego.status())           # 첫 확인은 뒤에서(노드 프로세스가 떠 몇 초 걸린다)
         return {"jobs": jobs, "fresh": fresh[:14], "usage": self.usage(), "ego": {"installed": st.get("installed"), "ready": st.get("ready"), "msg": st.get("msg", "")},
-                "kinds": [{"id": k, "name": v[0], "desc": v[1]} for k, v in KINDS.items() if k != "auto"],
+                "kinds": [{"id": k, "name": v[0], "desc": v[1]} for k, v in KINDS.items() if k not in NO_NEW], "wc": self.wc.status(),
                 "price_sites": [{"id": k, "name": v[0]} for k, v in PRICE_SITES.items()], "max_urls": MAX_URLS,
                 "topic": {"from": [{"id": k, "name": v} for k, v in TOPIC_FROM.items()], "per": PER_RUN, "per_max": PER_MAX, "imgs": IMGS, "imgs_max": IMGS_MAX}}
 
@@ -1056,7 +1089,7 @@ class Gather:
                 continue
             if ql and ql not in _flat(" ".join(str(v) for v in d.values())):
                 continue
-            d.update(_new=new, _gone=bool(last_ok) and r["last_run"] < last_ok, _first=r["first_ts"][:10], _last=r["last_ts"][:10])
+            d.update(_new=new, _gone=job["kind"] != "wc" and bool(last_ok) and r["last_run"] < last_ok, _first=r["first_ts"][:10], _last=r["last_ts"][:10])
             if topic and not full:           # 목록에는 본문 앞부분과 사진 이름만
                 body = d.pop("body", "") or ""
                 d.update(_n=len(body), _lead=(body[:220].replace("\n", " ") if body else d.get("desc", "")), _pics=[im["f"] for im in d.pop("imgs", None) or [] if im.get("f")])
@@ -1079,11 +1112,13 @@ class Gather:
         v = self.rows(jid, q, only_new, sort, limit=MAX_ROWS, full=True, store=store, tkey=tkey)
         cols, kind = v["cols"], v["job"]["kind"]
         kind = "topic" if kind == "auto" else kind
-        extra = ["이전 가격"] if kind == "price" else ["본문", "사진 수", "사진 주소"] if kind == "topic" else []
+        cols = [c for c in cols if c[0] != "_files"]
+        extra = ["이전 가격"] if kind == "price" else ["본문", "사진 수", "사진 주소"] if kind == "topic" else ["파일"] if kind == "wc" else []
         head = [c[1] for c in cols] + extra + ["링크", "처음 본 날", "마지막 확인"]
         body = []
         for d in v["rows"]:
-            more = [d.get("was") or ""] if kind == "price" else [d.get("body", ""), len(d.get("imgs") or []), "\n".join(im["src"] for im in d.get("imgs") or [])] if kind == "topic" else []
+            more = ([d.get("was") or ""] if kind == "price" else [d.get("body", ""), len(d.get("imgs") or []), "\n".join(im["src"] for im in d.get("imgs") or [])] if kind == "topic"
+                    else ["\n".join(f["n"] for f in d.get("files") or []) + ("\n" if d.get("files") and d.get("imgs") else "") + "\n".join((im.get("p") or "").rsplit("/", 1)[-1] for im in d.get("imgs") or [])] if kind == "wc" else [])
             body.append([d.get(c[0], "") for c in cols] + more + [d.get("link", ""), d["_first"], d["_last"]])
         name = re.sub(r'[\\/:*?"<>|]+', " ", v["job"]["name"]).strip() or "수집"
         return xlsx(name, head, body), f"{name} {datetime.now():%Y%m%d}.xlsx"

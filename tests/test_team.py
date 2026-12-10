@@ -1233,6 +1233,42 @@ def test_hand_mode_boss_asks_chat_and_pastes(env):
         with pytest.raises(ValueError, match="그림을 기다리는 글이 아니"):
             t.hand_art(pid, data="x")
 
+def test_review_blocks_only_real_problems(env):
+    """v7.14(사용자: "검수팀 죄다 보완·반려야, 너무 심해"): 다듬을 거리(must=false)만 있으면 통과, 틀린 숫자 같은 must 의견만 되돌린다.
+    검수팀에는 실제로 나가는 차례·글자만 보여 준다(목록 표기·형광펜 없이, 고지는 맨 위)."""
+    from moa import blog_render as R
+    rt, _ = env
+    t = ready(rt)
+    t.save_cfg({"daily": 1})
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    t.call["C"] = fake({"say": "네", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    t.research()
+    draft(rt, t)
+    for a in [x for x in rt.blog.asks(team=True) if x["kind"] == "naver"]:
+        rt.blog.cancel(a["id"])
+    w = rt.db.one("SELECT * FROM tm_work")
+    rt.db.x("UPDATE bl_posts SET level='pass', chk=? WHERE id=?", (json.dumps({"level": "pass", "flags": []}), w["post_id"]))
+    sent = []
+    t.call["B"] = fake({"pass": False, "checks": {"rule": True, "voice": False, "title": False, "facts": True},
+                        "comments": [{"where": "제목", "say": "더 짧게", "must": False}, {"where": "둘째 구역", "say": "순서를 바꾸세요", "must": False}], "summary": "다듬으면 좋음"}, sent)
+    assert t.review(w) == "passed"
+    txt = sent[-1].split("원고:\n", 1)[1].split("\n\n의견마다", 1)[0]
+    assert "['" not in txt and "==" not in txt and txt.startswith("제목:") and "## " in txt
+    # must 의견이 있으면 되돌리고, 다듬기는 두 개까지만 덧붙인다
+    rt.db.x("UPDATE tm_work SET stage='review', round=1 WHERE id=?", (w["id"],))
+    rt.db.x("UPDATE bl_posts SET status='pending' WHERE id=?", (w["post_id"],))
+    t.call["B"] = fake({"pass": False, "checks": {"rule": True, "voice": True, "title": True, "facts": False},
+                        "comments": [{"where": "12,000원", "say": "확인된 사실에 없는 값", "must": True}, {"say": "a", "must": False}, {"say": "b", "must": False}, {"say": "c", "must": False}], "summary": "숫자"})
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rewrite"
+    ask = next(x for x in rt.blog.asks(team=True) if x["kind"] == "naver" and x["ref"] == w["post_id"])
+    assert "확인된 사실에 없는 값" in ask["prompt"] and ask["prompt"].count("(다듬기)") == 2
+    # 고지는 요약보다 먼저
+    n = {"intro": ["요약"], "sections": [{"heading": "a", "lines": ["이 글은 직접 방문한 후기가 아니라, 공개된 정보를 모아 견준 정리 글입니다.", "결론 문장."]}]}
+    note, rest = R.lead_note(n)
+    assert note.startswith("이 글은 직접 방문한") and rest["sections"][0]["lines"] == ["결론 문장."]
+    html = "".join(b.get("html", "") for b in R.naver_blocks(n, ""))
+    assert html.index("직접 방문한") < html.index("요약")
+
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env
     t = ready(rt)

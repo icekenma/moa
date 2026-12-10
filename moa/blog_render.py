@@ -176,6 +176,22 @@ def calc_runs(lines):
     return out
 
 
+NOTE_KEYS = ("직접 방문한 후기가 아니라", "권유가 아닙니다")
+
+
+def lead_note(n):
+    """첫 구역 첫머리의 고지(방문 후기 아님·투자 권유 아님)를 꺼내 글 맨 위로 올린다(v7.14, 검수팀이 '고지를 맨 첫 줄로'를 되풀이해서).
+    (고지 글, 고지를 뺀 n). 고지가 없으면 ("", n)."""
+    secs = n.get("sections") if isinstance(n, dict) else None
+    if not isinstance(secs, list) or not secs or not isinstance(secs[0], dict):
+        return "", n
+    lines = [str(x) for x in (secs[0].get("lines") or [])] if isinstance(secs[0].get("lines"), list) else []
+    for i, x in enumerate(lines[:2]):
+        if any(k in plain(x) for k in NOTE_KEYS):
+            return plain(x).strip("= "), dict(n, sections=[dict(secs[0], lines=lines[:i] + lines[i + 1:])] + list(secs[1:]))
+    return "", n
+
+
 def _nv(text, size=16, color="#222222", bold=False):
     # 색·굵기를 줄마다 직접 준다: 안 주면 바로 앞 소제목의 초록·굵게가 다음 문단에 묻어난다(2026-12-07 실제 화면)
     st = f"font-family:{NV_FONT};font-size:{size}px;color:{color};font-weight:{700 if bold else 400};"
@@ -193,6 +209,10 @@ def _nv_outro(n, url):
 def naver_parts(n, url):
     """(html, text). 링크는 앱이 붙인다(원본이 발행된 뒤)."""
     hs, ts = [], []
+    note, n = lead_note(n)
+    if note:
+        hs.append(_nv("ⓘ " + t(note), 14, "#5b6470"))
+        ts.append(note)
     for line in n.get("intro", []):
         hs.append(_nv("✔ " + t(line), 19, "#1f2d3d", True))
         ts.append(plain(line))
@@ -287,6 +307,9 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
             out.append({"html": "".join(hs), "text": "\n".join(ts)})
     if cover:
         out.append({"img": cover})
+    note, n = lead_note(n)
+    if note:                                     # 고지는 요약보다 먼저, 작고 차분하게
+        txt([_nv("ⓘ " + t(note), 14, "#5b6470")], [note])
     txt([_nv("✔ " + t(x), 19, "#1f2d3d", True) for x in n.get("intro", [])] + [_NV_GAP], [plain(x) for x in n.get("intro", [])])
     if extra.get("mascot"):                      # 블로그 캐릭터 움짤(v6.55): 요약 바로 아래
         out.append({"img": extra["mascot"]})

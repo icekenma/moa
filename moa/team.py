@@ -58,8 +58,9 @@ def plain(team, err):
 
 SYS_C = ("너는 한국어 생활 정보 블로그 편집부의 조사팀장이다. 검색하는 사람이 지금 궁금해할 주제를 고르고 근거를 든다. "
          "모르는 숫자·날짜는 지어내지 말고 '확인 필요'라고 적는다. 반드시 JSON 한 덩어리로만 답한다.")
-SYS_B = ("너는 한국어 생활 정보 블로그 편집부의 검수팀장이다. 작성팀 원고를 독자 눈으로 엄격하게 본다. 칭찬하지 말고 고칠 점만 짧게 적는다. "
-         "원고에 없는 사실을 지어내 요구하지 않는다. 반드시 JSON 한 덩어리로만 답한다.")
+SYS_B = ("너는 한국어 생활 정보 블로그 편집부의 검수팀장이다. 네 일은 독자에게 틀린 정보나 위험한 말이 나가지 않게 막는 것이다. "
+         "사실·숫자·규정 위반은 엄격하게 막고, 문장 다듬기·제목 길이·구성 순서 같은 취향은 고칠 거리로만 적고 원고를 되돌리지 않는다. "
+         "칭찬하지 말고 짧게 적는다. 원고에 없는 사실을 지어내 요구하지 않는다. 반드시 JSON 한 덩어리로만 답한다.")
 
 
 class Off(Exception):
@@ -1110,14 +1111,20 @@ class Team:
         self._close_docs()
 
     def _text(self, p):
+        """검수팀에 보여 줄 원고: 실제로 나가는 차례대로, 글자만(목록 표기·형광펜 표시 없이, v7.14 — 검수팀이 ['…']·==…== 표기를 고치라고 되풀이해서)."""
+        from .blog_render import lead_note, plain
         nv = json.loads(p["naver"] or "null")
         c = nv or json.loads(p["content"] or "{}")
-        out = [f"제목: {c.get('title') or p['title']}", str(c.get("intro") or "")]
+        note, c = lead_note(c)
+        lines = lambda v: [v] if isinstance(v, str) else [str(x) for x in v] if isinstance(v, list) else []      # noqa: E731
+        out = [f"제목: {c.get('title') or p['title']}"]
+        if note:
+            out.append(f"[글 맨 위 고지 — 앱이 넣음] {note}")
+        out += ["[요약] " + plain(x) for x in lines(c.get("intro"))]
         for s in c.get("sections") or []:
-            out.append("## " + str(s.get("heading") or s.get("title") or ""))
+            out.append("## " + plain(str(s.get("heading") or s.get("title") or "")))
             for k in ("body", "lines", "paragraphs", "bullets", "items"):
-                v = s.get(k)
-                out.append(v if isinstance(v, str) else "\n".join(str(x) for x in v) if isinstance(v, list) else "")
+                out += [plain(x) for x in lines(s.get(k))]
         return "\n".join(x for x in out if x)[:14000]
 
     @staticmethod
@@ -1160,11 +1167,15 @@ class Team:
                          "제목 기준: 검색 결과에서 잘리지 않게 짧고, 무엇을 알려 주는지 분명하게.\n"
                          f"사실 기준: 원고의 숫자·날짜·금액은 아래 확인된 사실 안에 있어야 한다.\n확인된 사실:\n{facts or '- 없음'}\n\n"
                          + (extra + "\n\n" if extra else "") + f"원고:\n{self._text(p)}\n\n"
+                         "의견마다 must 를 정한다. must=true 는 이것만: 확인된 사실에 없거나 다른 숫자·날짜·금액·주소, 사실과 어긋나는 문장, 회사 규정 위반, 위 글 종류 기준 위반(가 본 척·권유 등). "
+                         "그 밖의 것(제목 다듬기, 문장 순서, 소제목 표현, 반복 줄이기, 글투 다듬기)은 must=false 이고 원고를 되돌리는 이유가 아니다. "
+                         "고지 문장의 위치, 요약 표기, 형광펜·목록 기호는 앱이 정하므로 의견을 내지 않는다. 의견은 must 부터, 모두 합쳐 6개 안쪽.\n"
                          '답 형식: {"pass":true/false,"checks":{"rule":true/false,"voice":true/false,"title":true/false,"facts":true/false},'
-                         '"comments":[{"where":"원고의 어느 부분(짧게 인용)","say":"무엇을 어떻게 고칠지"}],"summary":"한 문장 결론","note":"앞으로 모든 글에 적용할 기준이 새로 생겼으면 한 문장, 없으면 빈 문자열"}',
+                         '"comments":[{"where":"원고의 어느 부분(짧게 인용)","say":"무엇을 어떻게 고칠지","must":true/false}],"summary":"한 문장 결론","note":"앞으로 모든 글에 적용할 기준이 새로 생겼으면 한 문장, 없으면 빈 문자열"}',
                          f"{w['round']}차 원고 검수", post=p["id"])
         checks = {k: bool((data.get("checks") or {}).get(k, True)) for k, _ in CHECKS}
-        com = [{"where": str(x.get("where") or "")[:120], "say": str(x.get("say") or "")[:300]} for x in (data.get("comments") or []) if isinstance(x, dict) and x.get("say")][:6]
+        com = [{"where": str(x.get("where") or "")[:120], "say": str(x.get("say") or "")[:300], "must": x.get("must") is not False}
+               for x in (data.get("comments") or []) if isinstance(x, dict) and x.get("say")][:6]
         flags = [f["msg"] for f in chk.get("flags", [])] if p["level"] != "pass" else []
         nvw = (json.loads(p["naver"] or "null") or {}).get("warn") or []
         if nvw:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
@@ -1176,7 +1187,9 @@ class Team:
                 flags.append(f"증권 글에 쓰지 않는 말: {', '.join(bad[:6])}. 전망·권유로 읽히는 문장을 빼 주세요")
             if "권유가 아닙니다" not in body:
                 flags.append(f"첫 구역 첫 줄에 고지 문장이 없습니다: {self.STOCK_NOTE}")
-        ok = bool(data.get("pass")) and all(checks.values()) and not flags
+        # 통과 기준(v7.14, 사용자: "검수팀 죄다 보완·반려야, 너무 심해"): 막아야 할 것(must 의견·코드 확인)이 없으면 통과. 다듬을 거리(must=false)는 기록만 남긴다.
+        must = [x for x in com if x["must"]]
+        ok = not must and not flags and checks.get("rule", True)
         hist = json.loads(w["comments"] or "[]") + [{"round": w["round"], "at": _iso(), "pass": ok, "summary": str(data.get("summary") or "")[:200], "items": com, "auto": flags}]
         self._set(w, checks=json.dumps(checks), comments=json.dumps(hist, ensure_ascii=False))
         note = str(data.get("note") or "").strip()
@@ -1204,7 +1217,8 @@ class Team:
             self.log("P", "queue", f"발행 대기열에 올림: {msg}"[:200], post=p["id"])
             self.say("B", f"「{p['title']}」 통과입니다. 발행 대기열에 올렸습니다.", post=p["id"])
             return "passed"
-        tips = [f"{x['where']}: {x['say']}" if x["where"] else x["say"] for x in com] + flags
+        tips = [f"{x['where']}: {x['say']}" if x["where"] else x["say"] for x in must] + flags + \
+               [f"(다듬기) {x['where']}: {x['say']}" if x["where"] else f"(다듬기) {x['say']}" for x in com if not x["must"]][:2]
         if w["round"] <= int(self.cfg()["rounds"]):
             self.blog.request_naver(p["id"], "검수팀 의견\n" + "\n".join(f"- {t}" for t in tips))
             self._set(w, stage="rewrite")

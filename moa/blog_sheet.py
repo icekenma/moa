@@ -54,8 +54,13 @@ def build(nv, keyword="", calc_rows=None):
     if cau:
         sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+", cau) if len(x.strip()) > 4][:4]
         panels.append({"title": "꼭 알아둘 점", "kind": "warn", "items": [x[:46] for x in sents]})
-    if nv.get("key3") and len(panels) < 6:
-        panels.append({"title": "핵심 요약", "kind": "check", "items": [_clean(x.get("title"), 30) for x in nv["key3"][:3] if isinstance(x, dict)]})
+    if nv.get("key3") and len(panels) < 6:                 # 핵심 3가지: 제목만으로는 짧으면(낱말 하나) 첫 줄까지 붙인다
+        k3 = []
+        for x in nv["key3"][:3]:
+            if isinstance(x, dict):
+                t, pt = _clean(x.get("title"), 20), [_clean(y, 40) for y in (x.get("points") or [])][:1]
+                k3.append(f"{t}: {pt[0]}" if pt and len(t) < 10 else t)
+        panels.append({"title": "핵심 요약", "kind": "check", "items": k3})
     panels = [p for p in panels if p.get("rows") or p.get("items")][:6]
     if len(panels) < 3:
         return None
@@ -274,7 +279,7 @@ def draw(path, data, mascot=None, accent=None):
                 cy = rich(dd, ix + 58 * K, cy, it, fr, fb, INK, HOT, inner - 64 * K, 2) + 16 * K
 
     ps, i = data["panels"], 0
-    wide = lambda p: p["kind"] == "table" and len(p["head"]) >= 4      # noqa: E731  칸이 넷인 표는 한 줄을 다 쓴다
+    wide = lambda p: p["kind"] == "table" and len(p["head"]) >= 3      # noqa: E731  칸이 셋 이상인 표는 한 줄을 다 쓴다
     while i < len(ps):
         if i + 1 < len(ps) and not wide(ps[i]) and not wide(ps[i + 1]):
             h = max(panel_h(ps[i], cw), panel_h(ps[i + 1], cw))

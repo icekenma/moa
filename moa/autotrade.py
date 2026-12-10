@@ -2554,7 +2554,7 @@ class AutoTrade:
         """매매 규칙이 실제로 얼마나 쓰였고 도움이 됐는지(모든 자동매매, 최근 days일).
         거르기: 규칙별로 걸러낸 종목 수와, 그 종목을 AI 목표·손절대로 샀다면 어땠는지(추천 성적표). 같은 추천을 여러 플랜이 나눠 쓴 것은 한 번만 센다.
         팔기: 이유별 건수·평균 수익률·이익 비율."""
-        since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        since = (AP.kst_now() - timedelta(days=days)).strftime("%Y-%m-%d")       # 기록의 day(거래일)와 같은 시계로 센다(컴퓨터 시각이 아니라)
         seen, by, buys, dset = set(), {}, set(), set()
         for r in self.rt.db.q("SELECT day, data FROM at_log WHERE kind='cycle' AND data IS NOT NULL AND day>=?", (since,)):
             d = json.loads(r["data"])

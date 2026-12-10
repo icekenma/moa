@@ -133,3 +133,4 @@ html[data-sec="team"] .tabbar .tab{position:relative}
 .tm-nx{display:flex;gap:8px;font-size:13px;line-height:1.45}.tm-nx>span{flex:none;width:28px;color:var(--ink2);font-size:12px;padding-top:1px}.tm-nx>b{font-weight:600;min-width:0;overflow-wrap:anywhere}
 .tm-nx em{font-style:normal;font-weight:800;color:var(--tm-a);white-space:nowrap}
 .tm-sch.bad{border:2px solid var(--tm-red)}.tm-nxl{color:var(--tm-a)}
+.tm-run{display:flex;align-items:center;gap:10px;margin-top:4px}.tm-run>.tm-btn{flex:none;min-height:40px;padding:0 16px;font-size:14px}.tm-run>.tm-meta{flex:1;min-width:0;line-height:1.4}

@@ -116,6 +116,7 @@ class Team:
         self._wait = {}
         import threading
         self._lock = threading.Lock()               # 한 번에 한 호출만: 한도 확인과 기록 사이에 다른 호출이 끼어들지 못하게
+        self._busy = threading.Lock()               # 조사(글감 고르기)·검수 묶음은 한 번에 하나만: 1분 순환과 사장의 '지금 실행'이 겹치지 않게(v7.06)
         db = self.db
         db.x("""CREATE TABLE IF NOT EXISTS tm_events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, day TEXT NOT NULL, team TEXT NOT NULL,
                 kind TEXT NOT NULL, what TEXT NOT NULL, post INTEGER, doc INTEGER, ms INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0,
@@ -1571,6 +1572,72 @@ class Team:
         self.db.set_setting("team_done", d)
         return True
 
+    # ---------- 지금 실행(v7.06, 2026-12-10 사용자: "담당별로 내가 지시하는 즉시 실행 버튼") ----------
+    def _run_btn(self, k, today, b_why, c_why, rv_n):
+        """자리 카드의 버튼: {"label", "can", "why"}. 읽기만 한다."""
+        if k == "A":                               # 작성팀은 Claude 앱 예약 작업이라 앱이 부를 수 없다 → 지시만 남기고 다음 확인 때 한다
+            return {"label": "지시 남기기", "can": True, "why": f"작성팀은 Claude 앱 예약 작업이라 앱에서 바로 부를 수 없어요. 지시는 다음 확인({self._when(self._a_next())}) 때 읽습니다"}
+        if k == "B":
+            why = b_why or ("" if rv_n else "검수할 원고가 없어요")
+            return {"label": "지금 검수", "can": not why, "why": why}
+        more = today["left"] <= 0
+        why = c_why or ("오늘 더할 수 있는 몫을 다 썼어요" if more and not today["can_more"] else "")
+        return {"label": "한 편 더 고르기" if more else "지금 고르기", "can": not why, "why": why}
+
+    def run(self, team, text=""):
+        """사장이 누른 '지금 실행': 조사팀은 바로 글감을 고르고(오늘 몫이 찼으면 한 편 더), 검수팀은 밀린 원고를 바로 본다.
+        작성팀은 앱이 부를 수 없어 지시만 남긴다(다음 확인 때 읽음). 경비 한도·하루 한도는 그대로 걸린다. 지시 글이 있으면 그 팀에 먼저 보낸다."""
+        if team not in TEAMS:
+            raise ValueError("없는 팀이에요")
+        c, name, text = self.cfg(), TEAMS[team]["name"], str(text or "").strip()[:300]
+        if not c["open"]:
+            raise ValueError("업무가 멈춰 있어요. 총무에서 업무를 시작해 주세요")
+        if team == "A":
+            if not text:
+                raise ValueError("작성팀에 남길 지시를 적어 주세요")
+            self.order(f"{name}, {text}")
+            return dict(self.view("office"), ran={"team": team, "msg": f"작성팀에 지시를 남겼어요. 다음 확인({self._when(self._a_next())}) 때 읽고 합니다"})
+        why = self.ready(team)
+        if why:
+            raise ValueError(f"{name}을 지금 부를 수 없어요: {why}")
+        rows = []
+        if team == "B":
+            rows = [w for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id") if not self._open_ask(w["post_id"])][:3]
+            if not rows:
+                raise ValueError("검수할 원고가 없어요")
+        if not self._busy.acquire(blocking=False):
+            raise ValueError(f"{name}이 이미 일하는 중이에요. 1~2분 뒤에 다시 눌러 주세요")
+        try:
+            if text:
+                self.order(f"{name}, {text}")
+            if team == "C":
+                if self._quota() - self._today_works() <= 0:
+                    self.more()                     # 오늘 몫이 찼으면 한 편 더(하루 EXTRA_MAX편까지, 넘으면 여기서 멈춘다)
+                for k in ("food", "stock"):
+                    self.db.set_setting(f"team_{k}_wait", "")
+                self._res_at = time.time()
+        except Exception:
+            self._busy.release()
+            raise
+        self.log("S", "admin", f"사장 지시: {name} 지금 실행" + (f" — {text[:60]}" if text else ""))
+
+        def go():
+            try:
+                if team == "C":
+                    self.research()
+                else:
+                    for w in rows:
+                        try:
+                            self.review(w)
+                        except Off:
+                            break
+            except Exception as e:
+                self.log(team, "fail", f"지금 실행 중 오류: {e}", ok=False)
+            finally:
+                self._busy.release()
+        self._spawn(go)
+        return dict(self.view("office"), ran={"team": team, "msg": f"{name}이 지금 시작했어요. 1~3분 안에 결과가 사무실에 올라옵니다"})
+
     def tick(self):
         c, n = self.cfg(), _now()
         if not c["open"] or time.time() - getattr(self, "_last", 0) < 50:
@@ -1579,17 +1646,25 @@ class Team:
         day, hm = n.strftime("%Y-%m-%d"), n.strftime("%H:%M")
         self.track()
         if self._today_works() < self._quota() and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
-            self._res_at = time.time()              # 글감은 낮에 선별이 끝나야 생긴다 → 하루 몫이 찰 때까지 30분마다 다시 본다(글감이 없으면 조사팀을 부르지 않는다)
-            self.research()
-        for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
-            if self._open_ask(w["post_id"]) or self.ready("B"):
-                continue
+            if self._busy.acquire(blocking=False):  # 사장의 '지금 실행'이 고르는 중이면 이번 순환은 건너뛴다
+                try:
+                    self._res_at = time.time()      # 글감은 낮에 선별이 끝나야 생긴다 → 하루 몫이 찰 때까지 30분마다 다시 본다(글감이 없으면 조사팀을 부르지 않는다)
+                    self.research()
+                finally:
+                    self._busy.release()
+        if self._busy.acquire(blocking=False):
             try:
-                if self.review(w) is None:          # 삽화를 기다리는 글 등: 이 글은 두고 다음 글을 본다
-                    continue
-            except Off:
-                pass
-            break                                   # 한 번에 한 편만(나머지는 다음 1분에)
+                for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
+                    if self._open_ask(w["post_id"]) or self.ready("B"):
+                        continue
+                    try:
+                        if self.review(w) is None:  # 삽화를 기다리는 글 등: 이 글은 두고 다음 글을 본다
+                            continue
+                    except Off:
+                        pass
+                    break                           # 한 번에 한 편만(나머지는 다음 1분에)
+            finally:
+                self._busy.release()
         seen = str(self.db.get_setting("team_desk_at") or "")
         if seen and (n - datetime.fromisoformat(seen)).total_seconds() >= self.A_STALE_MIN * 60 and self.db.one("SELECT 1 AS x FROM tm_work WHERE stage IN ('draft','rewrite')") and self._once("a_stale", day):
             self.log("A", "fail", f"작성팀이 {self.A_STALE_MIN}분 넘게 일감을 확인하러 오지 않음", ok=False, detail={"why": "예약 작업이 돌지 않았거나 노트북·Claude 앱이 닿지 않음", "did": "맡긴 글은 그대로 두고 사장에게 알림", "fix": "Claude 앱의 작성팀 예약 작업 3개가 켜져 있는지 확인"})
@@ -1722,6 +1797,7 @@ class Team:
             teams["C"] = {"state": "쉬는 중" if held else "대기 중", "now": now_s, "next": f"글감 {today['left']}편을 다시 고릅니다", "at": W(t)}
         for k in teams:
             teams[k].setdefault("tone", "on" if teams[k]["state"] in ("쓰는 중", "검수 중") else "")
+            teams[k]["run"] = self._run_btn(k, today, b_why, c_why, len(rv))
         # 한 줄 요약: 지금 공이 어디에 있고 다음에 무슨 일이 언제 일어나는가
         boss = [w for w in works if w["tone"] == "boss"]
         live = [w for w in works if w["tone"] != "boss"]

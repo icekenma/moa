@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """블로그(팀): 조사 → 작성(기존 요청) → 검수 → 발행 대기열, 반려는 결재로, 기록·경비·한도."""
 import json
+import time
 import re
 import os
 
@@ -1107,6 +1108,44 @@ def test_plan_says_what_happens_next_and_when(env):
     with pytest.raises(ValueError, match="3편까지"):
         t.more()
 
+
+def test_run_now_buttons_per_team(env):
+    """v7.06(사용자: "담당별로 내가 지시하는 즉시 실행 버튼"): 조사팀은 바로 고르고(몫이 찼으면 한 편 더), 검수팀은 원고가 있을 때만,
+    작성팀은 앱이 부를 수 없어 지시만 남긴다. 한도·업무 중지·겹침은 그대로 막는다."""
+    rt, _ = env
+    t = rt.team
+    with pytest.raises(ValueError, match="멈춰"):
+        t.run("C")
+    t = ready(rt)
+    ids = [r["id"] for r in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC")]
+    t.save_cfg({"daily": 1})
+    tm = t.plan()["teams"]
+    assert tm["A"]["run"]["label"] == "지시 남기기" and tm["A"]["run"]["can"] and "다음 확인" in tm["A"]["run"]["why"]
+    assert not tm["B"]["run"]["can"] and tm["B"]["run"]["why"] == "검수할 원고가 없어요"
+    assert tm["C"]["run"] == {"label": "지금 고르기", "can": True, "why": ""}
+    with pytest.raises(ValueError, match="검수할 원고"):
+        t.run("B")
+    with pytest.raises(ValueError, match="지시를 적어"):
+        t.run("A", "")
+    r = t.run("A", "표에 든 숫자는 한 번 더 확인")
+    assert "다음 확인" in r["ran"]["msg"] and "표에 든 숫자" in rt.db.one("SELECT text FROM tm_msgs WHERE who='boss' ORDER BY id DESC LIMIT 1")["text"]
+    t.call["C"] = fake({"say": "네", "picks": [{"issue_id": ids[0], "keyword": "고유가 피해지원금 신청", "title": "고유가 피해지원금 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    t._res_at = time.time()                                                         # 30분 기다림 중이어도 바로 고른다
+    r = t.run("C")
+    assert t._today_works() == 1 and "지금 시작" in r["ran"]["msg"]
+    assert rt.db.one("SELECT 1 AS x FROM tm_events WHERE team='S' AND what LIKE '사장 지시: 조사팀 지금 실행%'")
+    assert t.plan()["teams"]["C"]["run"]["label"] == "한 편 더 고르기"
+    t.call["C"] = fake({"say": "네", "picks": [{"issue_id": ids[1], "keyword": "자동차세 연납", "title": "자동차세 연납 신청 방법", "angle": "신청방법", "category": "welfare", "why": "x", "points": []}]})
+    t.run("C")
+    assert t._quota() == 2 and t._today_works() == 2                                # 몫이 찼으면 한 편 더 + 바로 고름
+    assert t._busy.acquire(blocking=False)                                           # 끝나면 자물쇠가 풀려 있다
+    try:
+        with pytest.raises(ValueError, match="이미 일하는 중"):
+            t.run("C")
+    finally:
+        t._busy.release()
+    with pytest.raises(ValueError, match="없는 팀"):
+        t.run("X")
 
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env

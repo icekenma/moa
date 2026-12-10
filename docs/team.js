@@ -55,7 +55,8 @@
     const P = v.plan || { today: {}, writer: {}, teams: {}, works: [], head: "", sub: "" }, td = P.today, live = P.works.filter((w) => w.tone !== "boss");
     const tone = (t) => ({ on: "lime", bad: "bad", boss: "k-B" })[t] || "";
     const desk = (d) => { const p = d.plan; return `<div class="tm-card tm-desk">${seal(d.team, 1)}<div><div class="tm-row"><b>${NAME[d.team]} <i>${esc(v.teams[d.team].boss)}</i></b>${pill(d.state, p ? (p.tone === "on" ? "k-" + d.team : tone(p.tone)) : d.busy ? "k-" + d.team : "")}</div>
-      ${p ? `<div class="tm-nx"><span>지금</span><b>${esc(p.now)}</b></div><div class="tm-nx"><span>다음</span><b>${esc(p.next)}${p.at ? ` <em>${esc(p.at)}</em>` : ""}</b></div>`
+      ${p ? `<div class="tm-nx"><span>지금</span><b>${esc(p.now)}</b></div><div class="tm-nx"><span>다음</span><b>${esc(p.next)}${p.at ? ` <em>${esc(p.at)}</em>` : ""}</b></div>
+        ${p.run ? `<div class="tm-run"><button type="button" class="tm-btn${p.run.can ? (d.team === "A" ? "" : " main") : " off"}" data-act="run" data-k="${d.team}"${p.run.can ? "" : " disabled"}>${esc(p.run.label)}</button>${p.run.why ? `<span class="tm-meta">${esc(p.run.why)}</span>` : ""}</div>` : ""}`
         : `<span class="tm-sub">${esc(d.why && d.team !== "A" ? d.why : d.last_what || "")}</span>`}
       <span class="tm-meta">${d.n ? `오늘 ${d.n}건 · 마지막 ${d.last}${d.last_what ? ` ${esc(d.last_what)}` : ""}` : "오늘 한 일이 아직 없어요"} · <a href="#team/log" data-logteam="${d.team}">업무일지</a></span></div></div>`; };
     const nowCard = () => `<section class="tm-card tm-now">${h2("지금 상황", `${hm(v.now)} 기준`)}
@@ -406,6 +407,13 @@
       } else if (d.act === "rate") { const i = $("#tmRate" + d.k); await post("rate", { team: d.k, good: d.good === "1", text: i ? i.value : "" }, "평가를 남겼어요");
       } else if (d.act === "note") { await post("note_set", { id: Number(d.id), pin: d.pin == null ? null : d.pin === "1", off: d.off == null ? null : d.off === "1" });
       } else if (d.act === "more") { if (confirm("오늘 글 한 편을 더 맡길까요? 조사팀이 글감을 하나 더 고릅니다.")) await post("more", {}, "한 편 더 맡겼어요. 조사팀이 곧 고릅니다");
+      } else if (d.act === "run") {           // 지금 실행(v7.06): 함께 줄 지시를 적을 수 있다(작성팀은 지시가 꼭 있어야 함)
+        const txt = prompt(d.k === "A" ? "작성팀에 남길 지시를 적어 주세요. 다음 확인 때 읽고 합니다." : `${NAME[d.k]}이 지금 바로 일합니다. 함께 줄 지시가 있으면 적어 주세요(비워 두어도 됩니다).`, "");
+        if (txt === null) return;
+        if (d.k === "A" && txt.trim().length < 2) return toast("지시를 적어 주세요");
+        b.textContent = "부르는 중";
+        const r = await post("run", { team: d.k, text: txt.trim() });
+        if (r && r.ran) toast(r.ran.msg);
       } else if (d.act === "retry") {
         b.textContent = "연결해 보는 중";
         const r = await post("retry", { team: d.k });

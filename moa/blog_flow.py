@@ -2,7 +2,8 @@
 그림(아이콘)은 blog_icons 가 선과 면으로 직접 그린다(퍼 온 그림 없음). 생김새는 그 글의 카드 세트(blog_kit)를 따른다."""
 from .blog_cards import W, _plain
 
-ICONS = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home")
+ICONS = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home",
+         "card", "heart", "medical", "bowl", "gift")
 
 
 def flow(path, title, sub, steps):

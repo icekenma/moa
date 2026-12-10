@@ -7,7 +7,8 @@
 """
 import math
 
-NAMES = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home")
+NAMES = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home",
+         "card", "heart", "medical", "bowl", "gift")
 LINE = 0.082                # 기본 선 굵기(반지름 대비)
 SHIFT = (0.075, 0.095)      # 그림자가 어긋나는 만큼
 UP = 2                      # 붓 크기의 몇 배로 그렸다가 줄일지
@@ -247,8 +248,54 @@ def _home(g):                                   # 집
     g.box(-.46, .14, -.26, .34, .03, fill=g.tint, w=.05, detail=True)
 
 
+def _card(g):                                  # 카드: 칩과 띠
+    g.ang = -6
+    g.box(-.78, -.5, .78, .5, .12, fill=g.paper)
+    g.box(-.78, -.3, .78, -.12, 0, fill=g.ink, line=False, detail=True)
+    g.box(-.58, .02, -.26, .26, .05, fill=g.acc, w=.05, detail=True)
+    g.stroke([(.1, .3), (.56, .3)], .06, detail=True)
+    g.stroke(_arc(.36, .12, .1, -50, 50, 6), .045, detail=True)
+    g.stroke(_arc(.36, .12, .18, -50, 50, 6), .045, detail=True)
+    g.ang = 0
+
+
+def _heart(g):                                 # 손 위의 하트(나눔·기부)
+    g.poly([(0, .06)] + _bez((0, .06), (-.62, -.3), (-.38, -.62)) + _bez((-.38, -.62), (-.12, -.78), (0, -.48))
+           + _bez((0, -.48), (.12, -.78), (.38, -.62)) + _bez((.38, -.62), (.62, -.3), (0, .06)), fill=g.acc)
+    g.stroke(_arc(-.2, -.46, .1, 200, 260, 5), .05, color=g.paper, detail=True)
+    g.poly([(-.82, .36), (-.4, .3)] + _bez((-.4, .3), (-.1, .26), (.12, .36)) + [(.36, .36)] + _bez((.36, .36), (.5, .44), (.36, .5))
+           + [(.02, .5), (.62, .5)] + _bez((.62, .5), (.8, .4), (.86, .46)) + [(.52, .78), (-.82, .78)], fill=g.paper)
+
+
+def _medical(g):                               # 구급함
+    g.box(-.26, -.66, .26, -.4, .08, fill=g.tint)
+    g.box(-.78, -.46, .78, .66, .14, fill=g.paper)
+    g.box(-.12, -.22, .12, .44, .03, fill=g.acc, line=False, detail=True)
+    g.box(-.34, .0, .34, .22, .03, fill=g.acc, line=False, detail=True)
+    g.stroke([(-.78, -.18), (-.56, -.18)], .05, detail=True)
+    g.stroke([(.56, -.18), (.78, -.18)], .05, detail=True)
+
+
+def _bowl(g):                                  # 김이 나는 그릇(음식)
+    for x in (-.24, 0, .24):
+        g.stroke(_bez((x, -.2), (x - .12, -.42), (x, -.6)), .06, detail=True)
+    g.poly([(-.8, -.02), (.8, -.02)] + _bez((.8, -.02), (.72, .6), (0, .62)) + _bez((0, .62), (-.72, .6), (-.8, -.02)), fill=g.acc)
+    g.stroke([(-.86, -.02), (.86, -.02)], .09)
+    g.box(-.28, .62, .28, .76, .04, fill=g.paper)
+    g.stroke(_arc(-.36, .2, .2, 110, 160, 5), .05, color=g.paper, detail=True)
+
+
+def _gift(g):                                  # 선물 상자
+    g.box(-.68, -.18, .68, .76, .06, fill=g.paper)
+    g.box(-.78, -.4, .78, -.12, .05, fill=g.acc)
+    g.box(-.1, -.4, .1, .76, 0, fill=g.tint, w=.05, detail=True)
+    g.poly([(0, -.4)] + _bez((0, -.4), (-.5, -.86), (-.42, -.48)) + [(0, -.4)], fill=g.tint, w=.06)
+    g.poly([(0, -.4)] + _bez((0, -.4), (.5, -.86), (.42, -.48)) + [(0, -.4)], fill=g.tint, w=.06)
+
+
 ICONS = {"building": _building, "calc": _calc, "chart": _chart, "check": _check, "doc": _doc, "calendar": _calendar, "money": _money, "person": _person,
-         "alert": _alert, "search": _search, "phone": _phone, "car": _car, "shield": _shield, "clock": _clock, "home": _home}
+         "alert": _alert, "search": _search, "phone": _phone, "car": _car, "shield": _shield, "clock": _clock, "home": _home,
+         "card": _card, "heart": _heart, "medical": _medical, "bowl": _bowl, "gift": _gift}
 
 
 def render(name, px, ink, acc, soft, paper="#FFFFFF"):

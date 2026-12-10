@@ -29,6 +29,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from . import blog_prompts as PR
+from . import blog_art as BA
 from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
@@ -713,7 +714,11 @@ class Blog:
     # 그 업종의 음식을 실제 사진처럼 그린 그림 한 장. 이 그림이 들어오기 전에는 승인·발행하지 않는다(approve).
     FOOD_ART = ("{dish} 음식 사진. {desc}실제로 찍은 음식 사진처럼 사실적으로(푸드 포토그래피): 갓 차려 낸 {dish}가 화면 가운데에 크게, 비스듬히 위에서 본 구도, 창가 자연광, 얕은 심도, "
                 "윤기와 김이 살아 있는 먹음직스러운 모습, 정갈한 식탁과 그릇, 선명하고 고급스럽게. {dish}가 아닌 다른 음식이 주인공이 되지 않게 한다. "
-                "글자·숫자·로고·상표·사람·가게 간판 없음, 가로 4:3")
+                "음식은 화면 위쪽 3분의 2에 두고, 아래쪽은 어두운 나무 식탁이 그늘지며 이어지게(대표 그림 글자를 얹을 자리). "
+                "글자·숫자·로고·상표·사람·가게 간판 없음, 정사각형 1:1")
+    # 대표 그림 바탕 공통 꼬리(v7.05): 썸네일형 대표 그림에 맞게 실사 · 사물은 위 · 아래는 어둡게 비움
+    COVER_ART = (" 실제로 찍은 고급 사진처럼 사실적으로, 선명한 조명과 얕은 심도. 사물은 화면 위쪽 절반에 모으고, 아래쪽 절반은 어두운 남색 그늘로 비워 둔다(글자를 얹을 자리). "
+                 "글자·숫자·로고·상표·실제 인물·가게 간판 없음, 정사각형 1:1")
 
     def cover_art_must(self, p):
         """가게 비교 정리 글이면 그 업종(음식) 이름, 아니면 빈 글. 이름이 있으면 fish.audio 대표 그림이 꼭 있어야 하는 글이다."""
@@ -1088,7 +1093,7 @@ class Blog:
         return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 20)], "onepage": op, "ask": str(n.get("ask") or "")[:80],
-                "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
+                "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x], "thumb": BA.thumb_of({"thumb": n.get("thumb")}) if isinstance(n.get("thumb"), dict) and n["thumb"].get("big") else None,
                 "places": places_of(n), "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) >= 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
@@ -1566,7 +1571,11 @@ class Blog:
             words = (p["keyword"] or nv.get("title", "")).split()
             lines = nv.get("cover") or [" ".join(words[:max(1, len(words) // 2)])[:12], " ".join(words[max(1, len(words) // 2):])[:12]]
             from . import blog_art as BA
-            cover = safe("대표(그림)", lambda: BA.cover(pre + "-coverart.jpg", base, lines, int(pid), chip or ""))
+            # 썸네일형(v7.05, 2026-12-10 사용자: "블로그 글 메인 이미지는 첨부(유튜브 썸네일형) 이상의 퀄리티로 항상"): 실사 바탕 + 큰 세 줄 + 아이콘 줄.
+            # 내 사진이 대표인 글은 사진을 가리지 않게 예전 짜임(그림 + 두 줄)을 쓴다.
+            th = BA.thumb_of(nv, p["keyword"] or "")
+            cover = None if mine else safe("대표(썸네일)", lambda: BA.thumb(pre + "-thumb.jpg", base, th, int(pid), chip or ""))
+            cover = cover or safe("대표(그림)", lambda: BA.cover(pre + "-coverart.jpg", base, lines, int(pid), chip or ""))
             if cover and not arts:
                 photos = photos[1:]                                       # 대표에 쓴 사진은 본문에 다시 넣지 않는다
         cover = cover or safe("대표", lambda: BC.cover(pre + "-cover.png", chip or "", nv.get("title", ""), nv.get("intro", [])))
@@ -2514,7 +2523,7 @@ class Blog:
 
     def _thumb(self, pid):
         d = os.path.join(self.ego.dir, "img")
-        return next((n for n in (f"p{int(pid)}-coverart.jpg", f"p{int(pid)}-cover.png") if os.path.isfile(os.path.join(d, n))), None)
+        return next((n for n in (f"p{int(pid)}-thumb.jpg", f"p{int(pid)}-coverart.jpg", f"p{int(pid)}-cover.png") if os.path.isfile(os.path.join(d, n))), None)
 
     def _next_auto(self):
         """다음 자동 글쓰기(예약 작업) 시각. 표시용 — 실제 시각은 예약 작업 쪽에 있다."""

@@ -324,3 +324,157 @@ def card_colors(seed):
         head = "#1F2937"
     acc = th["acc"] if not _dark(th["acc"]) and th["acc"] != "#FFFFFF" else th["soft"]
     return {"head": head, "paper": th["paper"], "soft": th["soft"], "acc": acc, "font": th["font"]}
+
+
+# ---------- 썸네일형 대표 그림(v7.05) ----------
+# 2026-12-10 사용자: "앞으로 블로그 글 메인 이미지는 첨부 파일 이상의 퀄리티로 항상" — 사실적인 장면 바탕 + 아래쪽 어둠 + 큰 세 줄(흰 머리말 · 노란 큰 줄 · 흰 아랫줄)
+# + 노란 붓 밑줄 + 핵심 항목 아이콘 줄. 글자·숫자는 여기서 직접 그린다(그림 생성기는 한글·숫자를 틀린다).
+THUMB_ICONS = ("building", "calc", "chart", "check", "doc", "calendar", "money", "person", "alert", "search", "phone", "car", "shield", "clock", "home",
+               "card", "heart", "medical", "bowl", "gift")
+GOLD = ((255, 244, 140), (255, 205, 40), (255, 168, 0))          # 큰 줄의 노란 그러데이션(위 → 가운데 → 아래)
+NIGHT = (8, 16, 44)                                              # 아래쪽 어둠 색(테마 바탕이 밝을 때)
+
+
+def thumb_of(nv, keyword=""):
+    """글의 썸네일 글(top·big·sub·icons). 답에 thumb 가 없던 글은 cover 두 줄로 만든다."""
+    t = nv.get("thumb") if isinstance(nv.get("thumb"), dict) else {}
+    big, top, sub = _plain(t.get("big") or ""), _plain(t.get("top") or ""), _plain(t.get("sub") or "")
+    icons = [{"label": _plain(x.get("label"))[:5], "icon": x.get("icon") if x.get("icon") in THUMB_ICONS else "check"}
+             for x in (t.get("icons") or []) if isinstance(x, dict) and _plain(x.get("label") or "")][:5]
+    if not big:
+        cv = [_plain(x) for x in (nv.get("cover") or []) if _plain(x)]
+        if not cv:
+            w = str(keyword or nv.get("title") or "").split()
+            cv = [" ".join(w[:max(1, len(w) // 2)]), " ".join(w[max(1, len(w) // 2):])]
+        top, big, sub = "", cv[0], (cv[1] if len(cv) > 1 else "")
+    return {"top": top[:18], "big": big[:12], "sub": sub[:18], "icons": icons if len(icons) >= 3 else []}
+
+
+def _fit_font(d, text, kind, size, width, low=40):
+    f = font(kind, size)
+    while size > low and d.textlength(text, font=f) > width:
+        size -= 4
+        f = font(kind, size)
+    return f
+
+
+def thumb(path, art, t, seed=0, chip=""):
+    """썸네일형 대표 그림(1200×1200). t = thumb_of(...). 실패하면 None."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageChops
+    except Exception:
+        return None
+    if not art or not os.path.isfile(art) or not font("black", 40) or not t or not t.get("big"):
+        return None
+    th, S = theme(seed), 1200
+    src = Image.open(art).convert("RGB")
+    k = max(S / src.width, S / src.height)
+    src = src.resize((int(src.width * k) + 1, int(src.height * k) + 1), Image.LANCZOS)
+    x0 = (src.width - S) // 2
+    im = src.crop((x0, 0, x0 + S, S))                              # 위쪽을 살린다(사물은 위쪽 절반에)
+    night = tuple(int(th["bg"][i:i + 2], 16) for i in (1, 3, 5)) if _dark(th["bg"]) else NIGHT
+    night = tuple(max(0, int(c * 0.55)) for c in night)
+    icons = t.get("icons") or []
+    top_dark = 0.26 if icons else 0.36                             # 어둠이 시작하는 높이
+    ramp = Image.linear_gradient("L").resize((1, S))
+    ramp = ramp.point(lambda v: int(max(0, min(246, (v / 255 - top_dark) / 0.34 * 246))))
+    im = Image.composite(Image.new("RGB", (S, S), night), im, ramp.resize((S, S)))
+    vig = Image.radial_gradient("L").resize((S, S)).point(lambda v: int(max(0, (v - 150) * 0.9)))
+    im = Image.composite(Image.new("RGB", (S, S), (0, 0, 0)), im, vig)
+    d = ImageDraw.Draw(im)
+
+    def safe(x, f):
+        return safe_text(x, f) or x
+
+    def shadowed(xy, text, f, fill, stroke=7):
+        """흐린 그림자 → 짙은 테두리 → 글자."""
+        sh = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(sh).text((xy[0] + 6, xy[1] + 10), text, font=f, fill=200, stroke_width=stroke + 4, stroke_fill=200, anchor="mt")
+        im.paste(Image.new("RGB", (S, S), (0, 0, 0)), (0, 0), sh.filter(ImageFilter.GaussianBlur(14)))
+        dd = ImageDraw.Draw(im)
+        dd.text(xy, text, font=f, fill=fill, stroke_width=stroke, stroke_fill=(10, 14, 30), anchor="mt")
+
+    def gold(xy, text, f):
+        """노란 그러데이션 글자 + 둘레 빛."""
+        m = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(m).text(xy, text, font=f, fill=255, anchor="mt")
+        bb = m.getbbox() or (0, 0, S, S)
+        glow = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(glow).text(xy, text, font=f, fill=110, stroke_width=10, stroke_fill=110, anchor="mt")
+        im.paste(Image.new("RGB", (S, S), (255, 160, 0)), (0, 0), glow.filter(ImageFilter.GaussianBlur(30)))
+        sh = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(sh).text((xy[0] + 6, xy[1] + 12), text, font=f, fill=220, stroke_width=12, stroke_fill=220, anchor="mt")
+        im.paste(Image.new("RGB", (S, S), (0, 0, 0)), (0, 0), sh.filter(ImageFilter.GaussianBlur(10)))
+        ImageDraw.Draw(im).text(xy, text, font=f, fill=(20, 16, 6), stroke_width=9, stroke_fill=(20, 16, 6), anchor="mt")
+        g = Image.new("RGB", (1, 3))
+        for i, c in enumerate(GOLD):
+            g.putpixel((0, i), c)
+        g = g.resize((S, max(2, bb[3] - bb[1])), Image.BICUBIC)
+        layer = Image.new("RGB", (S, S), GOLD[1])
+        layer.paste(g, (0, bb[1]))
+        im.paste(layer, (0, 0), m)
+        hi = Image.new("L", (S, S), 0)                              # 글자 위쪽 반짝임
+        ImageDraw.Draw(hi).rectangle([0, bb[1], S, bb[1] + (bb[3] - bb[1]) * 0.28], fill=70)
+        im.paste(Image.new("RGB", (S, S), (255, 255, 255)), (0, 0), ImageChops.multiply(hi, m))
+        return bb
+
+    def swoosh(cx, y, w):
+        """가운데가 두껍고 끝이 가는 노란 붓 밑줄."""
+        import math
+        up, lo = [], []
+        for i in range(41):
+            u = i / 40
+            x = cx - w / 2 + w * u
+            yy = y - math.sin(u * math.pi) * 10
+            th_ = 2 + math.sin(u * math.pi) ** 0.8 * 9
+            up.append((x, yy - th_))
+            lo.append((x, yy + th_))
+        poly = up + lo[::-1]
+        gl = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(gl).polygon(poly, fill=170)
+        im.paste(Image.new("RGB", (S, S), (255, 190, 0)), (0, 0), gl.filter(ImageFilter.GaussianBlur(12)))
+        ImageDraw.Draw(im).polygon(poly, fill=(255, 212, 50))
+
+    fb = _fit_font(d, safe(t["big"], font("black", 200)), "black", 206 if len(t["big"]) <= 7 else 186, S - 110, 96)
+    big = safe(t["big"], fb)
+    ft = _fit_font(d, safe(t["top"], font("black", 96)), "black", 96, S - 140, 52) if t.get("top") else None
+    fs = _fit_font(d, safe(t["sub"], font("black", 92)), "black", 92, S - 140, 52) if t.get("sub") else None
+    hb = fb.size
+    total = (ft.size + 26 if ft else 0) + hb + 70 + (fs.size if fs else 0)
+    bottom = (S - 262) if icons else (S - 96)
+    y = bottom - total
+    if ft:
+        shadowed((S // 2, y), safe(t["top"], ft), ft, (255, 255, 255))
+        y += ft.size + 26
+    bb = gold((S // 2, y - int(hb * 0.06)), big, fb)
+    y += hb + 18
+    swoosh(S // 2, y + 10, min(S - 220, int((bb[2] - bb[0]) * 0.9)))
+    y += 52
+    if fs:
+        shadowed((S // 2, y), safe(t["sub"], fs), fs, (255, 255, 255))
+    if icons:                                                      # 아이콘 줄: 칸마다 그림 + 이름, 칸 사이 가는 줄
+        from . import blog_icons as BI
+        n = len(icons)
+        cw = (S - 100) / n
+        y0 = S - 236
+        fl = font("black", 54)
+        dd = ImageDraw.Draw(im)
+        for i, it in enumerate(icons):
+            cx = 50 + cw * i + cw / 2
+            ic = BI.render(it["icon"], 62, "#0B1437", "#FFD43B", "#22325F")
+            im.paste(ic, (int(cx - ic.width / 2), int(y0 + 64 - ic.height / 2)), ic)
+            lab = safe(it["label"], fl)
+            f2 = _fit_font(dd, lab, "black", 54, cw - 16, 34)
+            dd = ImageDraw.Draw(im)
+            dd.text((cx, y0 + 152), lab, font=f2, fill=(255, 255, 255), stroke_width=5, stroke_fill=(10, 14, 30), anchor="mt")
+            if i:
+                dd.line([(50 + cw * i, y0 + 20), (50 + cw * i, y0 + 200)], fill=(120, 132, 170), width=2)
+    if chip:                                                       # 갈래 딱지(왼쪽 위, 작게)
+        fc = font("bold", 32)
+        chip = safe(chip, fc)
+        w = d.textlength(chip, font=fc)
+        dd = ImageDraw.Draw(im)
+        dd.rounded_rectangle([44, 44, 44 + w + 40, 100], radius=28, fill=(255, 212, 50))
+        dd.text((64, 72), chip, font=fc, fill=(12, 16, 36), anchor="lm")
+    im.save(path, "JPEG", quality=92)
+    return path

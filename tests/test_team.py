@@ -1032,11 +1032,37 @@ def test_flow_icons_one_family(env, tmp_path):
     assert a.size == (200, 200) and a.getbbox()
     assert a.getpixel((100, 100))[3] == 255 and a.getpixel((2, 198))[3] == 0                     # 가운데는 그림, 귀퉁이는 투명
     ims = {n: BI.render(n, 60, st["head"], st["acc"], st["soft"]).tobytes() for n in BI.NAMES}
-    assert len(set(ims.values())) == len(BI.NAMES)                                                 # 열다섯이 모두 다른 그림
+    assert len(set(ims.values())) == len(BI.NAMES)                                                 # 모두 다른 그림
     assert BI.render("없는 이름", 60, st["head"], st["acc"], st["soft"]).getbbox()
     n = K.SETS["navy"]
     assert BI.render("shield", 60, n["head"], n["acc"], n["soft"]).tobytes() != BI.render("shield", 60, st["head"], st["acc"], st["soft"]).tobytes()
 
+
+
+def test_cover_is_thumbnail_style(env, tmp_path):
+    """대표 그림(v7.05, 사용자: "블로그 글 메인 이미지는 첨부(유튜브 썸네일형) 이상의 퀄리티로 항상"): 바탕 그림 위에 흰 머리말 · 노란 큰 줄 · 흰 아랫줄 ·
+    아이콘 줄을 앱이 직접 그린다(그림 속 글자는 쓰지 않는다). thumb 가 없던 예전 답은 cover 두 줄로 만든다."""
+    from PIL import Image
+    from moa import blog_art as BA
+    art = tmp_path / "art.jpg"
+    Image.new("RGB", (1600, 1200), (120, 150, 190)).save(art)
+    nv = {"thumb": {"top": "2027 연말정산 준비!", "big": "12월 31일 전 확인", "sub": "놓치면 아쉬운 공제 5가지",
+                    "icons": [{"label": "연금", "icon": "money"}, {"label": "카드", "icon": "card"}, {"label": "월세", "icon": "home"},
+                              {"label": "기부금", "icon": "heart"}, {"label": "의료비", "icon": "없는것"}]}}
+    t = BA.thumb_of(nv)
+    assert t["big"] == "12월 31일 전 확인" and len(t["icons"]) == 5 and t["icons"][4]["icon"] == "check"
+    out = BA.thumb(str(tmp_path / "t.jpg"), str(art), t, 3, "세금")
+    im = Image.open(out).convert("RGB")
+    assert im.size == (1200, 1200)
+    yellow = sum(1 for x in range(0, 1200, 6) for y in range(500, 900, 6) if (lambda c: c[0] > 220 and c[1] > 150 and c[2] < 90)(im.getpixel((x, y))))
+    assert yellow > 300                                                               # 노란 큰 줄
+    assert sum(im.getpixel((600, 1190))) < sum(im.getpixel((600, 40)))                # 아래가 어둡다(글자 자리)
+    old = BA.thumb_of({"cover": ["우박 자동차 피해", "자차 특약 확인법"]})
+    assert old == {"top": "", "big": "우박 자동차 피해", "sub": "자차 특약 확인법", "icons": []}
+    assert BA.thumb(str(tmp_path / "o.jpg"), str(art), old, 1)
+    assert BA.thumb_of({}, "세종 냉면 맛집")["big"]
+    from moa import blog_prompts as PR
+    assert '"thumb":' in PR.ARTICLE and '"thumb":' in PR.NAVER and "아래쪽 절반은 어두운" in PR.ARTICLE
 
 
 def test_plan_says_what_happens_next_and_when(env):

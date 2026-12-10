@@ -1270,7 +1270,7 @@ class Team:
         art = [a for a in (nv.get("art") or []) if str(a).strip()]
         if not art or self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0):
             return ""
-        return str(art[0]).strip()[:400] + " 글자·숫자·로고·실제 인물·실제 가게 간판 없음, 가로 4:3"
+        return str(art[0]).strip()[:400].rstrip(".") + "." + self.blog.COVER_ART
 
     def _art_waiting(self, p):
         """검수를 미룰까: 삽화가 필요하고, 아직 내줄 횟수가 남았고, 글이 올라온 지 ART_WAIT_MIN이 안 됐다.

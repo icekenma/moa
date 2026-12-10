@@ -568,7 +568,7 @@ def test_own_material_becomes_issue_and_keeps_its_numbers(env, tmp_path):
     b.answer(ask["id"], json.dumps(body, ensure_ascii=False))
     dp = rt.db.one("SELECT id FROM bl_posts ORDER BY id DESC LIMIT 1")["id"]
     det = b.detail(dp)
-    assert [x["id"] for x in det["own_photos"]] == [5, 6] and det["own_ok"] is None and sum("own" in (x.get("img") or "") or "coverart" in (x.get("img") or "") for x in det["naver_prev"]) >= 1
+    assert [x["id"] for x in det["own_photos"]] == [5, 6] and det["own_ok"] is None and sum("own" in (x.get("img") or "") or ("coverart" in (x.get("img") or "") or "thumb" in (x.get("img") or "")) for x in det["naver_prev"]) >= 1
     with pytest.raises(ValueError, match="내 사진"):
         b.naver_want(dp)
     assert b.own.confirm(dp, [5])["ok"] and b.detail(dp)["own_photos"][1]["drop"] is True

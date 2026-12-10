@@ -612,9 +612,12 @@ class EgoLite:
         if (sc > bs || (sc === bs && best && tx.length < (best.innerText || '').length)) { best = it; bs = sc; }
       }
       if (!best || bs < 3) return { score: bs, n: items.length };
-      const add = [...best.querySelectorAll('button')].find((b) => /추가|선택/.test(b.innerText || '')) || best;
-      add.scrollIntoView({ block: 'center' }); const r = add.getBoundingClientRect();
-      return { score: bs, n: items.length, x: r.left + r.width / 2, y: r.top + r.height / 2, text: (best.innerText || '').replace(/\s+/g, ' ').slice(0, 60) };
+      // 결과 줄의 '추가' 버튼은 마우스를 올리거나 줄을 고르기 전에는 숨어 있다(크기 0, 2026-12-10 실제 편집기) → 그럴 땐 줄 자체를 누른다
+      const add = [...best.querySelectorAll('button')].find((b) => /추가|선택/.test(b.innerText || ''));
+      const ar = add && add.getBoundingClientRect();
+      const tgt = ar && ar.width > 0 && ar.height > 0 ? add : best;
+      tgt.scrollIntoView({ block: 'center' }); const r = tgt.getBoundingClientRect();
+      return { score: bs, n: items.length, x: r.left + Math.min(r.width / 2, 80), y: r.top + r.height / 2, row: tgt === best, w: Math.round(r.width), text: (best.innerText || '').replace(/\s+/g, ' ').slice(0, 60) };
     }, [pl.name, want]);
     let hit = null;
     for (const q of [pl.name, pl.name + ' ' + want.slice(0, 2).join(' ')]) {
@@ -624,8 +627,14 @@ class EgoLite:
       if (hit && hit.x) break;
     }
     if (!hit || !hit.x) { out.place_log.push(pl.name + ': no matching result (' + JSON.stringify(hit || {}) + ')'); await closePlace(); return false; }
+    await page.mouse.move(hit.x, hit.y);
+    await page.waitForTimeout(300);
     await page.mouse.click(hit.x, hit.y, { label: 'pick place' });
     await page.waitForTimeout(700);
+    if (hit.row) {                                  // 줄을 고르면 '추가' 버튼이 나타난다
+      const add = await vis('button', '^(\\+\\s*)?(추가|선택)$');
+      if (add) { await page.mouse.click(add.x, add.y, { label: 'add place' }); await page.waitForTimeout(600); }
+    }
     const ok = await vis('button', '^(확인|등록|완료)$');
     if (ok) { await page.mouse.click(ok.x, ok.y, { label: 'confirm place' }); }
     for (let i = 0; i < 16; i++) { await page.waitForTimeout(400); if ((await nPlace()) > n0) { out.place_log.push(pl.name + ': ok (' + hit.text + ')'); return true; } }

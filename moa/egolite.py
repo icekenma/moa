@@ -600,19 +600,36 @@ class EgoLite:
     let inp = null;
     for (let i = 0; i < 20 && !inp; i++) { await page.waitForTimeout(300); inp = await vis('input', '장소|검색|업체|주소'); }
     if (!inp) { out.place_log.push(pl.name + ': no search box'); await closePlace(); return false; }
-    const want = (pl.addr || '').split(/\s+/).filter((w) => w.length >= 2);
+    // 주소가 맞는 줄만 고른다(v7.22, 2026-12-11: 대구 '장원식당' 글에 서울 중구의 같은 이름 가게가 붙음 — 이름 + '중구'만 맞아도 통과하던 탓).
+    // 시·도(대구광역시 = 대구)와 구·군이 맞고, 도로명이나 번지까지 하나는 맞아야 붙인다. 못 찾으면 지도 링크 글로 대신한다.
+    const REG = { '서울특별시': '서울', '부산광역시': '부산', '대구광역시': '대구', '인천광역시': '인천', '광주광역시': '광주', '대전광역시': '대전', '울산광역시': '울산',
+      '세종특별자치시': '세종', '경기도': '경기', '강원도': '강원', '강원특별자치도': '강원', '충청북도': '충북', '충청남도': '충남', '전라북도': '전북', '전북특별자치도': '전북',
+      '전라남도': '전남', '경상북도': '경북', '경상남도': '경남', '제주특별자치도': '제주' };
+    const toks = (pl.addr || '').split(/\s+/).filter(Boolean);
+    const want = {
+      reg: toks.length ? [toks[0], REG[toks[0]] || toks[0].replace(/(특별자치시|특별자치도|특별시|광역시|도)$/, '')].filter((x) => x.length >= 2) : [],
+      area: toks.slice(1).find((w) => /(구|군|시)$/.test(w)) || '',
+      road: toks.filter((w) => /(로|길)$/.test(w) || /\d+(번)?길$/.test(w)),
+      num: toks.filter((w) => /^\d+(-\d+)?$/.test(w)),
+    };
     const pick = async () => page.evaluate(([name, want]) => {
       const norm = (s) => String(s || '').replace(/\s+/g, '');
       const items = [...document.querySelectorAll('li, [class*="item"]')].filter((x) => x.offsetParent && x.childElementCount && (x.innerText || '').length < 400
         && !x.closest('.se-main-container') && !x.closest('.se-documentTitle'));
-      let best = null, bs = 0;
+      let best = null, bs = 0, near = '';
       for (const it of items) {
         const tx = it.innerText || ''; const nt = norm(tx);
-        let sc = want.filter((w) => nt.includes(norm(w))).length;
-        if (nt.includes(norm(name))) sc += 2;
+        const nameOk = nt.includes(norm(name));
+        const regOk = !want.reg.length || want.reg.some((r) => nt.includes(norm(r)));
+        const areaOk = !want.area || nt.includes(norm(want.area));
+        const roadOk = want.road.some((r) => nt.includes(norm(r))), numOk = want.num.some((r) => nt.includes(norm(r)));
+        const ok = nameOk && regOk && areaOk && (roadOk || numOk || (!want.road.length && !want.num.length));
+        if (nameOk && !near) near = tx.replace(/\s+/g, ' ').slice(0, 60);
+        if (!ok) continue;
+        const sc = 2 + (want.reg.length ? 1 : 0) + (want.area ? 1 : 0) + (roadOk ? 2 : 0) + (numOk ? 1 : 0);
         if (sc > bs || (sc === bs && best && tx.length < (best.innerText || '').length)) { best = it; bs = sc; }
       }
-      if (!best || bs < 3) return { score: bs, n: items.length };
+      if (!best) return { score: 0, n: items.length, near };
       // 결과 줄의 '추가' 버튼은 마우스를 올리거나 줄을 고르기 전에는 숨어 있다(크기 0, 2026-12-10 실제 편집기) → 그럴 땐 줄 자체를 누른다
       const add = [...best.querySelectorAll('button')].find((b) => /추가|선택/.test(b.innerText || ''));
       const ar = add && add.getBoundingClientRect();
@@ -621,7 +638,8 @@ class EgoLite:
       return { score: bs, n: items.length, x: r.left + Math.min(r.width / 2, 80), y: r.top + r.height / 2, row: tgt === best, w: Math.round(r.width), text: (best.innerText || '').replace(/\s+/g, ' ').slice(0, 60) };
     }, [pl.name, want]);
     let hit = null;
-    for (const q of [pl.name, pl.name + ' ' + want.slice(0, 2).join(' ')]) {
+    const qs = [[pl.name, want.reg[1] || '', want.area].filter(Boolean).join(' '), pl.name, [pl.name, ...want.road.slice(0, 1)].join(' ')];
+    for (const q of [...new Set(qs)]) {
       await page.mouse.click(inp.x, inp.y, { label: 'place search box' });
       await page.keyboard.press('Control+A'); await page.keyboard.insertText(q); await page.keyboard.press('Enter');
       for (let i = 0; i < 12; i++) { await page.waitForTimeout(500); hit = await pick(); if (hit && hit.x) break; }

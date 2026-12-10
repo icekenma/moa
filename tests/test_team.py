@@ -1461,3 +1461,20 @@ def test_my_shop_photos_go_under_the_shop(env, tmp_path):
     rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
     with pytest.raises(ValueError, match="네이버에 올라갔"):
         b.shop_photo_add(pid, "가가집", data, mine=True)
+
+
+def test_place_needs_matching_city_and_road():
+    """네이버 지도 장소(v7.22, 2026-12-11 실제 글: 대구 '장원식당' 글에 서울 중구 같은 이름 가게가 붙음): 시·도, 구, 도로명·번지가 맞아야 붙인다."""
+    import shutil
+    import subprocess
+    src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "egolite.py"), encoding="utf-8").read()
+    assert "regOk" in src and "areaOk" in src and "'대구광역시': '대구'" in src
+    if not shutil.which("node"):
+        return
+    body = src[src.index("const REG ="):src.index("const pick =")]
+    js = ("const pl={name:'장원식당',addr:'대구광역시 중구 태평로 256-4'};" + body +
+          r"""const norm=(s)=>String(s||'').replace(/\s+/g,'');
+const ok=(tx)=>{const nt=norm(tx);return nt.includes('장원식당')&&want.reg.some(r=>nt.includes(norm(r)))&&nt.includes(want.area)&&(want.road.some(r=>nt.includes(r))||want.num.some(r=>nt.includes(r)));};
+console.log([ok('장원식당 서울특별시 중구 다산로40길 32 1층'),ok('장원식당 대구 중구 태평로 256-4')].join(','));""")
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20).stdout.strip()
+    assert out == "false,true"

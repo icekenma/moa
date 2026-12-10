@@ -227,8 +227,16 @@ class Team:
         hist = json.loads(w["comments"] or "[]")
         last = hist[-1] if hist else {}
         items = [("" if x.get("must", True) else "(다듬기) ") + str(x.get("say") or "") for x in last.get("items") or []] + [str(x) for x in last.get("auto") or []]
+        doc, hold = None, False                     # 결재 문서(v7.24): 블로그 글 화면에서 '의견대로 다시 쓰게'·'버리기'를 바로 누르게
+        if w["stage"] == "rejected":
+            for d in self.db.q("SELECT id, body FROM tm_docs WHERE kind='reject' AND state='open' ORDER BY id DESC"):
+                bd = json.loads(d["body"] or "{}")
+                if bd.get("post") == int(pid):
+                    doc, hold = d["id"], bool(bd.get("hold"))
+                    break
         return {"stage": w["stage"], "round": w["round"], "busy": w["stage"] in ("review", "rewrite") and bool(self.cfg()["review"]),
-                "summary": str(last.get("summary") or ""), "items": items[:8], "rounds": len(hist)}
+                "summary": str(last.get("summary") or ""), "items": items[:8], "rounds": len(hist), "doc": doc, "hold": hold,
+                "passed": bool(last.get("pass"))}
 
     def rv_fixes(self):
         """검수팀이 되돌려 고쳐 쓰는 글 번호들: 이 글들의 고쳐 쓰기 요청은 작성 작업(/api/team/desk)이 맡는다."""

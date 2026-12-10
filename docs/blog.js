@@ -29,7 +29,8 @@
   const B = { v: null, sub: "today", tab: "pending", post: null, open: {}, picks: null, det: {} };
   const STATUS = { pending: ["승인 대기", "wait"], approved: ["발행 예정", "go"], publishing: ["발행 중", "go"], published: ["발행됨", "done"],
     rejected: ["반려", "off"], expired: ["만료", "off"], failed: ["발행 실패", "bad"] };
-  const LEVEL = { pass: ["검수 통과", "pass"], warn: ["확인 필요", "warn"], fail: ["검수 실패", "fail"] };
+  const LEVEL = { pass: ["점검 통과", "pass"], warn: ["확인 필요", "warn"], fail: ["점검 실패", "fail"] };    // 앱의 자동 점검(규칙·숫자). 검수팀(챗GPT) 결과와 헷갈리지 않게 v7.24부터 '점검'
+  const rvPill = (R) => R.busy ? pill(`검수 중${R.round > 1 ? ` · ${R.round}차` : ""}`, "go") : R.passed ? pill("검수팀 통과 · 직접 확인", "pass") : pill("검수팀 의견 있음", "warn");
   const ANGLE_ICON = { "신청방법": "✍︎", "대상조회": "⌕", "금액계산": "₩", "일정정리": "◷", "변경점": "↻", "대처요령": "!", "비교": "⇄" };
   const hm = (s) => (s ? s.slice(11, 16) : "");
   // 예정 시각을 '오늘 14:30 · 1시간 20분 뒤'처럼. 지났으면 '곧'
@@ -148,7 +149,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       { k: "쓰기", st: writeAsks ? "now" : A.wrote >= A.posts ? "done" : "wait",
         t: `오늘 ${A.wrote}/${A.posts}편`, s: !auto ? "자동 글쓰기 꺼짐" : writeAsks ? `요청 ${writeAsks}건 · ${nextAuto} 처리` : A.now.posts ? (v.cands.length ? `${nextAuto}에 ${A.now.posts}편` : "글감이 생기면 써요") : A.wrote >= A.posts ? "오늘 몫 끝" : `${nextAuto} 확인` },
       { k: "승인", st: P.pending.length ? "you" : P.queue.length || F.naver ? "done" : "wait",
-        t: P.pending.length ? `내 차례 ${P.pending.length}편` : "대기 없음", s: c.auto_approve ? "검수 통과 글 자동 승인" : P.pending.length ? "읽고 승인" : "", jump: P.pending.length ? "bl-s-pend" : "" },
+        t: P.pending.length ? `내 차례 ${P.pending.length}편` : "대기 없음", s: c.auto_approve ? "점검 통과 글 자동 승인" : P.pending.length ? "읽고 승인" : "", jump: P.pending.length ? "bl-s-pend" : "" },
       { k: "네이버", st: nb ? "now" : nvToday ? "done" : "wait",
         t: `오늘 ${nvToday}/${c.naver_cap}편`, s: nb ? `다음 ${whenLeft(nb).split(" · ")[0].replace("오늘 ", "")}` : `간격 ${c.naver_gap_min}분`, jump: nb ? "bl-s-nq" : "" },
     ];
@@ -189,8 +190,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <p class="bl-sub">글감이 모자라면 ${S.every || 30}분마다 다시 모아요. 2시간째 모자라면 점수 기준을 10점, 4시간째엔 20점 낮춰 선별에서 '쓸 만하다'였던 이슈를 채택해요(최저 50점). 낮춰 채택한 글감엔 <span class="bl-tag lo">기준 낮춤</span>이 붙고, 글 검수·승인은 그대로예요.</p>
         ${(S.log || []).length ? `<ol class="bl-splog">${S.log.map((x) => `<li><time>${esc(x.at)}</time><span>${esc(x.msg)}</span></li>`).join("")}</ol>` : ""}
       </details>` : ""}
-      ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>내 차례 · 승인 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? " · 검수 통과 글은 10분 뒤 자동 승인" : ""}</small></h2>
-        ${pend.filter((p) => p.level === "pass").length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>검수 통과 ${pend.filter((p) => p.level === "pass").length}편 한 번에 승인</button>` : ""}
+      ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>내 차례 · 승인 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? " · 점검 통과 글은 10분 뒤 자동 승인" : ""}</small></h2>
+        ${pend.filter((p) => p.level === "pass" && !p.rv).length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>점검 통과 ${pend.filter((p) => p.level === "pass" && !p.rv).length}편 한 번에 승인</button>` : ""}
         ${pend.map(postCard).join("")}</section>` : ""}
       ${asks.length ? `<details class="bl-fold" id="bl-s-asks"${opened("asks", !A.on)} data-det="asks"><summary><b>대화창 요청 ${asks.length}건</b><small>${A.on ? `${next} 자동 글쓰기가 처리해요 · 급하면 직접` : "직접 처리"}</small></summary>
         ${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</details>` : ""}
@@ -229,7 +230,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 안 올림", "wait");
     return `<a class="bl-post${p.thumb ? " has-th" : ""} st-${p.status}" href="#blog/post?id=${p.id}">
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
-      <div class="bl-pt">${pill(st, sc)}${p.rv ? (p.rv.busy ? pill(`검수 중${p.rv.round > 1 ? ` · ${p.rv.round}차` : ""}`, "go") : pill("검수 의견 있음", "warn")) : ""}${p.status === "pending" || p.status === "failed" ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
+      <div class="bl-pt">${pill(st, sc)}${p.rv ? rvPill(p.rv) : ""}${!p.rv && (p.status === "pending" || p.status === "failed") ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
       ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그스팟 발행 ${whenLeft(p.eta.blog)}${p.eta.after_naver ? " (네이버 뒤)" : ""}</small>` : ""}
       ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
@@ -352,8 +353,12 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (R.busy) return `<section class="bl-card bl-rv"><h2>검수팀이 보는 중 <small>${R.round}차 원고</small></h2>
       <p class="bl-sub">${R.stage === "rewrite" ? "검수팀 의견대로 작성 작업이 고쳐 쓰는 중이에요(20분마다 확인)." : "1~2분 안에 검수팀이 봐요."} 통과하면 바로 발행 대기열로 가고, 끝내 통과하지 못하면 여기서 직접 정해요.</p>
       ${R.summary ? `<p class="bl-sub">지난 의견: ${esc(R.summary)}</p>` : ""}${items}</section>`;
-    return `<section class="bl-card bl-rv"><h2>검수팀 의견 <small>${R.rounds}번 봄</small></h2>
-      ${R.summary ? `<p>${esc(R.summary)}</p>` : ""}${items}<p class="bl-sub">읽어 보고 승인하거나 반려해 주세요.</p></section>`;
+    if (R.passed) return `<section class="bl-card bl-rv ok"><h2>검수팀 통과 <small>${R.rounds}번 봄</small></h2>
+      <p class="bl-sub">검수팀은 통과시켰어요. 가게 비교·증권·내 사진 글은 직접 읽고 승인해야 나가요.</p>${R.summary ? `<p class="bl-sub">${esc(R.summary)}</p>` : ""}</section>`;
+    return `<section class="bl-card bl-rv"><h2>검수팀 의견 <small>${R.rounds}번 고쳐도 통과 못 함</small></h2>
+      ${R.summary ? `<p>${esc(R.summary)}</p>` : ""}${items}
+      <p class="bl-sub">확인 안 된 내용이 남아 있어 그대로 승인하면 틀린 정보가 나갈 수 있어요.</p>
+      ${R.doc ? `<div class="bl-row"><button type="button" class="bl-btn main" data-rvdo="rewrite">의견대로 다시 쓰게</button><button type="button" class="bl-btn soft" data-rvdo="discard">버리기</button></div>` : ""}</section>`;
   }
 
   // ---------- 네이버 발행(v5.87): 글마다 사람이 승인해야만 올린다 ----------
@@ -604,7 +609,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         </form>
         <h3 class="bl-auto-h">자동 승인 <small>선택 기능 · 기본 꺼짐</small></h3>
         <div class="bl-form">
-          <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve" ${c.auto_approve ? "checked" : ""}><span>검수 통과 글 자동 승인 <small>올라온 지 10분 뒤. 블로그스팟에 발행돼요</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve" ${c.auto_approve ? "checked" : ""}><span>점검 통과 글 자동 승인 <small>올라온 지 10분 뒤. 블로그스팟에 발행돼요. 검수팀이 본 글은 빼요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve_naver" ${c.auto_approve_naver ? "checked" : ""} ${c.auto_approve ? "" : "disabled"}><span>자동 승인한 글을 네이버에도 올리기 <small>꺼 두면 네이버는 글마다 직접 눌러요</small></span></label>
         </div>
         <p class="bl-sub">걸린 점이 있는 글(확인 필요·검수 실패), 보강 요청이 열린 글, 내 사진이 들어가는 글은 자동 승인하지 않아요. 근거를 못 찾은 숫자가 있는 네이버판도 직접 확인해야 올라가요.${c.auto_approve_naver ? ` <b class="bl-err">네이버는 사람이 보지 않고 자동으로 올리는 글을 이용제한 사유로 볼 수 있어요.</b>` : ""}</p>
@@ -967,6 +972,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         if (r.post && B.sub !== "post") { location.hash = `#blog/post?id=${r.post}`; return; }
         await reload(r.kind === "triage");
       } catch (err) { await reload(); }
+      return;
+    }
+    if ((b = t("[data-rvdo]")) && B.post && B.post.rv && B.post.rv.doc) {      // 검수팀이 끝내 통과시키지 못한 글(v7.24): 결재 문서를 여기서 바로 처리
+      const a = b.dataset.rvdo;
+      b.disabled = true;
+      await act(() => api("POST", "/api/team/decide", { id: B.post.rv.doc, action: a }), a === "rewrite" ? "검수팀 의견대로 다시 쓰게 했어요" : "버렸어요").catch(() => {});
+      if (a === "discard") location.hash = "#blog/today";
       return;
     }
     if ((b = t("[data-shopdel]"))) {

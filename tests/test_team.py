@@ -1478,3 +1478,23 @@ const ok=(tx)=>{const nt=norm(tx);return nt.includes('장원식당')&&want.reg.s
 console.log([ok('장원식당 서울특별시 중구 다산로40길 32 1층'),ok('장원식당 대구 중구 태평로 256-4')].join(','));""")
     out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20).stdout.strip()
     assert out == "false,true"
+
+
+def test_failed_review_shows_doc_actions_on_blog_post(env):
+    """v7.24(사용자 화면: '검수 의견 있음'과 '검수 통과'가 함께 붙고 '검수 통과 3편 한 번에 승인'이 보임): 검수팀이 끝내 통과시키지 못한 글은
+    블로그 글 화면에서 결재 문서를 바로 처리(의견대로 다시 쓰게·버리기)하고, 앱 자동 점검은 '점검'으로 불러 검수팀과 헷갈리지 않게 한다."""
+    rt, _ = env
+    t = ready(rt)
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,naver,content,research,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (0, "비교 글", "pending", json.dumps({"title": "비교 글", "sections": []}), "{}", json.dumps({"facts": []}), "2026-12-11T04:00:00", "2026-12-11T04:00:00"))
+    hist = [{"round": 3, "pass": False, "summary": "근거 없는 기준을 빼야", "items": [{"say": "8인 기준은 근거 없음", "must": True}], "auto": []}]
+    rt.db.x("INSERT INTO tm_work(issue_id,post_id,stage,round,title,comments,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+            (0, pid, "rejected", 3, "비교 글", json.dumps(hist, ensure_ascii=False), "x", "x"))
+    did = t.doc("reject", "비교 글", "B", {"post": pid, "why": "근거 없는 기준"})
+    r = rt.blog.rv(pid)
+    assert r["doc"] == did and not r["passed"] and not r["busy"]
+    assert rt.blog.approve_bulk()["n"] == 0
+    t.decide(did, "rewrite")
+    assert rt.blog.rv(pid)["stage"] == "rewrite"
+    bj = open(os.path.join(os.path.dirname(__file__), "..", "docs", "blog.js"), encoding="utf-8").read()
+    assert "data-rvdo" in bj and '["점검 통과", "pass"]' in bj and "검수 통과 " not in bj

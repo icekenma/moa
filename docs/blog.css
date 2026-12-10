@@ -633,3 +633,4 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-shop-g figure{margin:0;position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--line)}
 .bl-shop-g img{width:100%;height:100%;object-fit:cover;display:block}
 .bl-shop-x{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(11,43,48,.72);color:#fff;display:grid;place-items:center;padding:0}
+.bl-rv.ok{border-color:#BFDCCB;background:#F1FAF4}

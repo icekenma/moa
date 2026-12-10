@@ -21,7 +21,7 @@ TEAMS = {"A": {"name": "작성팀", "boss": "클로드 팀장", "model": "Claude
          "C": {"name": "조사팀", "boss": "제미나이 팀장", "model": "Gemini", "seal": "제", "job": "검색 흐름 조사, 주제 제안, 근거 자료"}}
 RULES = ["가 보지 않은 곳을 가 본 것처럼 쓰지 않는다.", "남의 사진을 쓰지 않는다.", "발행은 30분 이상 띄우고 하루 한도까지만.",
          "검수팀이 반려한 글은 발행하지 않고 결재에 올린다.", "경비가 하루 한도를 넘으면 그날은 그 팀을 부르지 않는다.", "비밀번호와 연결 키는 팀이 다루지 않는다. 사장이 직접 넣는다."]
-ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "조회방법", "일정·적용일", "대처요령", "변경점 정리"]
+ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "조회방법", "일정·적용일", "대처요령", "변경점 정리", "흐름 풀이"]      # 흐름 풀이(v7.25): 경제 흐름 뉴스를 쉽게 풀어 주는 글
 CATS = [c for _, _, cs in NAVER_MENU for c in cs]
 POOL_H = 48             # 조사팀이 보는 글감: 최근 이만큼 사이에 모은 것
 CHECKS = [("rule", "회사 규정"), ("voice", "글투"), ("title", "제목"), ("facts", "사실과 출처")]
@@ -1020,7 +1020,7 @@ class Team:
                         ("팀", title, f"team:stock:{it['rcept_no']}", head, "", "[]", f"team:stock:{it['rcept_no']}", None, _iso(), "drafting", "블로그(팀) 증권 공시 글감", "finance", "일정·적용일",
                          kw, title, 70, json.dumps({"stock": {"rcept_no": it["rcept_no"], "corp": it["corp"], "code": it["code"], "kind": it["kind"], "url": it["url"]}}, ensure_ascii=False)))
         prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="일정·적용일", title=title, context=head)
-        prompt += self._stock_block(it, doc)
+        prompt += PR.explain_block(stock=True) + self._stock_block(it, doc)      # 쉽게 풀어 주는 틀(v7.25), 그 위에 공시 규칙이 먼저
         prompt += "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (pk["why"] or "없음") + "".join(f"\n- {p}" for p in pk["points"])
         b = self._brief("A")
         aid = self.blog._ask("article", prompt + ("\n\n" + b if b else ""), cid, {"team": 1})
@@ -1117,6 +1117,8 @@ class Team:
         rel = json.loads(iss["related"] or "[]")
         ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
         prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type=pk["angle"], title=pk["title"], context=ctx)
+        if pk["angle"] == PR.EXPLAIN_ANGLE:
+            prompt += PR.explain_block()
         refs = self.gather_refs(kw)
         if refs:
             prompt += "\n\n■ 수집 자료(블로그(팀) 글. 참고만)\n- " + self.GATHER_RULE + "".join(f"\n- {r['title']} — {r['link']}" for r in refs)
@@ -1238,7 +1240,13 @@ class Team:
             extra = ("이 원고는 '비교 정리' 글이다(방문 후기가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 가 본 것처럼 읽히는 표현(먹어 보니·다녀왔다·맛있었다), 맛 순위나 '최고·1등' 단정, "
                      "가게에 대한 나쁜 평가(위생·불친절), 한 사람의 후기를 옮긴 문장. 첫 구역 첫 줄에 '직접 방문한 후기가 아니라 공개된 정보를 모아 견준 글'이라는 고지가 있어야 하고, 확인하지 못한 칸은 '확인 필요'여야 한다."
                      + ("\n\n" + extra if extra else ""))
-        is_stock = str((self.db.one("SELECT link FROM bl_issues WHERE id=?", (p["issue_id"],)) or {"link": ""})["link"] or "").startswith("team:stock:")
+        iss_ = self.db.one("SELECT link, angle FROM bl_issues WHERE id=?", (p["issue_id"],)) or {"link": "", "angle": ""}
+        is_stock = str(iss_["link"] or "").startswith("team:stock:")
+        is_explain = not is_stock and iss_["angle"] == PR.EXPLAIN_ANGLE       # 경제 흐름을 쉽게 풀어 준 글(v7.25)
+        if is_explain:
+            extra = ("이 원고는 경제 흐름 뉴스를 쉽게 풀어 준 글이다(투자 권유가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 사라·팔라·버티라는 말, 주가 방향 단정(오른다·내린다·바닥·추세 전환), "
+                     "목표 주가, 출처 없이 글쓴이가 내린 전망, 지어낸 전문가 경력·매매 경험·수익, 실존 인물의 평판·구설, 확인된 사실에 없는 숫자. 전망은 '○○은 ~로 본다'처럼 출처의 말이어야 한다."
+                     + ("\n\n" + extra if extra else ""))
         if is_stock:                               # 증권 일정·공시 글: 투자 권유가 아니라는 기준을 검수팀도 본다
             extra = ("이 원고는 전자공시의 일정 공시를 정리한 글이다(투자 권유가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 주가 전망, 사라·팔라는 말, 목표 주가, "
                      "'저평가·수혜주·급등' 같은 말, 수익을 기대하게 하는 표현, 확인된 사실에 없는 숫자·날짜. 첫 구역 첫 줄에 '공시 내용을 정리한 것이고 권유가 아니다'라는 고지가 있어야 한다."
@@ -1262,12 +1270,12 @@ class Team:
         nvw = (json.loads(p["naver"] or "null") or {}).get("warn") or []
         if nvw:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
             flags.append(f"출처에서 확인되지 않은 숫자: {', '.join(str(x) for x in nvw[:8])}. 출처에 있는 값으로 고치거나 빼 주세요")
-        if is_stock:                               # 코드로도 한 번 더: 쓰지 않는 말, 고지 문장
+        if is_stock or is_explain:                 # 코드로도 한 번 더: 쓰지 않는 말, 고지 문장
             body = self._text(p)
             bad = sorted({m.group(0) for m in self.STOCK_BAN.finditer(body)})
             if bad:
-                flags.append(f"증권 글에 쓰지 않는 말: {', '.join(bad[:6])}. 전망·권유로 읽히는 문장을 빼 주세요")
-            if "권유가 아닙니다" not in body:
+                flags.append(f"{'증권' if is_stock else '경제 흐름'} 글에 쓰지 않는 말: {', '.join(bad[:6])}. 전망·권유로 읽히는 문장을 빼 주세요")
+            if is_stock and "권유가 아닙니다" not in body:
                 flags.append(f"첫 구역 첫 줄에 고지 문장이 없습니다: {self.STOCK_NOTE}")
         # 통과 기준(v7.14, 사용자: "검수팀 죄다 보완·반려야, 너무 심해"): 막아야 할 것(must 의견·코드 확인)이 없으면 통과. 다듬을 거리(must=false)는 기록만 남긴다.
         must = [x for x in com if x["must"]]
@@ -1280,11 +1288,12 @@ class Team:
                 self.db.x("INSERT INTO tm_notes(team,text,src,at) VALUES(?,?,?,?)", ("B", note[:200], f"원고 #{p['id']} 검수", _iso()))
             except Exception:
                 pass
-        if ok and (is_stock or not self.blog._auto_ok(p)):
+        if ok and (is_stock or is_explain or not self.blog._auto_ok(p)):
             # 검수는 통과했지만 기존 블로그의 자동 승인 조건(같은 주제 글, 채점 기준, 내 자료)에 걸린 글: 자동으로 내보내지 않고 사장이 본다
             self._set(w, stage="rejected")
             did = self.doc("reject", p["title"], "B", {"post": p["id"], "hold": 1, "why": ("검수는 통과했습니다. 실제 가게 이름이 나오는 비교 정리 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_cmp else
                                                                                      "검수는 통과했습니다. 실제 회사 이름과 돈에 관한 내용이 나오는 증권 공시 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_stock else
+                                                                                     "검수는 통과했습니다. 투자와 맞닿은 경제 흐름 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_explain else
                                                                                      "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래)."), "items": [], "rounds": w["round"]})
             self.log("B", "reject", "검수 통과, 자동 발행 조건에 걸려 결재에 올림", post=p["id"], doc=did)
             self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그 · 사장 확인", key=f"team:hold:{p['id']}", link=f"#blog/post?id={p['id']}")

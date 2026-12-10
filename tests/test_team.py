@@ -1498,3 +1498,28 @@ def test_failed_review_shows_doc_actions_on_blog_post(env):
     assert rt.blog.rv(pid)["stage"] == "rewrite"
     bj = open(os.path.join(os.path.dirname(__file__), "..", "docs", "blog.js"), encoding="utf-8").read()
     assert "data-rvdo" in bj and '["점검 통과", "pass"]' in bj and "검수 통과 " not in bj
+
+
+def test_explain_frame_for_economy_news(env):
+    """쉽게 풀어 주는 글(v7.25, 사용자: 남의 엔비디아 글 → "나는 증권 전문가가 아니야" → '쉽게 풀어 주는 사람' 틀로):
+    선별에 '흐름 풀이'가 생기고, 그 글감의 요청문에 틀이 붙고(지어낸 경력·사라/팔라·주가 단정 금지, 엇갈린 시각은 출처로만),
+    그런 글은 자동 승인하지 않고, 검수팀도 권유 말을 막는다. 증권 공시 글에도 틀이 붙는다(공시 규칙이 그 뒤에서 먼저)."""
+    from moa import blog_prompts as PR
+    from moa import team as T
+    rt, _ = env
+    assert "흐름 풀이" in PR.TRIAGE and PR.EXPLAIN_ANGLE in T.ANGLES
+    blk = PR.explain_block()
+    for w in ("전문가가 아닌 사람", "지어내지", "쉽게 말하면", "엇갈리는 시각", "찾지 못했습니다", "목표 주가 금지", "평판", "이 뉴스를 볼 때 확인할 것"):
+        assert w in blk, w
+    assert "엇갈리는 시각" not in PR.explain_block(stock=True)
+    b = rt.blog
+    iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,keyword,category,angle,title_s,score) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  ("뉴스", "중국 AI 반도체 추격 분석", "https://example.com/a", "x:1", "accepted", "2026-12-11T08:00:00", "엔비디아 중국 AI 반도체", "tech", "흐름 풀이", "엔비디아 독주 계속될까", 80))
+    aid = b.request_articles([iid])["asks"][0]
+    pr = rt.db.one("SELECT prompt FROM bl_asks WHERE id=?", (aid,))["prompt"]
+    assert "■ 쉽게 풀어 주는 글" in pr
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (iid, "엔비디아 독주 계속될까", "pending", "pass", "{}", "{}", "2026-12-11T08:00:00", "2026-12-11T08:00:00"))
+    assert b._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))) is False
+    src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "team.py"), encoding="utf-8").read()
+    assert "is_explain" in src and "PR.explain_block(stock=True) + self._stock_block" in src

@@ -796,6 +796,8 @@ class Blog:
             om = self.own.meta(iss["id"])
             if om:
                 p += PR.own_block(om["kind"], om["material"], len(om["photos"]))
+            elif iss["angle"] == PR.EXPLAIN_ANGLE:      # 경제 흐름 뉴스: 쉽게 풀어 주는 글 틀(v7.25)
+                p += PR.explain_block()
             self.db.x("UPDATE bl_issues SET status='drafting' WHERE id=?", (iss["id"],))
             made.append(self._ask("article", p, iss["id"]))
         if not made:
@@ -1070,6 +1072,10 @@ class Blog:
             prompt += "\n\n■ 아직 확정되지 않은 것\n" + "\n".join(f"- {u}" for u in res["unknowns"])
         if res.get("own"):
             prompt += PR.own_block(res.get("own_kind") or "recipe", res["own"], len((self.own.meta(p["issue_id"]) or {}).get("photos") or []), again=True)
+        else:
+            iss = self.db.one("SELECT angle, link FROM bl_issues WHERE id=?", (p["issue_id"],)) if p["issue_id"] else None
+            if iss and (iss["angle"] == PR.EXPLAIN_ANGLE or str(iss["link"] or "").startswith("team:stock:")):
+                prompt += PR.explain_block(stock=str(iss["link"] or "").startswith("team:stock:"), again=True)
         return {"ask": self._ask("naver", prompt, p["id"])}
 
     def _naver_from(self, n, c, res, same=False):
@@ -2158,6 +2164,9 @@ class Blog:
         if self._same_topic(dict(p).get("keyword"), but=p["id"]):     # 같은 키워드의 글이 이미 있으면 사람이 보고 정한다(v6.45)
             return False
         if self.grade.gate(p["id"]) is not None:          # 채점이 믿을 만해진 뒤, 기준 점수 아래인 글은 사람이 보고 승인한다(v6.40)
+            return False
+        iss = self.db.one("SELECT angle FROM bl_issues WHERE id=?", (p["issue_id"],)) if p["issue_id"] else None
+        if iss and iss["angle"] == PR.EXPLAIN_ANGLE:      # 투자와 맞닿은 경제 흐름 글(v7.25)은 사람이 읽고 승인한다
             return False
         om = self.own.meta(p["issue_id"])
         return not (om and (om["photos"] or om["kind"] in ("compare", "usage")))      # 실제 가게 이름이 나오는 비교 정리 글, 내 소비 기록이 든 사용기 글은 사람이 보고 승인한다

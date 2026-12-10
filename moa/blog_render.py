@@ -340,7 +340,11 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         k = next((i for i in (3, 2, 1, len(secs) - 1) if 0 < i < len(secs) and not mid.get(i)), None)
         if k:
             mid[k] = extra["flow"]
+    sheet_at = max(1, len(secs) // 2) if extra.get("sheet") and len(secs) > 1 else -1      # 한장요약(v7.15): 글 한가운데
     for i, s in enumerate(secs):
+        if i == sheet_at:
+            out.append({"img": extra["sheet"], "alt": "한장요약"})
+            txt([_nv("한장요약", 13, "#8a8f98")], ["한장요약"])
         if i and mid.get(i):
             out.append({"img": mid[i]})
             if dense and ph:

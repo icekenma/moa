@@ -1269,6 +1269,28 @@ def test_review_blocks_only_real_problems(env):
     html = "".join(b.get("html", "") for b in R.naver_blocks(n, ""))
     assert html.index("직접 방문한") < html.index("요약")
 
+def test_one_sheet_summary_in_the_middle(env, tmp_path):
+    """v7.15(사용자: "글 중간에 한장요약 이미지도"): 글에 이미 있는 값(계산 줄·핵심 표·흐름도·체크리스트·주의·한 줄 결론)으로
+    인포그래픽 한 장을 앱이 그리고, 네이버 글 한가운데에 '한장요약'으로 넣는다. 칸이 셋보다 적으면 만들지 않는다."""
+    from PIL import Image
+    from moa import blog_render as R, blog_sheet as BS
+    nv = {"thumb": {"top": "연금저축 세액공제", "big": "900만원 납입하고", "sub": "최대 148만 5,000원 절세"},
+          "key_table": {"rows": [["연금저축 한도", "600만 원"], ["합산 한도", "900만 원"]]},
+          "flow": {"title": "할 일", "steps": [{"title": "확인"}, {"title": "계산"}, {"title": "입금"}]},
+          "checklist": ["장기 유지", "중도 해지 주의"], "caution": "해지하면 세금을 돌려냅니다. 결정세액이 적으면 다 못 받습니다.", "one_line": "12월 31일 전에 넣으세요"}
+    rows = R.calc_runs(["- 이하: 900만 원 × 16.5% = 148만 5,000원", "- 초과: 900만 원 × 13.2% = 118만 8,000원"])[0][2]
+    d = BS.build(nv, "연금저축", rows)
+    assert d["sub"] == "최대 148만 5,000원 절세" and [p["kind"] for p in d["panels"]][:2] == ["table", "table"] and len(d["panels"]) == 5
+    out = BS.draw(str(tmp_path / "s.png"), d, None)
+    im = Image.open(out)
+    assert im.size[0] == 1200 and im.size[1] > 1200
+    assert BS.build({"checklist": ["a"]}, "x") is None
+    secs = [{"heading": f"구역 {i}", "lines": ["문장."]} for i in range(6)]
+    blocks = R.naver_blocks({"intro": ["a"], "sections": secs}, "", extra={"sheet": out})
+    k = next(i for i, b in enumerate(blocks) if b.get("img") == out)
+    after = "".join(b.get("html", "") for b in blocks[k + 1:])
+    assert "한장요약" in blocks[k + 1]["html"] and "구역 3" in after and "구역 2" not in after
+
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env
     t = ready(rt)

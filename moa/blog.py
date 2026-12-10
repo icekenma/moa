@@ -1618,6 +1618,13 @@ class Blog:
             extra["heads"] = {k: v for k, v in heads.items() if v}
         extra["places"] = self.places(nv, p)
         extra["calc_card"] = lambda rows, k: safe("계산 카드", lambda: BC.calc(f"{pre}-calc-{k}.png", "계산 예시", rows))      # v7.07: '경우: 식 = 결과' 줄 묶음 → 카드
+        # 한장요약(v7.15, 2026-12-10 사용자: "글 중간에 한장요약 이미지도"): 글에 이미 있는 표·계산·순서·체크리스트·주의에서 골라 인포그래픽 한 장
+        from . import blog_sheet as BS
+        crow = next((rows for s_ in (nv.get("sections") or []) for _, _, rows in R.calc_runs([str(x) for x in (s_.get("lines") or [])])), None)
+        sdata = BS.build(nv, p["keyword"] or "", crow)
+        if sdata:
+            mpng = (BC.mascot_team(mcat, "png") if team else BC._mascot_file(BC.mascot_key(mcat), "png")) if mascot else None
+            extra["sheet"] = safe("한장요약", lambda: BS.draw(pre + "-sheet.png", sdata, mpng, BC.TEAM_RED if team else None))
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
 
     def places(self, nv, p):

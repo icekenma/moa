@@ -551,7 +551,7 @@ def test_food_compare_route(env):
     assert t.research()["picked"] == 0 and len(seen) == n0 + 1                                            # 쉬는 동안은 부르지 않는다
     # 검수를 통과해도 자동 발행하지 않고 결재로(실제 가게 이름)
     import inspect
-    assert 'om["kind"] in ("compare", "usage")' in inspect.getsource(type(rt.blog)._auto_ok)
+    assert 'om["kind"] in ("compare", "usage", "vibe")' in inspect.getsource(type(rt.blog)._auto_ok)
     assert "비교 정리' 글이다" in inspect.getsource(type(t).review)
     assert t.FOOD_WRITE in asks[0]["prompt"] and "같은 생활권" in t.FOOD_WRITE and "과정은 글에 적지 않는다" in t.FOOD_WRITE       # v6.96: 먼 가게끼리 묶지 않고, 작성 과정을 글에 적지 않는다
     assert "[] if is_cmp else" in inspect.getsource(type(rt.blog).naver_blocks)                              # 가게 비교 글에는 무료 사진을 넣지 않는다(불고기 글에 생삼겹살이 대표 그림이 된 일)
@@ -1523,3 +1523,40 @@ def test_explain_frame_for_economy_news(env):
     assert b._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))) is False
     src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "team.py"), encoding="utf-8").read()
     assert "is_explain" in src and "PR.explain_block(stock=True) + self._stock_block" in src
+
+
+def test_vibe_coding_diary_topic(env):
+    """바이브코딩 일지(v7.26, 사용자: "Claude를 활용해서 진행했던 바이브코딩 따라 하기 관련 글은 어때" → "응"):
+    프로젝트·주제·메모·캡처를 저장하면 내 자료 글감이 되고, 캡처는 확인 체크 없이는 받지 않으며 촬영 정보를 지운다.
+    우석World 면 README 변경 기록 가운데 주제와 맞닿은 줄을 붙이되 업무·블로그 자동화·키 같은 줄은 뺀다. 사람이 승인해야 나간다."""
+    import base64
+    import io
+    from PIL import Image
+    from moa import blog_prompts as PR
+    rt, _ = env
+    o = rt.blog.own
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 900), (30, 60, 90)).save(buf, "PNG")
+    shot = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    body = "가계부 앱을 휴대폰 홈 화면 아이콘으로 쓰고 싶었다. Claude에게 '가계부 웹앱 만들어줘'라고 처음 요청했고 GitHub Pages 로 올렸다. 처음엔 글자가 깨져서 고쳤다."
+    with pytest.raises(ValueError, match="확인"):
+        o.vibe_add("우석World", "Claude로 가계부 앱 만들기 첫 요청", body, [{"data": shot, "note": "첫 화면"}], ok=False)
+    r = o.vibe_add("우석World", "Claude로 가계부 앱 만들기 첫 요청", body, [{"data": shot, "note": "첫 화면"}], ok=True)
+    f = os.path.join(o._vibe_dir(), f"v{r['id']}-1.jpg")
+    assert os.path.isfile(f) and not Image.open(f).getexif()
+    notes = o._repo_notes("가계부 앱 만들기", body)
+    assert all(not re.search(r"블로그|네이버|키|채용|업무", x) for x in notes)
+    v = next(x for x in o.vibes() if x["key"] == f"vibe:{r['id']}")
+    assert v["kind"] == "vibe" and v["category"] == "tech" and "[화면 캡처 차례] 1. 첫 화면" in v["material"] and v["photos"][0]["file"].endswith("-1.jpg")
+    rt.db.set_setting("blog_cfg", dict(rt.blog.cfg(), own_on=True, own_vibe=True))
+    added = o.sync(force=True)["added"]
+    assert added == ["Claude로 가계부 앱 만들기 첫 요청"]
+    iss = rt.db.one("SELECT id FROM bl_issues WHERE link=?", (f"own:vibe:{r['id']}",))
+    assert o.meta(iss["id"])["kind"] == "vibe"
+    assert "블로그 글을 자동으로 쓴다" in PR.OWN_KIND["vibe"][1] and "직장·업무 시스템" in PR.OWN_KIND["vibe"][1]
+    files = o.photo_files(999, iss["id"], o._vibe_dir())
+    assert files and files[0][1] == "첫 화면"
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (iss["id"], "x", "pending", "pass", "{}", "{}", "2026-12-11T08:00:00", "2026-12-11T08:00:00"))
+    assert rt.blog._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))) is False
+    assert o.vibe_del(r["id"])["ok"] and not os.path.isfile(f)

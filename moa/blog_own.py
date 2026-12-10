@@ -21,8 +21,13 @@ from .blog_usage import KINDS as USAGE_KINDS, Usage
 
 SOURCE = "내 자료"
 TEAM_SOURCE = "팀"                               # 블로그(팀)이 만든 글감 줄(team.py). 비교 정리 글감이면 아래 규칙(고지 문장·가 본 척 금지·자동 승인 제외)을 똑같이 탄다
-KINDS = ("memo", "usage", "compare", "diary", "recipe", "gear")
-KIND_NAME = {"memo": "내 메모", "usage": "내 기록 사용기", "compare": "비교 정리", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+KINDS = ("memo", "vibe", "usage", "compare", "diary", "recipe", "gear")
+KIND_NAME = {"memo": "내 메모", "vibe": "바이브코딩 일지", "usage": "내 기록 사용기", "compare": "비교 정리", "recipe": "레시피", "diary": "사진 일기", "gear": "카메라별 사진"}
+# 바이브코딩 일지(v7.26, 2026-12-11 사용자: "글감 섹션으로 내가 올해 Claude를 활용해서 진행했던 바이브코딩 따라 하기 관련 글은 어때" → "응"):
+# 주제·메모·화면 캡처를 적어 두면 그것을 뼈대로 '따라 하기' 글을 쓴다. 우석World 프로젝트면 README 의 변경 기록 가운데 주제와 맞닿은 줄을 참고로 붙인다.
+# 직장·업무 이야기, 계정·키, 판매 중인 프로그램, 블로그 자동화, 자동매매 세부는 글감 자료에서 걸러 낸다. 사람이 읽고 승인해야 나간다.
+VIBE_HIDE = re.compile(r"블로그|네이버|검수|조사팀|작성팀|자동\s*발행|Ego|키|토큰|token|비밀번호|계좌|자동매매|주문|매수|매도|채용|인사혁신처|공무원|폐쇄망|업무|PhotoGrader|AWS Album|판매|크몽|사용자:", re.I)
+VIBE_SHOTS = 6
 PERSON = re.compile(r"사람|인물|얼굴|셀카|친구|가족|아이|아기|여자|남자|커플|우리|일행|부모|엄마|아빠|동료|손님")   # 사진 메모·제목에 이런 말이 있으면 기본으로 뺀다
 GENERIC_SRC = "많이 해 먹는 집밥"                 # 처음부터 들어 있던 일반 레시피(직접 넣은 것보다 뒤에 쓴다)
 
@@ -34,6 +39,7 @@ class Own:
         self.usage = Usage(blog)                  # 내 기록으로 쓰는 사용기(v6.37)
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_cmp(id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, what TEXT NOT NULL, shops TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL)")
         blog.db.x("CREATE TABLE IF NOT EXISTS bl_memo(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL)")
+        blog.db.x("CREATE TABLE IF NOT EXISTS bl_vibe(id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, shots TEXT NOT NULL, created TEXT NOT NULL)")
 
     # ---------- 내 메모(v6.23): 직접 겪은 일을 짧게 적어 두면 그것을 뼈대로 글을 쓴다 ----------
     def memo_list(self):
@@ -55,6 +61,80 @@ class Own:
     def memos(self):
         return [{"key": f"memo:{r['id']}", "kind": "memo", "title": r["title"], "keyword": r["title"], "category": "other", "angle": "직접 해 본 기록",
                  "material": f"[내 메모] {r['title']} ({r['created'][:10]} 적음)\n{r['body']}", "photos": []} for r in self.b.db.q("SELECT * FROM bl_memo ORDER BY id")]
+
+    # ---------- 바이브코딩 일지(v7.26) ----------
+    def _vibe_dir(self):
+        d = os.path.join(self.b.ego.dir, "img", "vibe")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def vibe_list(self):
+        used = self._used()
+        return [{"id": r["id"], "project": r["project"], "title": r["title"], "created": r["created"], "shots": len(json.loads(r["shots"] or "[]")),
+                 "used": f"own:vibe:{r['id']}" in used} for r in self.b.db.q("SELECT * FROM bl_vibe ORDER BY id DESC LIMIT 60")]
+
+    def vibe_add(self, project, title, body, shots=None, ok=False):
+        import base64
+        import io
+        from PIL import Image, ImageOps
+        from .blog import _iso
+        project, title, body = str(project or "").strip()[:40], str(title or "").strip()[:80], str(body or "").strip()[:5000]
+        if len(project) < 2 or len(title) < 4 or len(body) < 60:
+            raise ValueError("프로젝트 이름, 글 주제, 60자 이상의 메모를 적어 주세요(무엇을 만들고 싶었고, Claude에게 어떻게 요청했고, 무엇이 막혔고, 어떻게 고쳤는지)")
+        shots = list(shots or [])[:VIBE_SHOTS]
+        if shots and not ok:
+            raise ValueError("캡처에 업무 화면·금액·이름·키가 보이지 않는지 확인하고 체크해 주세요")
+        vid = self.b.db.x("INSERT INTO bl_vibe(project, title, body, shots, created) VALUES(?,?,?,?,?)", (project, title, body, "[]", _iso()))
+        saved = []
+        for i, sh in enumerate(shots, 1):
+            data = sh.get("data") if isinstance(sh, dict) else sh
+            note = str((sh.get("note") if isinstance(sh, dict) else "") or "").strip()[:80]
+            try:
+                im = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.b64decode(str(data or "").split(",", 1)[-1])))).convert("RGB")
+            except Exception:
+                continue
+            im.thumbnail((1600, 1600))
+            f = f"v{vid}-{i}.jpg"
+            im.save(os.path.join(self._vibe_dir(), f), "JPEG", quality=88)     # exif 를 넘기지 않아 촬영 정보가 남지 않는다
+            saved.append({"id": vid * 100 + i, "file": f, "note": note})
+        self.b.db.x("UPDATE bl_vibe SET shots=? WHERE id=?", (json.dumps(saved, ensure_ascii=False), vid))
+        return {"id": vid, "msg": f"바이브코딩 일지를 저장했어요(캡처 {len(saved)}장). 다음 글감 넣기 때 올라가요"}
+
+    def vibe_del(self, vid):
+        r = self.b.db.one("SELECT shots FROM bl_vibe WHERE id=?", (int(vid),))
+        for sh in json.loads((r or {}).get("shots") or "[]") if r else []:
+            try:
+                os.remove(os.path.join(self._vibe_dir(), sh["file"]))
+            except OSError:
+                pass
+        self.b.db.x("DELETE FROM bl_vibe WHERE id=?", (int(vid),))
+        return {"ok": True}
+
+    def _repo_notes(self, title, body):
+        """우석World 의 README 변경 기록 가운데 주제와 맞닿은 줄(가린 말이 든 줄은 뺀다)."""
+        f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md")
+        try:
+            lines = [x.strip("- ").strip() for x in open(f, encoding="utf-8").read().splitlines() if re.match(r"\s*-\s*.+\(v\d+\.\d+", x)]
+        except OSError:
+            return []
+        words = {w for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", title + " " + body[:400]) if w not in ("우석World", "Claude", "만들기", "바이브코딩", "따라", "하기")}
+        hit = [x for x in lines if not VIBE_HIDE.search(x) and any(w in x for w in words)]
+        return [x[:200] for x in hit[:20]]
+
+    def vibes(self):
+        out = []
+        for r in self.b.db.q("SELECT * FROM bl_vibe ORDER BY id"):
+            shots = json.loads(r["shots"] or "[]")
+            mat = f"[바이브코딩 일지] 프로젝트: {r['project']} · 글 주제: {r['title']} ({r['created'][:10]} 적음)\n{r['body']}"
+            if shots:
+                mat += "\n[화면 캡처 차례] " + " / ".join(f"{i}. {s.get('note') or '설명 없음'}" for i, s in enumerate(shots, 1))
+            if re.sub(r"\s+", "", r["project"]).lower() in ("우석world", "moa"):
+                notes = self._repo_notes(r["title"], r["body"])
+                if notes:
+                    mat += "\n[저장소 변경 기록(참고만: 실제로 바뀐 기능 이름과 차례 확인용)]\n" + "\n".join("- " + x for x in notes)
+            out.append({"key": f"vibe:{r['id']}", "kind": "vibe", "title": r["title"], "keyword": r["title"], "category": "tech", "angle": "직접 해 본 기록",
+                        "material": mat, "photos": shots})
+        return out
 
     # ---------- 비교 정리 글감(v6.24): 지역 + 업종(+ 가게 이름). 방문 후기가 아니라 공개 정보를 모아 견주는 글 ----------
     def cmp_list(self):
@@ -183,7 +263,7 @@ class Own:
         return out
 
     def candidates(self, kind):
-        return {"memo": self.memos, "usage": self.usage.candidates, "compare": self.compares, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
+        return {"memo": self.memos, "vibe": self.vibes, "usage": self.usage.candidates, "compare": self.compares, "recipe": self.recipes, "diary": self.diaries, "gear": self.gears}[kind]()
 
     # ---------- 글감 넣기 ----------
     def _used(self):
@@ -210,7 +290,7 @@ class Own:
         added = []
         for i in range(want):
             rest = ["recipe", "gear"] if (total + i) % 2 == 0 else ["gear", "recipe"]      # 새 사진 일기가 있으면 그것부터, 나머지는 번갈아
-            order = [x for x in ["memo", "usage", "compare", "diary"] + rest if x in kinds]      # 직접 적은 메모·비교 글감이 가장 먼저
+            order = [x for x in ["memo", "vibe", "usage", "compare", "diary"] + rest if x in kinds]      # 직접 적은 메모·비교 글감이 가장 먼저
             k = next((x for x in order if pool.get(x)), None)
             if not k:
                 break
@@ -231,7 +311,7 @@ class Own:
         rows = self.b.db.q("SELECT id, title, reason, status, fetched FROM bl_issues WHERE source=? ORDER BY id DESC LIMIT 6", (SOURCE,))
         st = self.b.db.get_setting("blog_own_stat") or {}
         return {"on": bool(c["own_on"]), "day": c["own_day"], "kinds": {k: bool(c["own_" + k]) for k in KINDS}, "left": st.get("left") or {}, "at": st.get("at"),
-                "errors": st.get("errors") or [], "memos": self.memo_list(), "usages": self.usage.list(self._used()), "usage_kinds": list(USAGE_KINDS.items()), "cmps": self.cmp_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
+                "errors": st.get("errors") or [], "memos": self.memo_list(), "vibes": self.vibe_list(), "usages": self.usage.list(self._used()), "usage_kinds": list(USAGE_KINDS.items()), "cmps": self.cmp_list(), "recent": [{"id": r["id"], "title": r["title"], "kind": r["reason"], "status": r["status"], "at": r["fetched"]} for r in rows]}
 
     # ---------- 글에 붙는 것 ----------
     def meta(self, issue_id):
@@ -279,6 +359,11 @@ class Own:
             f = os.path.join(out_dir, f"p{int(pid)}-own{i}.jpg")
             if not os.path.isfile(f):
                 try:
+                    if ph.get("file"):                    # 바이브코딩 일지의 화면 캡처(v7.26): 받아 둔 파일
+                        with open(os.path.join(self._vibe_dir(), os.path.basename(ph["file"])), "rb") as fh:
+                            BC.save_art(fh.read(), f)
+                        out.append((f, str(ph.get("note") or ""), int(ph["id"])))
+                        continue
                     if not self._photo_ok(ph["id"]):          # 넣은 뒤에 얼굴이 잡혔거나 지운 사진은 뺀다
                         continue
                     BC.save_art(self.fetch_img(ph["id"]), f)

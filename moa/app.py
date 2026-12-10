@@ -1869,6 +1869,15 @@ def create_app(rt, updater=None):
     def blog_memo_del(mid):
         return _blog(rt.blog.own.memo_del, mid)
 
+    @app.post("/api/blog/vibe")
+    def blog_vibe_add():
+        d = body()
+        return _blog(rt.blog.own.vibe_add, d.get("project"), d.get("title"), d.get("body"), d.get("shots"), bool(d.get("ok")))
+
+    @app.delete("/api/blog/vibe/<int:vid>")
+    def blog_vibe_del(vid):
+        return _blog(rt.blog.own.vibe_del, vid)
+
     @app.post("/api/blog/usage")
     def blog_usage_add():
         d = body()

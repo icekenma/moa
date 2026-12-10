@@ -559,6 +559,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const egoSt = (k.ego || {}).ready ? ["준비됨", "done"] : (k.ego || {}).ready == null ? ["확인 중", "wait"] : ["꺼져 있음", "bad"];
     const items = [
       { k: "memo", tab: "write", g: "글감 넣기", title: "내 메모", sum: wait(o.memos) ? `글감 대기 ${wait(o.memos)}건` : "직접 해 본 일을 적으면 글이 돼요", st: wait(o.memos) ? [`${wait(o.memos)}`, "go"] : null, html: memoBox(v) },
+      { k: "vibe", tab: "write", g: "글감 넣기", title: "바이브코딩 일지", sum: wait(o.vibes) ? `글감 대기 ${wait(o.vibes)}건` : "Claude로 앱 만든 과정을 따라 하기 글로", st: wait(o.vibes) ? [`${wait(o.vibes)}`, "go"] : null, html: vibeBox(v) },
       { k: "usage", tab: "write", g: "글감 넣기", title: "내 기록 사용기", sum: wait(o.usages) ? `글감 대기 ${wait(o.usages)}건` : "가계부 숫자로 쓰는 실사용기, 사진이 필요 없어요", st: wait(o.usages) ? [`${wait(o.usages)}`, "go"] : null, html: usageBox(v) },
       { k: "cmp", tab: "write", g: "글감 넣기", title: "비교 정리 글감", sum: wait(o.cmps) ? `글감 대기 ${wait(o.cmps)}건` : "지역·업종으로 가게를 견주는 글", st: wait(o.cmps) ? [`${wait(o.cmps)}`, "go"] : null, html: cmpBox(v) },
       { k: "own", tab: "write", g: "글감 넣기", title: "레시피·사진 글감", sum: c.own_on ? `하루 ${c.own_day}건${left ? ` · 남은 글감 ${left}` : ""}` : "쉬는 중", st: c.own_on ? ["켜짐", "done"] : ["꺼짐", "wait"], html: ownSet(v) },
@@ -629,6 +630,26 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         </div>
         <label class="bl-sw"><input type="checkbox" data-cfg="own_memo" ${c.own_memo ? "checked" : ""}><span>메모를 글감으로 올리기</span></label></section>`;
   }
+  // ---------- 바이브코딩 일지(v7.26): Claude로 앱을 만든 과정 → '따라 하기' 글. 캡처는 사람이 확인한 것만 ----------
+  function vibeShots() {
+    const L = B.vibeShots || [];
+    return L.length ? `<div class="bl-vb-g">${L.map((x, i) => `<figure><img alt="" src="${x.data}"><input class="bl-in" data-vibenote="${i}" maxlength="80" value="${esc(x.note || "")}" placeholder="이 화면 설명" aria-label="캡처 ${i + 1} 설명"><button type="button" class="bl-shop-x" data-vibedrop="${i}" aria-label="캡처 빼기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14, 2.6)}</button></figure>`).join("")}</div>` : "";
+  }
+  function vibeBox(v) {
+    const L = v.own.vibes || [], c = v.cfg, projs = [...new Set(["우석World", ...L.map((x) => x.project)])];
+    return `<section class="bl-card bl-own"><h2>바이브코딩 일지</h2>
+        <div class="bl-memo bl-vibe"><p class="bl-sub">Claude로 앱을 만든 과정을 적으면 '따라 하기' 글을 써요. 적은 내용만 쓰고, 우석World면 변경 기록에서 실제로 바뀐 기능을 찾아 차례를 맞춰요. 직장 업무·키·판매 앱·블로그 자동화 이야기는 빼요.</p>
+          <input class="bl-in" id="blVbP" maxlength="40" list="blVbPL" placeholder="프로젝트 (예: 우석World)" aria-label="프로젝트"><datalist id="blVbPL">${projs.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+          <input class="bl-in" id="blVbT" maxlength="80" placeholder="글 주제 (예: Claude로 가계부 앱 만들기 ① 첫 요청)" aria-label="글 주제">
+          <textarea class="bl-paste" id="blVbB" rows="7" maxlength="5000" aria-label="메모" placeholder="① 무엇을 왜 만들고 싶었나&#10;② Claude에게 처음 한 요청(그대로 붙여도 돼요)&#10;③ 나온 결과, 막힌 점, 고친 방법&#10;④ 걸린 시간·든 비용(있으면)&#10;문장이 거칠어도 괜찮아요. 적은 내용만 글에 써요."></textarea>
+          <label class="bl-btn soft bl-vb-add">화면 캡처 넣기 (최대 6장)<input type="file" accept="image/*" multiple hidden data-vibefile></label>
+          <div id="blVbS">${vibeShots()}</div>
+          <label class="bl-shop-ok"><input type="checkbox" id="blVbOk"><span>캡처에 업무 화면·금액·이름·계정·키가 보이지 않아요<small>캡처를 넣을 때만 필요해요. 글에 넣기 전에 한 번 더 고를 수 있어요.</small></span></label>
+          <button type="button" class="bl-btn main" data-vibeadd>일지 저장</button>
+          ${L.length ? `<ul class="bl-own-list">${L.slice(0, 8).map((m) => `<li><b>${m.used ? "글감 됨" : "대기"}</b><span>${esc(m.project)} · ${esc(m.title)}${m.shots ? ` · 캡처 ${m.shots}` : ""}</span>${m.used ? `<small>${esc(m.created.slice(5, 10))}</small>` : `<button type="button" class="bl-x" data-vibedel="${m.id}" aria-label="일지 지우기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</li>`).join("")}</ul>` : ""}
+        </div>
+        <label class="bl-sw"><input type="checkbox" data-cfg="own_vibe" ${c.own_vibe ? "checked" : ""}><span>일지를 글감으로 올리기</span></label></section>`;
+  }
   // ---------- 내 기록 사용기(v6.37): 가계부 숫자가 '실제로 써 봤다'는 근거, 그래프가 사진을 대신한다 ----------
   function usageBox(v) {
     const us = v.own.usages || [], c = v.cfg, K = v.own.usage_kinds || [], pv = B.usagePv;
@@ -670,7 +691,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <label class="bl-sw"><input type="checkbox" data-cfg="own_compare" ${c.own_compare ? "checked" : ""}><span>비교 글감을 올리기</span></label></section>`;
   }
   function ownSet(v) {
-    const o = v.own, c = v.cfg, names = { memo: "내 메모", usage: "내 기록 사용기", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
+    const o = v.own, c = v.cfg, names = { memo: "내 메모", vibe: "바이브코딩 일지", usage: "내 기록 사용기", compare: "비교 정리", recipe: "레시피", diary: "사진 일기", gear: "카메라별 사진" };
     const left = Object.keys(names).filter((k) => o.left[k] != null).map((k) => `${names[k]} ${o.left[k]}`).join(" · ");
     const stat = { accepted: "쓸 차례", drafting: "쓰는 중", drafted: "글 됨", skipped: "건너뜀", rejected: "뺌" };
     const rec = (o.recent || []).map((r) => `<li><b>${esc(r.kind || "")}</b><span>${esc(r.title)}</span><small>${esc(String(r.at || "").slice(5, 10))} · ${stat[r.status] || esc(r.status)}</small></li>`).join("");
@@ -1039,6 +1060,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       }
       return void await reload();
     }
+    if ((b = t("[data-vibedrop]"))) { (B.vibeShots || []).splice(Number(b.dataset.vibedrop), 1); const box = $("#blVbS"); if (box) box.innerHTML = vibeShots(); return; }
+    if ((b = t("[data-vibedel]"))) { if (confirm("이 일지를 지울까요?")) await act(() => api("DELETE", `/api/blog/vibe/${b.dataset.vibedel}`), "지웠어요", true).catch(() => {}); return; }
+    if ((b = t("[data-vibeadd]"))) {
+      document.querySelectorAll("[data-vibenote]").forEach((x) => { (B.vibeShots || [])[Number(x.dataset.vibenote)].note = x.value; });
+      b.disabled = true;
+      const r = await act(() => api("POST", "/api/blog/vibe", { project: $("#blVbP").value, title: $("#blVbT").value, body: $("#blVbB").value,
+        shots: B.vibeShots || [], ok: $("#blVbOk").checked }), null, true).catch(() => null);
+      b.disabled = false;
+      if (r) { B.vibeShots = []; toast(r.msg); }
+      return;
+    }
     if ((b = t("[data-memoadd]"))) {
       const r = await act(() => api("POST", "/api/blog/memo", { title: $("#blMemoT").value, body: $("#blMemoB").value }), null, true).catch(() => null);
       if (r) toast(r.msg);
@@ -1168,6 +1200,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (x.dataset.gcheck) { const r = await run(() => api("PUT", "/api/blog/goal/check", { key: x.dataset.gcheck, done: x.checked })).catch(() => null); if (r) B.goal = r; return draw(); }
     if (x.hasAttribute("data-gm")) { B.gm = x.value; return draw(); }
     if (x.id === "blShopMine") { B.shopMine = x.checked; return; }
+    if (x.hasAttribute("data-vibefile")) {
+      document.querySelectorAll("[data-vibenote]").forEach((y) => { (B.vibeShots || [])[Number(y.dataset.vibenote)].note = y.value; });
+      const L = B.vibeShots || (B.vibeShots = []);
+      for (const f of [...(x.files || [])].slice(0, Math.max(0, 6 - L.length))) {
+        try { L.push({ data: await shrink(f), note: "" }); } catch (err) { toast("그림을 읽지 못했어요", true); }
+      }
+      x.value = "";
+      const box = $("#blVbS");
+      if (box) box.innerHTML = vibeShots();
+      return;
+    }
     if (x.dataset.shopadd && B.post) {
       const files = [...(x.files || [])];
       if (!files.length) return;

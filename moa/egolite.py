@@ -586,7 +586,8 @@ class EgoLite:
     out.img_log.push('upload timeout'); return false; };
   // 가게 위치(v7.04): 편집기의 '장소'로 네이버 지도 장소를 붙인다. 이름으로 찾아 주소가 맞는 결과를 고른다. 못 붙이면 지도 링크 글이 대신 들어간다
   out.places = 0; out.places_want = 0; out.place_log = [];
-  const nPlace = () => page.evaluate(() => document.querySelectorAll('.se-main-container .se-component[class*="place"], .se-main-container .se-component[class*="map"]').length);
+  // 본문에 들어간 지도·장소 조각 수(편집기 바깥 틀 이름이 바뀌어도 세지게 조각 이름만 본다, v7.13)
+  const nPlace = () => page.evaluate(() => [...document.querySelectorAll('[class*="se-component"]')].filter((c) => /(^|\s)se-component(\s|$)/.test(c.className || '') && /place|map/i.test(c.className || '')).length);
   const vis = (sel, re) => page.evaluate(([sel, src]) => { const rx = src ? new RegExp(src) : null;
     const el = [...document.querySelectorAll(sel)].find((x) => x.offsetParent && (!rx || rx.test(((x.innerText || '') + ' ' + (x.getAttribute('placeholder') || '') + ' ' + (x.getAttribute('aria-label') || '')).trim())));
     if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, [sel, re || '']);
@@ -639,7 +640,7 @@ class EgoLite:
     if (ok) { await page.mouse.click(ok.x, ok.y, { label: 'confirm place' }); }
     for (let i = 0; i < 16; i++) { await page.waitForTimeout(400); if ((await nPlace()) > n0) { out.place_log.push(pl.name + ': ok (' + hit.text + ')'); return true; } }
     const seen = await page.evaluate(() => [...document.querySelectorAll('button, a[role="button"]')].filter((x) => x.offsetParent && !x.closest('.se-main-container'))
-      .map((x) => ((x.innerText || x.getAttribute('aria-label') || '').trim() + '@' + (x.className || '').toString().slice(0, 30))).filter((t) => t.length > 1).slice(-14).join(' | ') + ' || comps=' + [...document.querySelectorAll('.se-main-container .se-component')].map((c) => (c.className || '').toString().replace(/se-component|se-l-default|se-section/g, '').trim().slice(0, 25)).slice(-6).join(','));
+      .map((x) => ((x.innerText || x.getAttribute('aria-label') || '').trim() + '@' + (x.className || '').toString().slice(0, 30))).filter((t) => t.length > 1).slice(-14).join(' | ') + ' || comps=' + [...document.querySelectorAll('[class*="se-component"]')].filter((c) => /(^|\s)se-component(\s|$)/.test(c.className || '')).map((c) => (c.className || '').toString().replace(/se-component|se-l-default|se-section/g, '').trim().slice(0, 25)).slice(-6).join(','));
     out.place_log.push(pl.name + ': not inserted (row=' + !!hit.row + ' w=' + hit.w + '; ' + seen.slice(0, 600) + ')'); await closePlace(); return false; };
   if (D.blocks && D.blocks.length) {
     let first = true;

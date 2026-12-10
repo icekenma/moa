@@ -1211,6 +1211,27 @@ def test_hand_mode_boss_asks_chat_and_pastes(env):
     assert not [x for x in out["asks"] if x["id"] == aid] and rt.db.one("SELECT stage FROM tm_work WHERE ask_id=?", (aid,))["stage"] == "review"
     with pytest.raises(ValueError, match="이미 처리"):
         t.hand_answer(aid, "x")
+    # 원고는 들어왔고 대표 그림만 남은 글(v7.10): 작성팀 카드는 '그림 차례', 내가 직접 사진으로 넣으면 끝
+    import base64, io
+    from PIL import Image
+    pid = rt.db.one("SELECT post_id FROM tm_work WHERE ask_id=?", (aid,))["post_id"]
+    t.save_cfg({"art": "1"})
+    p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
+    nv = json.loads(p["naver"] or "{}")
+    nv["art"] = ["책상 위 서류와 계산기"]
+    rt.db.x("UPDATE bl_posts SET naver=?, status='pending' WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
+    assert t._art_waiting(p), (t._art_need(p), p["status"], p["origin"])
+    if True:
+        tm = t.plan()["teams"]
+        assert tm["A"]["state"] == "그림 차례" and "대표 그림" in tm["A"]["now"] and "대표 그림" in tm["B"]["now"]
+        assert [x["post"] for x in t.hand()["arts"]] == [pid]
+        buf = io.BytesIO()
+        Image.new("RGB", (800, 600), (200, 120, 60)).save(buf, "JPEG")
+        out = t.hand_art(pid, data="data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode())
+        assert out["art_done"] == pid and not out["arts"] and rt.blog.art_files(pid)
+        with pytest.raises(ValueError, match="그림을 기다리는 글이 아니"):
+            t.hand_art(pid, data="x")
 
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env

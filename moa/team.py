@@ -6,6 +6,7 @@
 연결 키는 서버 DB에만 두고 화면에는 끝 4자리만 보낸다. 팀별 하루·월 경비 한도를 넘으면 그 팀은 그날 부르지 않는다. '업무 중지'면 아무것도 하지 않는다.
 """
 import json
+import os
 import re
 import time
 import urllib.error
@@ -1610,12 +1611,45 @@ class Team:
         return [{"id": r["id"], "title": r["title"], "kind": "고쳐 쓰기" if r["kind"] != "article" else "새 글", "prompt": r["prompt"],
                  "mine": str(r["id"]) in mine, "busy": str(r["id"]) in lease and str(r["id"]) not in mine} for r in fixes + news]
 
+    def _hand_arts(self):
+        """대표 그림을 기다리는 팀 글(원고는 들어옴): [{"post","title","prompt","must"}]. 읽기만 한다(작성팀 내줄 횟수를 세지 않는다)."""
+        out = []
+        for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' AND post_id IS NOT NULL ORDER BY id"):
+            p = self.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))
+            if p and p["status"] == "pending" and self._art_waiting(p):
+                want = self._art_need(p)
+                if want:
+                    out.append({"post": p["id"], "title": p["title"], "prompt": want, "must": bool(self.blog.cover_art_must(p))})
+        return out
+
+    def hand_art(self, pid, url="", data=""):
+        """사장이 직접 만든 대표 그림을 넣는다: fish.audio 등 그림 주소(https) 또는 휴대폰 사진 파일(base64). 넣으면 1분 안에 검수가 이어진다."""
+        import base64
+        from . import blog_cards as BC
+        a = next((x for x in self._hand_arts() if x["post"] == int(pid)), None)
+        if not a:
+            raise ValueError("이미 그림이 들어왔거나 그림을 기다리는 글이 아니에요")
+        if url:
+            self.blog.add_art(a["post"], [str(url).strip()])
+        elif data:
+            raw = base64.b64decode(str(data).split(",", 1)[-1] or "", validate=False)
+            if len(raw) > 12_000_000:
+                raise ValueError("12MB 이하 그림만 넣을 수 있어요")
+            d = os.path.join(self.blog.ego.dir, "img")
+            os.makedirs(d, exist_ok=True)
+            BC.save_art(raw, os.path.join(d, f"p{a['post']}-art1.jpg"))
+        else:
+            raise ValueError("그림 주소를 붙여 넣거나 사진을 골라 주세요")
+        self.log("S", "work", f"사장이 대표 그림을 직접 넣음: 「{a['title']}」", post=a["post"])
+        self._last = 0                              # 다음 순환에서 바로 검수
+        return dict(self.hand(), art_done=a["post"])
+
     def hand(self):
         """'내가 직접' 화면: 작성팀 몫 글 요청들과 조사팀 상태."""
         if not self.cfg()["open"]:
             raise ValueError("업무가 멈춰 있어요. 총무에서 업무를 시작해 주세요")
         left = self._quota() - self._today_works()
-        return {"asks": self._hand_asks(), "c_why": self.ready("C"), "c_left": max(0, left), "c_more": self._extra() < self.EXTRA_MAX,
+        return {"asks": self._hand_asks(), "arts": self._hand_arts(), "c_why": self.ready("C"), "c_left": max(0, left), "c_more": self._extra() < self.EXTRA_MAX,
                 "chat": str(self.blog.cfg().get("chat_url") or "") or "https://claude.ai/new", "a_next": self._when(self._a_next())}
 
     def hand_take(self, aid):
@@ -1863,8 +1897,13 @@ class Team:
         busy = [w for w in mine if w["tone"] == "on"]
         if busy:
             teams["A"] = {"state": "쓰는 중", "now": f"「{busy[0]['title']}」 쓰는 중" + (f" 외 {len(mine) - 1}건" if len(mine) > 1 else ""), "next": "다 쓰면 검수팀으로 넘어갑니다", "at": ""}
+        elif mine and all(w["stage"] == "review" for w in mine):      # 원고는 들어왔고 대표 그림만 남음(v7.10, 사용자: "직접 답까지 넣었는데 여전히 이 상태")
+            teams["A"] = {"state": "그림 차례", "now": f"대표 그림 만들기 {len(mine)}건: 「{mine[0]['title']}」" + (f" 외 {len(mine) - 1}건" if len(mine) > 1 else ""),
+                          "next": "원고는 들어왔어요. 다음 확인 때 fish.audio 그림을 넣으면 검수팀이 봅니다('내가 직접'에서 그림을 바로 넣을 수도 있어요)", "at": W(a_next)}
         elif mine:
-            teams["A"] = {"state": "일감 있음", "now": f"맡은 일 {len(mine)}건: 「{mine[0]['title']}」" + (f" 외 {len(mine) - 1}건" if len(mine) > 1 else ""), "next": "다음 확인 때 받아서 씁니다", "at": W(a_next)}
+            pics = sum(1 for w in mine if w["stage"] == "review")
+            teams["A"] = {"state": "일감 있음", "now": f"맡은 일 {len(mine)}건: 「{mine[0]['title']}」" + (f" 외 {len(mine) - 1}건" if len(mine) > 1 else "") + (f"(그림 {pics}건 포함)" if pics else ""),
+                          "next": "다음 확인 때 받아서 씁니다", "at": W(a_next)}
         else:
             teams["A"] = {"state": "대기 중", "now": "맡은 글이 없어요", "next": "조사팀이 글감을 맡기면 다음 확인 때 씁니다", "at": W(a_next)}
         if writer["stale"]:
@@ -1877,7 +1916,9 @@ class Team:
         elif rv:
             teams["B"] = {"state": "검수 중", "now": f"「{rv[0]['title']}」 {rv[0]['round']}차 검수" + (f" 외 {len(rv) - 1}편" if len(rv) > 1 else ""), "next": "통과면 발행 대기열(가게 비교·증권 글은 결재)로, 아니면 작성팀에 돌려보냅니다", "at": "1~3분 안"}
         elif coming:
-            teams["B"] = {"state": "대기 중", "now": f"작성팀 원고 {len(coming)}편을 기다리는 중", "next": "원고가 올라오면 바로 검수합니다", "at": f"{W(a_next)} 이후"}
+            pics = sum(1 for w in coming if w["stage"] == "review")
+            teams["B"] = {"state": "대기 중", "now": f"작성팀 {'대표 그림' if pics == len(coming) else '원고'} {len(coming)}편을 기다리는 중",
+                          "next": "그림이 들어오면 바로 검수합니다" if pics == len(coming) else "원고가 올라오면 바로 검수합니다", "at": f"{W(a_next)} 이후"}
         else:
             teams["B"] = {"state": "대기 중", "now": "검수할 원고가 없어요", "next": "원고가 올라오면 바로 검수합니다", "at": ""}
         # 조사팀

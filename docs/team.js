@@ -401,8 +401,12 @@
           : `<p class="tm-meta">오늘 남은 몫 ${v.c_left}편${v.c_left ? "" : v.c_more ? " — 받으면 오늘 한 편을 더 맡깁니다" : " — 오늘은 더 맡길 수 없어요"}</p><div class="tm-btns"><button type="button" class="tm-btn main" data-h="askc"${!v.c_left && !v.c_more ? " disabled" : ""}>질의문 받기</button></div>`)}
         ${q ? handStep(2, "받은 답 붙여 넣기", `<textarea class="tm-in tm-ha" id="tmHandC" rows="5" placeholder="대화창 답을 통째로 붙여 넣어도 돼요"></textarea><div class="tm-btns"><button type="button" class="tm-btn main" data-h="ansc">답 넣기</button></div>`) : ""}</div>`;
     }
-    const asks = v.asks;
-    return `<div class="tm-help tm-hand"><p>작성팀 예약 확인(다음 ${esc(v.a_next)})을 기다리지 않고, 요청문을 대화창에 붙여 넣어 받은 글을 직접 넣습니다. 복사한 요청은 1시간 동안 작성팀에 넘기지 않습니다. 삽화는 작성팀이 다음 확인 때 만듭니다.</p>
+    const asks = v.asks, arts = v.arts || [];
+    const artHtml = arts.length ? `<p><b>대표 그림을 기다리는 글</b> — 원고는 들어왔고 그림만 남았어요. 그림이 들어오면 1분 안에 검수팀이 봅니다.</p>` + arts.map((a) => `<section class="tm-ha-card"><div class="tm-row"><b>${esc(a.title || "제목 없음")}</b><span class="tm-pill dk">${a.must ? "그림 필수" : "대표 그림"}</span></div>
+        <div class="tm-btns"><button type="button" class="tm-btn main" data-h="copyart" data-id="${a.post}">그림 설명 복사</button><a class="tm-btn" href="https://fish.audio/ko/app/image-video/" target="_blank" rel="noopener">fish.audio 열기</a></div>
+        <input class="tm-in tm-ha" id="tmArtU${a.post}" type="url" inputmode="url" placeholder="만든 그림 주소(https://…) 붙여 넣기">
+        <div class="tm-btns"><button type="button" class="tm-btn" data-h="arturl" data-id="${a.post}">주소로 넣기</button><label class="tm-btn">사진으로 넣기<input type="file" accept="image/*" hidden data-artfile="${a.post}"></label></div></section>`).join("") : "";
+    return `<div class="tm-help tm-hand">${artHtml}<p>작성팀 예약 확인(다음 ${esc(v.a_next)})을 기다리지 않고, 요청문을 대화창에 붙여 넣어 받은 글을 직접 넣습니다. 복사한 요청은 1시간 동안 작성팀에 넘기지 않습니다. 삽화는 작성팀이 다음 확인 때 만듭니다.</p>
       ${H.msg ? `<p class="tm-hmsg">${esc(H.msg)}</p>` : ""}
       ${asks.length ? asks.map((a) => `<section class="tm-ha-card"><div class="tm-row"><b>${esc(a.title || "제목 없음")}</b><span class="tm-pill dk">${esc(a.kind)}</span></div>
         ${a.busy ? `<p class="tm-meta">작성팀이 지금 쓰고 있어요. 직접 쓰면 먼저 넣은 쪽이 들어갑니다.</p>` : a.mine ? `<p class="tm-meta">내가 쓰는 중</p>` : ""}
@@ -411,7 +415,16 @@
         <div class="tm-btns"><button type="button" class="tm-btn" data-h="ansa" data-id="${a.id}">답 넣기</button></div></section>`).join("")
         : `<p class="tm-meta">지금 작성팀 몫으로 열린 글 요청이 없어요. 조사팀이 글감을 맡기면 여기에 나옵니다.</p>`}</div>`;
   }
-  const handDraw = () => openSheet(H.k === "C" ? "조사팀 대신 내가 묻기" : "작성팀 대신 내가 쓰기", handHtml(), (body) => { body.onclick = (e) => { Promise.resolve(handClick(e)).catch((err) => { if (!err.shown) toast(err.message, true); }); }; });
+  async function handFile(e) {                // 사진으로 넣기: 휴대폰 사진첩에서 고른 그림
+    const f = e.target.files && e.target.files[0], id = Number(e.target.dataset.artfile);
+    if (!f) return;
+    if (f.size > 12e6) { toast("12MB 이하 그림만 넣을 수 있어요", true); return; }
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+    toast("그림을 올리는 중이에요");
+    H.v = await api("POST", "/api/team/hand_art", { post: id, data });
+    H.msg = "그림을 넣었어요. 1분 안에 검수팀이 봅니다"; toast(H.msg); handDraw(); draw();
+  }
+  const handDraw = () => openSheet(H.k === "C" ? "조사팀 대신 내가 묻기" : "작성팀 대신 내가 쓰기", handHtml(), (body) => { const g = (fn) => (e) => { Promise.resolve(fn(e)).catch((err) => { if (!err.shown) toast(err.message, true); }); }; body.onclick = g(handClick); body.onchange = (e) => { if (e.target.dataset.artfile) g(handFile)(e); }; });
   async function handOpen(k) {
     H.k = k; H.q = null; H.msg = "";
     H.v = await api("POST", "/api/team/hand", {});
@@ -422,6 +435,7 @@
     if (!b) return;
     const h = b.dataset.h, id = Number(b.dataset.id);
     if (h === "copyc") return copyPlain(H.q.prompt, "질의문을 복사했어요. 대화창에 붙여 넣어 주세요");
+    if (h === "copyart") return copyPlain((H.v.arts.find((x) => x.post === id) || {}).prompt || "", "그림 설명을 복사했어요. fish.audio 이미지 칸에 붙여 넣어 주세요");
     if (h === "copya") {
       const a = H.v.asks.find((x) => x.id === id);
       await copyPlain(a.prompt, "요청문을 복사했어요. 대화창에 붙여 넣어 주세요");
@@ -441,6 +455,12 @@
         H.q = r.prompt ? r : null; H.msg = r.msg || "";
         if (r.asks) H.v = r;
         toast(r.msg || "넣었어요");
+      } else if (h === "arturl") {
+        const u = $("#tmArtU" + id).value.trim();
+        if (!/^https:\/\//.test(u)) { toast("https 로 시작하는 그림 주소를 붙여 넣어 주세요", true); return; }
+        b.textContent = "넣는 중";
+        H.v = await api("POST", "/api/team/hand_art", { post: id, url: u });
+        H.msg = "그림을 넣었어요. 1분 안에 검수팀이 봅니다"; toast(H.msg);
       } else if (h === "ansa") {
         const t = $("#tmHandA" + id).value.trim();
         if (t.length < 20) { toast("받은 답을 붙여 넣어 주세요", true); return; }

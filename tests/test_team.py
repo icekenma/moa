@@ -556,7 +556,11 @@ def test_food_compare_route(env):
     v = t.view("admin")
     assert v["topics"]["food"] and v["cfg"]["topic"] == "food"
     # 끝까지: 초안 → 비교 정리 규칙으로 검사 → 검수 통과 → 자동 발행하지 않고 결재(보류) → 사장이 승인하면 나간다
-    rt.blog.answer(asks[0]["id"], article_answer(iss[0]["id"]))
+    ans = json.loads(article_answer(iss[0]["id"]))
+    with pytest.raises(ValueError, match="가게 위치"):
+        rt.blog.answer(asks[0]["id"], json.dumps(ans, ensure_ascii=False))                                 # v7.04: 가게 위치가 없으면 받지 않는다
+    ans["places"] = [{"name": "가나칼국수", "addr": "가나시 가나동 가나로 12"}, {"name": "다라칼국수", "addr": "가나시 가나동 다라길 3"}]
+    rt.blog.answer(asks[0]["id"], json.dumps(ans, ensure_ascii=False))
     t.track()
     w = rt.db.one("SELECT * FROM tm_work WHERE issue_id=?", (iss[0]["id"],))
     post = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (w["post_id"],))
@@ -1102,3 +1106,42 @@ def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     t.track()
     assert not t._open_ask(w["post_id"]) and rt.db.one("SELECT stage FROM tm_work WHERE id=?", (w["id"],))["stage"] in ("passed", "published")
     assert rt.db.one("SELECT state FROM tm_docs WHERE id=?", (did,))["state"] == "approved" and t.badges()["appr"] == 0      # 열려 있던 결재도 닫힌다
+
+
+def test_compare_posts_show_store_locations(env, tmp_path):
+    """맛집 비교 글의 가게 위치(v7.04, 사용자: "맛집 비교 글에는 가게 위치를 네이버 지도로 필수로 보여줘야"): 답에 places 가 두 곳 이상 있어야 받고,
+    네이버 글에는 가게마다 지도 장소 조각(못 붙이면 지도 링크 글)이 들어가고, 블로그스팟 글에는 주소 목록이 들어간다. 예전 글은 근거 자료에서 찾는다."""
+    from moa import blog as B, blog_prompts as PR, blog_render as R
+    rt, _ = env
+    assert "naver.places" in PR.compare_block("x") and "도로명 주소" in PR.compare_block("x")
+    assert B.places_of({"places": [{"name": "가나식당", "addr": "가나시 가나로 1"}, {"name": "", "addr": "x"}, {"name": "다라", "addr": "짧"}, {"name": "가나식당", "addr": "가나시 가나로 1"}]}) == [{"name": "가나식당", "addr": "가나시 가나로 1"}]
+    with pytest.raises(ValueError):
+        B._need_places({"places": [{"name": "가나식당", "addr": "가나시 가나로 1"}]})
+    B._need_places({"places": [{"name": "가나식당", "addr": "가나시 가나로 1"}, {"name": "다라식당", "addr": "가나시 다라로 2"}]})
+    assert B.map_url({"name": "가나 식당", "addr": "가나로 1"}).startswith("https://map.naver.com/p/search/%EA%B0%80")
+    pl = [{"name": "가나식당", "addr": "가나시 가나로 1"}, {"name": "다라식당", "addr": "가나시 다라로 2"}]
+    art = B.article_from_naver({"title": "t", "sections": [{"heading": "a", "lines": ["x"]}], "places": pl})
+    assert art["sections"][-1]["heading"] == "가게 위치" and "가나식당: 가나시 가나로 1" in art["sections"][-1]["bullets"]
+    n = {"title": "t", "intro": ["i"], "sections": [{"heading": "한눈에", "lines": ["x"]}, {"heading": "가나식당 정리", "lines": ["y"]}, {"heading": "고르는 기준", "lines": ["z"]}]}
+    bl = R.naver_blocks(n, "", extra={"places": pl})
+    ix = [i for i, b in enumerate(bl) if b.get("place")]
+    assert [bl[i]["place"]["name"] for i in ix] == ["가나식당", "다라식당"]
+    assert "가나식당 정리" in bl[ix[0] - 1]["text"]                                               # 그 가게 구역 바로 뒤에
+    assert "가게 위치" in bl[ix[1] - 1]["text"]                                                   # 제목에 없던 가게는 '가게 위치'로 모아서
+    assert all("map.naver.com/p/search/" in bl[i]["html"] and bl[i]["text"].startswith("📍") for i in ix)      # 못 붙이면 지도 링크 글
+    assert R.naver_blocks(n, "", extra={})[-1].get("place") is None and not any(b.get("place") for b in R.naver_blocks(n, ""))
+    # 예전 비교 글(places 없음): 비교 표의 가게 이름 + 근거 자료의 위치 사실에서 찾는다
+    iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,fetched,status,triage) VALUES('팀','비교','team:compare:x','k9','2026-12-10T00:00:00','drafted',?)",
+                  (json.dumps({"own": {"kind": "compare", "photos": []}}),))
+    res = {"facts": [{"claim": "가나식당 위치", "value": "가나시 가나로 12"}, {"claim": "다라 식당 주소", "value": "가나시 다라길 3"}, {"claim": "가나식당 가격", "value": "1만 원"}]}
+    row = {"issue_id": iid, "research": json.dumps(res, ensure_ascii=False)}
+    got = rt.blog.places({"compare": {"head": ["구분", "가나식당", "다라식당", "마바식당"], "rows": []}}, row)
+    assert got == [{"name": "가나식당", "addr": "가나시 가나로 12"}, {"name": "다라식당", "addr": "가나시 다라길 3"}]
+    assert rt.blog.places({"places": pl}, row) == pl
+    nid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,fetched,status) VALUES('뉴스','n','http://x','k8','2026-12-10T00:00:00','drafted')")
+    assert rt.blog.places({"compare": {"head": ["구분", "가나식당", "다라식당"]}}, {"issue_id": nid, "research": json.dumps(res)}) == []      # 비교 글이 아니면 없음
+    # Ego Lite: 장소 조각은 편집기의 '장소'로 붙이고, 못 붙이면 링크 글로. 글자 입력은 가게 이름 검색에만 쓴다
+    import inspect
+    src = inspect.getsource(type(rt.blog.ego).naver_draft)
+    assert "addPlace" in src and "b.place" in src and "places_want" in src and "closePlace" in src
+

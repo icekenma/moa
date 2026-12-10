@@ -228,6 +228,20 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     if extra.get("chart"):                       # 내 기록 사용기: 가계부를 달마다 합친 그래프(사진 대신 증거)
         out.append({"img": extra["chart"]})
     secs = hl_sections(n)
+    places = [x for x in (extra.get("places") or []) if isinstance(x, dict) and x.get("name")]
+    left = list(places)
+
+    def place(pl):                               # 네이버 지도 장소(편집기의 '장소'로 붙인다). 못 붙이면 아래 글(지도 링크)이 대신 들어간다
+        from urllib.parse import quote
+        u = "https://map.naver.com/p/search/" + quote(f"{pl['name']} {pl.get('addr', '')}")
+        out.append({"place": {"name": pl["name"], "addr": pl.get("addr", "")},
+                    "html": _nv(f'📍 {t(pl["name"])} · {t(pl.get("addr", ""))} <a href="{escape(u)}">네이버 지도에서 보기</a>', 16, "#1f2d3d"),
+                    "text": f"📍 {pl['name']} · {pl.get('addr', '')} 네이버 지도 {u}"})
+    def _here(i, s):                             # 가게 이름이 제목에 있는 구역(가게별 정리) 끝에 그 가게 지도를
+        key = re.sub(r"\s+", "", str(s.get("heading", "")))
+        for pl in [x for x in left if re.sub(r"\s+", "", x["name"]) in key]:
+            place(pl)
+            left.remove(pl)
     mid = {1: extra.get("key3"), 2: extra.get("compare")}        # 첫 구역 뒤에 핵심 3가지, 둘째 구역 뒤에 비교 표
     if extra.get("flow") and len(secs) > 1:      # 흐름도는 셋째 구역 뒤(구역이 적으면 마지막 구역 앞, 비어 있는 자리)
         k = next((i for i in (3, 2, 1, len(secs) - 1) if 0 < i < len(secs) and not mid.get(i)), None)
@@ -248,9 +262,16 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
             out.append({"img": heads[f"s{i}"]})
             txt(([_nv(t(sub), 20, "#1f2d3d", True), _NV_GAP] if sub else []) + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
                 ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
+            _here(i, s)
             continue
         txt([_NV_GAP, _nv("▌ " + t(hd), 24, "#00a86b", True), _NV_GAP] + [line(x) for x in s.get("lines", [])] + [_NV_GAP],
             ["", "■ " + plain(hd)] + [plain(x) for x in s.get("lines", [])])
+        _here(i, s)
+    if left:                                     # 구역 제목에 이름이 없던 가게는 '가게 위치'로 모아서
+        txt([_NV_GAP, _nv("▌ 가게 위치", 24, "#00a86b", True), _NV_GAP], ["", "■ 가게 위치"])
+        for pl in list(left):
+            place(pl)
+            left.remove(pl)
     while dense and ph:                          # 내 사진은 남기지 않고 모두 넣는다
         photo()
     if extra.get("onepage") and table:

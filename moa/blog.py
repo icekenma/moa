@@ -238,6 +238,9 @@ def article_from_naver(n):
             m = re.match(r"^(?:-|\d+\.)\s+(.*)", clean(ln))
             (bs if m else ps).append(m.group(1) if m else clean(ln))
         secs.append({"heading": clean(sec["heading"]), "paragraphs": ps, "bullets": bs, "fact_refs": []})
+    pls = places_of(n)
+    if pls:                                       # 가게 위치(블로그스팟에는 주소 목록, 네이버에는 지도 장소)
+        secs.append({"heading": "가게 위치", "paragraphs": [], "bullets": [f"{x['name']}: {x['addr']}" for x in pls], "fact_refs": []})
     intro = [clean(x) for x in _list(n.get("intro"), 4)]
     return {"title": n.get("title"), "alt_titles": n.get("alt_titles") or [], "slug": n.get("slug") or "",
             "meta_description": n.get("meta_description") or " ".join(intro)[:150], "labels": [str(t).lstrip("#") for t in _list(n.get("tags"), 4)],
@@ -302,6 +305,32 @@ NAVER_SUBS = {"tax": "세금·연말정산", "welfare": "지원금·복지", "po
               "housing": "주거·부동산", "tech": "IT 기기", "consumer": "쇼핑·소비", "transport": "교통", "weather": "날씨", "travel": "여행",
               "recipe": "요리·레시피", "photo": "사진·나들이"}
 SUB_MIN = 3
+
+PLACE_MAX = 4                     # 글 하나에 붙이는 가게 위치 수
+MAP_SEARCH = "https://map.naver.com/p/search/"
+
+
+def places_of(n):
+    """비교 정리 글의 가게 위치 [{"name","addr"}](v7.04, 2026-12-10 사용자: "맛집 비교 글에는 가게 위치를 네이버 지도로 필수로 보여줘야"). 이름이나 주소가 빈 줄은 뺀다."""
+    out = []
+    for x in _list(n.get("places") if isinstance(n, dict) else None, PLACE_MAX):
+        if isinstance(x, dict):
+            name, addr = re.sub(r"\s+", " ", str(x.get("name") or "")).strip()[:40], re.sub(r"\s+", " ", str(x.get("addr") or "")).strip()[:80]
+            if name and len(addr) >= 6 and name not in [y["name"] for y in out]:
+                out.append({"name": name, "addr": addr})
+    return out
+
+
+def map_url(pl):
+    from urllib.parse import quote
+    return MAP_SEARCH + quote(f"{pl['name']} {pl['addr']}")
+
+
+def _need_places(n):
+    """비교 정리 글 답에 가게 위치가 두 곳 이상 있어야 받는다(빠지면 고쳐서 다시 올리게)."""
+    if len(places_of(n)) < 2:
+        raise ValueError("naver.places(가게 위치)가 빠졌어요. 견준 가게마다 {\"name\":가게 이름,\"addr\":도로명 주소}를 넣어 다시 올려 주세요(두 곳 이상)")
+
 
 def _cmp_note(n):
     """비교 정리 글의 첫 구역 첫 줄에 '방문 후기가 아니다'라는 문장을 둔다(답에 빠져 있으면 넣는다)."""
@@ -916,6 +945,7 @@ class Blog:
             res["own"], res["own_kind"] = om["material"], om["kind"]
             if om["kind"] == "compare":
                 _cmp_note(data.get("naver"))
+                _need_places(data.get("naver") if isinstance(data.get("naver"), dict) else data)      # 예전 꼴(article만) 답은 맨 위 places
         one = not isinstance(data.get("article"), dict) and isinstance(data.get("naver"), dict)      # v6.21: 네이버 글 한 편만 받는다
         if one:
             data["article"] = article_from_naver(data["naver"])
@@ -1059,7 +1089,7 @@ class Blog:
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 20)], "onepage": op, "ask": str(n.get("ask") or "")[:80],
                 "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x],
-                "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) >= 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
+                "places": places_of(n), "photo_q": [str(x)[:60] for x in _list(n.get("photo_q"), 3) if x], "flow": fl, "key3": key3, "compare": cmp_ if cmp_ and len(cmp_["head"]) >= 3 and len(cmp_["rows"]) >= 2 else None, "one_line": str(n.get("one_line") or "")[:60],
                 "chars": len(re.sub(r"\s+", "", " ".join(" ".join(x["lines"]) for x in secs))),
                 "warn": self._num_warn(full, res), "tone": self._tone(full + " " + str(n.get("outro") or "")), "made": _iso(), "posted": None}
 
@@ -1069,6 +1099,9 @@ class Blog:
         res = json.loads(p["research"])
         if res.get("own_kind") == "compare":
             _cmp_note(n)
+            if not places_of(n):                          # 보강 답에 빠졌으면 앞 판의 가게 위치를 이어 쓴다
+                n["places"] = (json.loads(p["naver"] or "null") or {}).get("places") or []
+            _need_places(n)
         nv = self._naver_from(n, json.loads(p["content"]), res, same=True)
         old = json.loads(p["naver"] or "null") or {}
         for k in ("own_ok", "own_drop"):                    # 내 사진 확정은 이어 간다
@@ -1469,10 +1502,13 @@ class Blog:
                     cur = json.loads(self.post_row(pid)["naver"])
                     cur.update({"posted": _iso(), "url": r.get("post_url", ""), "cat": cname})
                     cur.pop("want", None)
-                    cur["ego"] = {"state": "published", "at": _iso(), "msg": f"'{cname}' 카테고리로 네이버에 발행했어요(그림 {r.get('imgs', 0)}장)", "shot": has_shot}
+                    cur["ego"] = {"state": "published", "at": _iso(), "shot": has_shot,
+                                  "msg": f"'{cname}' 카테고리로 네이버에 발행했어요(그림 {r.get('imgs', 0)}장" + (f", 지도 장소 {r.get('places', 0)}/{r['places_want']}곳" if r.get("places_want") else "") + ")"}
                     self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), _iso(), pid))
                     self.notify(f"네이버에 올렸어요: {nv['title']}", "블로그 · 네이버 발행", key=f"blog:nvpub:{pid}", link=f"#blog/post?id={pid}")
                     return
+                if r.get("places_want"):                 # 가게 위치(지도 장소) 결과는 기록에 남긴다
+                    self.db.log("system", "info", f"네이버 지도 장소 #{pid}: {r.get('places', 0)}/{r['places_want']}곳 붙임 · " + "; ".join(r.get("place_log") or [])[:400], _iso())
                 if r.get("style"):
                     self.db.set_setting("blog_nv_style", r["style"])       # 형광펜·글꼴이 편집기에 남았는지 본 마지막 결과
                 msg = {"dry": f"발행 직전까지 확인했어요: 카테고리 {cname}({'맞음' if str(r.get('cat')) == str(no) else '안 맞음'}) · 전체공개 {'예' if r.get('public') else '아니오'} · 태그 {r.get('tags', 0)}개 · 그림 {r.get('imgs', 0)}장. 올리지는 않았어요",
@@ -1571,7 +1607,26 @@ class Blog:
             if [x for x in (nv.get("faq") or []) if isinstance(x, dict) and x.get("q") and x.get("a")]:
                 heads["faq"] = safe("소제목 띠", lambda: BA.heading(pre + "-hfaq.png", "자주 묻는 질문", int(pid), pick(len(heads)), acc))
             extra["heads"] = {k: v for k, v in heads.items() if v}
+        extra["places"] = self.places(nv, p)
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
+
+    def places(self, nv, p):
+        """이 글에 붙일 가게 위치. 답에 places 가 없던 예전 비교 글은 비교 표의 가게 이름과 근거 자료의 '위치·주소' 사실에서 찾는다."""
+        pls = places_of(nv)
+        if pls or (self.own.meta(p["issue_id"]) or {}).get("kind") != "compare":
+            return pls
+        try:
+            facts = (json.loads(p["research"] or "{}") or {}).get("facts") or []
+        except ValueError:
+            facts = []
+        for name in [str(x) for x in ((nv.get("compare") or {}).get("head") or [])[1:]]:
+            key = re.sub(r"\s+", "", name)
+            for f in facts:
+                cl, val = str(f.get("claim") or ""), str(f.get("value") or "")
+                if key and key in re.sub(r"\s+", "", cl) and re.search(r"위치|주소|소재", cl) and re.search(r"[가-힣]+(로|길)\s*\d", val):
+                    pls.append({"name": name.strip()[:40], "addr": val.strip()[:80]})
+                    break
+        return pls[:PLACE_MAX]
 
     def related(self, pid, n=3):
         """이 글과 이어 읽을 만한, 내가 네이버에 올린 글(제목, 주소). 같은 갈래이거나 제목·키워드 낱말이 둘 이상 겹치는 글만."""

@@ -584,9 +584,62 @@ class EgoLite:
     const fc = await chooser; await fc.setFiles(file);
     for (let i = 0; i < 40; i++) { await page.waitForTimeout(500); if ((await nImg()) > n0) { await page.waitForTimeout(1200); return true; } }
     out.img_log.push('upload timeout'); return false; };
+  // 가게 위치(v7.04): 편집기의 '장소'로 네이버 지도 장소를 붙인다. 이름으로 찾아 주소가 맞는 결과를 고른다. 못 붙이면 지도 링크 글이 대신 들어간다
+  out.places = 0; out.places_want = 0; out.place_log = [];
+  const nPlace = () => page.evaluate(() => document.querySelectorAll('.se-main-container .se-component[class*="place"], .se-main-container .se-component[class*="map"]').length);
+  const vis = (sel, re) => page.evaluate(([sel, src]) => { const rx = src ? new RegExp(src) : null;
+    const el = [...document.querySelectorAll(sel)].find((x) => x.offsetParent && (!rx || rx.test(((x.innerText || '') + ' ' + (x.getAttribute('placeholder') || '') + ' ' + (x.getAttribute('aria-label') || '')).trim())));
+    if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, [sel, re || '']);
+  const closePlace = async () => { const c = await vis('button', '^(취소|닫기)$') || await vis('[class*="popup"] button[class*="close"], [class*="layer"] button[class*="close"]'); if (c) await page.mouse.click(c.x, c.y, { label: 'close place popup' }); await page.waitForTimeout(400); };
+  const addPlace = async (pl) => {
+    const n0 = await nPlace();
+    const btn = await vis('button[data-name="map"], button[data-name="place"], button.se-map-toolbar-button, button.se-place-toolbar-button') || await vis('button', '^장소');
+    if (!btn) { out.place_log.push('no place button'); return false; }
+    await page.mouse.click(btn.x, btn.y, { label: 'add place' });
+    let inp = null;
+    for (let i = 0; i < 20 && !inp; i++) { await page.waitForTimeout(300); inp = await vis('input', '장소|검색|업체|주소'); }
+    if (!inp) { out.place_log.push(pl.name + ': no search box'); await closePlace(); return false; }
+    const want = (pl.addr || '').split(/\s+/).filter((w) => w.length >= 2);
+    const pick = async () => page.evaluate(([name, want]) => {
+      const norm = (s) => String(s || '').replace(/\s+/g, '');
+      const items = [...document.querySelectorAll('li, [class*="item"]')].filter((x) => x.offsetParent && x.childElementCount && (x.innerText || '').length < 400
+        && !x.closest('.se-main-container') && !x.closest('.se-documentTitle'));
+      let best = null, bs = 0;
+      for (const it of items) {
+        const tx = it.innerText || ''; const nt = norm(tx);
+        let sc = want.filter((w) => nt.includes(norm(w))).length;
+        if (nt.includes(norm(name))) sc += 2;
+        if (sc > bs || (sc === bs && best && tx.length < (best.innerText || '').length)) { best = it; bs = sc; }
+      }
+      if (!best || bs < 3) return { score: bs, n: items.length };
+      const add = [...best.querySelectorAll('button')].find((b) => /추가|선택/.test(b.innerText || '')) || best;
+      add.scrollIntoView({ block: 'center' }); const r = add.getBoundingClientRect();
+      return { score: bs, n: items.length, x: r.left + r.width / 2, y: r.top + r.height / 2, text: (best.innerText || '').replace(/\s+/g, ' ').slice(0, 60) };
+    }, [pl.name, want]);
+    let hit = null;
+    for (const q of [pl.name, pl.name + ' ' + want.slice(0, 2).join(' ')]) {
+      await page.mouse.click(inp.x, inp.y, { label: 'place search box' });
+      await page.keyboard.press('Control+A'); await page.keyboard.insertText(q); await page.keyboard.press('Enter');
+      for (let i = 0; i < 12; i++) { await page.waitForTimeout(500); hit = await pick(); if (hit && hit.x) break; }
+      if (hit && hit.x) break;
+    }
+    if (!hit || !hit.x) { out.place_log.push(pl.name + ': no matching result (' + JSON.stringify(hit || {}) + ')'); await closePlace(); return false; }
+    await page.mouse.click(hit.x, hit.y, { label: 'pick place' });
+    await page.waitForTimeout(700);
+    const ok = await vis('button', '^(확인|등록|완료)$');
+    if (ok) { await page.mouse.click(ok.x, ok.y, { label: 'confirm place' }); }
+    for (let i = 0; i < 16; i++) { await page.waitForTimeout(400); if ((await nPlace()) > n0) { out.place_log.push(pl.name + ': ok (' + hit.text + ')'); return true; } }
+    out.place_log.push(pl.name + ': not inserted'); await closePlace(); return false; };
   if (D.blocks && D.blocks.length) {
     let first = true;
     for (const b of D.blocks) {
+      if (b.place) {
+        out.places_want += 1;
+        let done = false;
+        try { if (!first) await toEnd(); done = await addPlace(b.place); } catch (e) { out.place_log.push(String((e && e.message) || e).slice(0, 120)); }
+        if (done) { out.places += 1; await toEnd(); first = false; continue; }
+        await toEnd();                       // 못 붙였으면 지도 링크 글을 넣는다(아래로 이어짐)
+      }
       if (b.img) {
         try { if (await addImage(b.img)) out.imgs += 1; } catch (e) { out.img_log.push(String((e && e.message) || e).slice(0, 120)); }
         await toEnd(); first = false; continue;

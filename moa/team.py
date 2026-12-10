@@ -72,7 +72,7 @@ def _hm(iso):
 class Team:
     DEFAULTS = {"open": False, "daily": 3, "rounds": 2, "c_time": "07:00", "standup": "08:30", "report": "18:00", "weekly": "08:00",
                 "b_model": "gpt-6.2-sol", "c_model": "gemini-3.8-flash", "b_in": 2.0, "b_out": 10.0, "c_in": 1.5, "c_out": 7.5,
-                "day_cap": 1.0, "total_cap": 20.0, "topic": "news", "art": True}
+                "day_cap": 1.0, "total_cap": 20.0, "topic": "news", "art": True, "food_gather": False}
     # 조사팀이 글감을 고르는 분야(v6.84). food = 가게 2~3곳을 공개 정보로 견주는 글(방문 후기 아님, 결재를 거쳐 발행). stock = 전자공시의 일정 공시를 정리하는 글(v6.96, 투자 권유 아님, 결재를 거쳐 발행)
     TOPICS = {"news": "생활 이슈", "food": "맛집 비교 정리", "both": "생활 이슈 + 맛집", "stock": "증권 일정·공시 정리", "food_stock": "맛집 + 증권", "all": "셋 다"}
     TOPIC_PARTS = {"news": ("news",), "food": ("food",), "both": ("food", "news"), "stock": ("stock",), "food_stock": ("food", "stock"), "all": ("food", "stock", "news")}      # 앞에서부터 하루 몫을 고루 나누고, 남는 몫은 맨 뒤 분야가 쓴다
@@ -173,7 +173,7 @@ class Team:
             if k not in self.DEFAULTS or k == "open":
                 continue
             d = self.DEFAULTS[k]
-            if k == "art":
+            if k in ("art", "food_gather"):
                 c[k] = bool(v) and str(v).lower() not in ("0", "false", "off")
             elif k == "topic":
                 if v not in self.TOPICS:
@@ -673,7 +673,8 @@ class Team:
         wait = str(self.db.get_setting("team_food_wait") or "")
         if wait > _iso():
             return {"picked": 0}
-        stores, done = self.food_stores(), self._food_done()
+        use = bool(self.cfg()["food_gather"])         # v6.98: 기본은 수집 앱을 보지 않고 조사팀이 전국에서 고른다(사장이 총무에서 켬)
+        stores, done = (self.food_stores() if use else []), self._food_done()
         norm = lambda v: re.sub(r"\s+", "", str(v or "")).lower()      # noqa: E731
         known = {(norm(x["area"]), norm(x["what"])): x["shops"] for x in stores}
         def shop(x, n):
@@ -681,7 +682,7 @@ class Team:
             tail = " · ".join(v for v in (f"리뷰 {i['visit']:,}" if i.get("visit") else "", f"수집 글 {i['posts']}편" if i.get("posts") else "") if v)
             return f"{n}({tail})" if tail else n
         lst = "\n".join(f"- {x['area']} · {x['what']} | 가게: {', '.join(shop(x, n) for n in x['shops'])}" for x in stores) or "- 없음(수집해 둔 가게가 없다. 견줄 가게는 비워 둔다)"
-        topics = self.gather_topics()
+        topics = self.gather_topics() if use else []
         if topics:
             lst += "\n\n수집해 둔 주제(글이 모여 있어 쓰기 쉽다. 맞는 지역·업종이 있으면 먼저 본다):\n" + "\n".join(f"- {x['name']} (글 {x['n']}편)" for x in topics)
         extra = self._brief("C")
@@ -689,10 +690,13 @@ class Team:
             data = self._llm("C", SYS_C, f"오늘 날짜 {_now():%Y-%m-%d}. 맛집 '비교 정리' 글감을 {need}개 고른다. 이 글은 방문 후기가 아니라, 한 지역의 같은 업종 가게 2~3곳을 공개된 정보(위치·영업시간·대표 메뉴 가격·주차·예약)로 견주는 글이다. "
                              "글감 하나 = 지역 + 업종(음식 종류). 지역은 사람들이 검색창에 치는 단위(동·역·상권 이름)로 구체적으로 적고, 업종은 '양꼬치·칼국수'처럼 하나로 좁힌다. "
                              "'○○ 맛집 추천'처럼 넓은 것, 가게가 한두 곳뿐일 것 같은 조합, 체인점만 있는 업종은 고르지 않는다. 고를 만한 것이 모자라면 적게 고른다.\n"
-                             "견줄 가게(shops)는 아래 '수집해 둔 가게'에 있는 이름만 쓸 수 있다(그 줄의 지역·업종을 고를 때, 2~3곳). 목록에 없는 지역·업종을 고르면 shops 는 빈 배열로 둔다. 가게 이름을 지어내지 않는다. "
-                             "수집해 둔 것이 있으면 그것부터 쓴다: 리뷰가 많고 수집한 글이 여러 편인 가게가 있는 줄을 먼저 고르고, 그 가운데 정보가 가장 많은 2~3곳을 shops 에 적는다. "
-                             "작성팀이 공개 정보를 직접 확인해 쓴다.\n"
-                             f"수집해 둔 가게:\n{lst}\n\n이미 다룬 글감(고르지 않는다):\n" + ("\n".join(f"- {d}" for d in sorted(done)[:60]) or "- 없음") + "\n\n"
+                             + ("견줄 가게(shops)는 아래 '수집해 둔 가게'에 있는 이름만 쓸 수 있다(그 줄의 지역·업종을 고를 때, 2~3곳). 목록에 없는 지역·업종을 고르면 shops 는 빈 배열로 둔다. 가게 이름을 지어내지 않는다. "
+                                "수집해 둔 것이 있으면 그것부터 쓴다: 리뷰가 많고 수집한 글이 여러 편인 가게가 있는 줄을 먼저 고르고, 그 가운데 정보가 가장 많은 2~3곳을 shops 에 적는다. "
+                                "작성팀이 공개 정보를 직접 확인해 쓴다.\n"
+                                f"수집해 둔 가게:\n{lst}\n\n" if use else
+                                "지역은 전국에서 고른다. 검색이 많은 역·상권·동(예: 대도시 번화가, 지방 거점 도시의 중심 상권)을 고르고, 한 지역에 몰리지 않게 지역과 업종을 고루 섞는다. "
+                                "가게 이름은 적지 않는다(shops 는 빈 배열). 견줄 가게 2~3곳은 작성팀이 공개 정보로 직접 찾아 확인한다.\n\n")
+                             + "이미 다룬 글감(고르지 않는다):\n" + ("\n".join(f"- {d}" for d in sorted(done)[:60]) or "- 없음") + "\n\n"
                              + (extra + "\n\n" if extra else "") +
                              '답 형식: {"say":"편집부에 한두 문장으로 보고","picks":[{"area":"지역","what":"업종","shops":["가게 이름"],"note":"견줄 때 볼 점 한 문장(예: 단체석·주차·늦은 시간)",'
                              '"why":"고른 이유 한 문장","points":["독자가 궁금해할 것","확인이 필요한 것"]}]}',
@@ -748,7 +752,8 @@ class Team:
         prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="비교 정리", title=title, context=title)
         prompt += PR.own_block("compare", material, 0)
         prompt += self.FOOD_WRITE
-        prompt += self._food_block(area, what, shops)
+        if self.cfg()["food_gather"]:
+            prompt += self._food_block(area, what, shops)
         prompt += "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (pk["why"] or "없음") + "".join(f"\n- {p}" for p in pk["points"])
         b = self._brief("A")
         aid = self.blog._ask("article", prompt + ("\n\n" + b if b else ""), cid, {"team": 1})

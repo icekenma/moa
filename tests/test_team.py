@@ -519,7 +519,7 @@ def test_food_compare_route(env):
     t = ready(rt)
     with pytest.raises(ValueError):
         t.save_cfg({"topic": "anything"})
-    t.save_cfg({"topic": "food", "daily": 2})
+    t.save_cfg({"topic": "food", "daily": 2, "food_gather": True})
     t.food_stores = lambda: [{"area": "가나동", "what": "칼국수", "shops": ["가나칼국수", "다라칼국수", "마바칼국수"]}]
     seen = []
     t.call["C"] = fake({"say": "맛집 글감 두 개 올립니다.", "picks": [
@@ -597,6 +597,25 @@ def test_food_compare_route(env):
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] in ("approved", "published", "publishing", "failed")
 
 
+def test_food_free_pick_ignores_gather(env):
+    """v6.98: 기본은 수집 앱을 보지 않는다(수집해 둔 한 지역만 되풀이해 고르다 막힘). 조사팀은 전국에서 지역·업종만 고르고 가게는 작성팀이 공개 정보로 찾는다."""
+    rt, _ = env
+    t = ready(rt)
+    t.save_cfg({"topic": "food", "daily": 1})
+    assert t.cfg()["food_gather"] is False
+    t.food_stores = lambda: [{"area": "가나동", "what": "칼국수", "shops": ["가나칼국수", "다라칼국수"]}]
+    seen = []
+    t.call["C"] = fake({"say": "", "picks": [{"area": "사아역", "what": "양꼬치", "shops": ["가나칼국수", "다라칼국수"], "note": "", "why": "모임 수요", "points": []}]}, seen)
+    assert t.research()["picked"] == 1
+    assert "수집해 둔 가게" not in seen[0] and "가나칼국수" not in seen[0] and "전국에서 고른다" in seen[0]
+    iss = rt.db.one("SELECT * FROM bl_issues WHERE source='팀'")
+    assert iss["keyword"] == "사아역 양꼬치" and "가나칼국수" not in iss["summary"]
+    ask = [a for a in rt.blog.asks(team=True) if a["kind"] == "article"][0]
+    assert "■ 수집 자료" not in ask["prompt"]
+    t.save_cfg({"food_gather": "0"})
+    assert t.cfg()["food_gather"] is False
+
+
 def test_topic_both_splits_the_day(env):
     rt, _ = env
     t = ready(rt)
@@ -636,7 +655,7 @@ def test_team_uses_what_the_gather_app_collected(env):
     tid = g.add({"kind": "topic", "cfg": {"query": "강남 불고기 점심"}})["id"] if False else rt.db.x("INSERT INTO ga_jobs(name, kind, cfg, sched, created) VALUES('강남 불고기 점심', 'topic', '{}', '{}', 't')")
     rt.db.x("INSERT INTO ga_rows(job_id,key,data,first_run,last_run,first_ts,last_ts) VALUES(?,?,?,1,1,'t','t')", (tid, "t0", json.dumps({"title": "강남 불고기 점심 특선 모음", "link": "https://blog.example/t/0"})))
     assert t.gather_topics()[0]["name"] == "강남 불고기 점심" and t.gather_refs("강남 불고기")[0]["link"].endswith("/t/0") and t.gather_refs("없는 낱말 조합") == []
-    t.save_cfg({"topic": "food", "daily": 1})
+    t.save_cfg({"topic": "food", "daily": 1, "food_gather": True})
     seen = []
     t.call["C"] = fake({"say": "", "picks": [{"area": fs[0]["area"], "what": "불고기", "shops": [], "note": "주차", "why": "수집 글이 많음", "points": []}]}, seen)
     assert t.research()["picked"] == 1

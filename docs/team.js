@@ -252,7 +252,9 @@
         <p class="tm-meta">출퇴근 시각은 없습니다. 사장 말에는 조사팀·검수팀이 바로 답하고, 작성팀은 다음 확인 때 답합니다.</p></section>
       <section class="tm-card">${h2("운영 기준", "사장만 바꿈")}
         <div class="tm-set"><label for="tmC_topic">글감 분야</label><select id="tmC_topic" data-cfg="topic">${Object.entries(v.topics || {}).map(([k, t]) => `<option value="${k}"${c.topic === k ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
-        ${(v.parts || []).includes("food") ? `<p class="tm-meta">맛집 비교 정리는 한 지역의 같은 업종 가게 2~3곳을 공개된 정보로 견주는 글입니다(방문 후기가 아닙니다). 실제 가게 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다. 수집 앱의 맛집 자동수집에 가게가 모인 지역·업종 ${v.food_stores || 0}곳을 조사팀이 먼저 봅니다.</p>` : ""}
+        ${(v.parts || []).includes("food") ? `<p class="tm-meta">맛집 비교 정리는 한 지역의 같은 업종 가게 2~3곳을 공개된 정보로 견주는 글입니다(방문 후기가 아닙니다). 실제 가게 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다.</p>
+        <div class="tm-set"><label for="tmC_fg">맛집 글감 고르기</label><select id="tmC_fg" data-cfg="food_gather"><option value="0"${c.food_gather ? "" : " selected"}>조사팀이 전국에서 고름</option><option value="1"${c.food_gather ? " selected" : ""}>수집 앱 가게부터 봄</option></select></div>
+        <p class="tm-meta">${c.food_gather ? `수집 앱 맛집 자동수집에 가게가 모인 지역·업종 ${v.food_stores || 0}곳을 조사팀이 먼저 보고, 그 가게 이름만 씁니다.` : "수집 앱 자료는 보지 않습니다. 조사팀이 지역·업종만 고르고, 견줄 가게는 작성팀이 공개 정보로 찾아 확인합니다."}</p>` : ""}
         ${(v.parts || []).includes("stock") ? `<p class="tm-meta">증권 일정·공시 정리는 전자공시(DART)에 올라온 배당·공모 청약·실적 발표·주주총회 같은 일정 공시를 정리하는 글입니다. 주가 전망이나 사라·팔라는 말은 쓰지 않고, 숫자와 날짜는 공시 원문에 있는 것만 씁니다. 실제 회사 이름이 나오므로 검수를 통과해도 자동으로 나가지 않고 결재에 올라옵니다.</p>` : ""}
         ${v.dart ? "" : `<p class="tm-meta">증권 글감을 고르려면 전자공시 인증키가 있어야 합니다(가계부 › 설정 › 전자공시).</p>`}
         ${num("daily", "하루에 맡길 글", 1, "편")}

@@ -128,7 +128,8 @@ def draw(path, data, mascot=None, accent=None):
             m = None
     textw = S - x0 * 2 - (m.width + 10 * K if m else 0)
     fc = _f("black", 32)
-    chip, big, sub = data.get("chip") or "", data.get("big") or "", data.get("sub") or ""
+    sf = lambda t: (BA.safe_text(re.sub(r"\s*·\s*", ", ", t), _f("black", 40)) or t) if t else ""      # noqa: E731  제목 글꼴에 없는 글자(가운뎃점 등)는 바꿔 쓴다
+    chip, big, sub = sf(data.get("chip") or ""), sf(data.get("big") or ""), sf(data.get("sub") or "")
     fbig = _f("black", 100)
     while fbig.size > 56 * K and tw(big, fbig) * 1.06 > textw:
         fbig = _f("black", fbig.size / K - 4)
@@ -192,13 +193,12 @@ def draw(path, data, mascot=None, accent=None):
         n = len(p["head"])
         cell = lambda r, ci: str(r[ci]) if ci < len(r) else ""      # noqa: E731
         want = [max(tw(cell(r, ci), fb) for r in [p["head"]] + p["rows"]) + 30 * K for ci in range(n)]
-        # 숫자 칸(금액·비율)은 한 줄에 다 들어가게 먼저 잡고, 남는 너비를 글 칸에 나눈다
+        # 숫자 칸(금액·비율)은 한 줄에 다 들어가게 바닥을 두고, 나머지는 글 길이에 비례(칸마다 최소 18%, 3칸 이상이면 첫 칸 최대 30%)
         floor = [max([tw(cell(r, ci), fb) + 30 * K for r in p["rows"] if NUM.fullmatch(cell(r, ci).strip() or "x")] or [0]) for ci in range(n)]
-        if sum(floor) > inner * 0.75:
-            floor = [0] * n
-        rest = inner - sum(floor)
-        tot = sum(w for w, f in zip(want, floor) if not f) or 1
-        ws = [f if f else max(inner * 0.22, rest * w / tot) for w, f in zip(want, floor)]
+        tot = sum(want) or 1
+        ws = [max(f, inner * 0.18, inner * w / tot) for w, f in zip(want, floor)]
+        if n >= 3:
+            ws[0] = min(ws[0], inner * 0.30)
         k = inner / sum(ws)
         return [x * k for x in ws]
 
@@ -228,7 +228,7 @@ def draw(path, data, mascot=None, accent=None):
         dd.rectangle([x, y + 50 * K, x + w, y + 84 * K], fill=band)
         dd.ellipse([x + 22 * K, y + 14 * K, x + 78 * K, y + 70 * K], fill=(255, 255, 255))
         dd.text((x + 50 * K, y + 43 * K), str(i + 1), font=_f("black", 34), fill=band, anchor="mm")
-        t, ft = p["title"], fh
+        t, ft = sf(p["title"]), fh
         while ft.size > 26 * K and tw(t, ft) > w - 120 * K:
             ft = _f("black", ft.size / K - 2)
         dd.text((x + 96 * K, y + 42 * K), t, font=ft, fill=(255, 255, 255), anchor="lm")
@@ -274,8 +274,9 @@ def draw(path, data, mascot=None, accent=None):
                 cy = rich(dd, ix + 58 * K, cy, it, fr, fb, INK, HOT, inner - 64 * K, 2) + 16 * K
 
     ps, i = data["panels"], 0
+    wide = lambda p: p["kind"] == "table" and len(p["head"]) >= 4      # noqa: E731  칸이 넷인 표는 한 줄을 다 쓴다
     while i < len(ps):
-        if i + 1 < len(ps):
+        if i + 1 < len(ps) and not wide(ps[i]) and not wide(ps[i + 1]):
             h = max(panel_h(ps[i], cw), panel_h(ps[i + 1], cw))
             panel(ps[i], i, x0, y, cw, h)
             panel(ps[i + 1], i + 1, x0 + cw + gap, y, cw, h)

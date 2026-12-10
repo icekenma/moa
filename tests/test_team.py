@@ -1007,3 +1007,22 @@ def test_topic_food_stock_splits_the_day(env):
     assert t.research()["picked"] == 2
     links = [r["link"] for r in rt.db.q("SELECT link FROM bl_issues WHERE source='팀' ORDER BY id")]
     assert [x.split(":")[1] for x in links] == ["compare", "stock"]                                        # 맛집 1 + 증권 1
+
+
+def test_flow_icons_one_family(env, tmp_path):
+    """흐름도 아이콘(v7.0, 사용자: "아이콘이 너무 초보 같다, 30년 차 웹디자이너 수준으로 대폭 개선"): 15개가 같은 틀(옅은 바탕·어긋난 그림자·같은 굵기 선)로
+    그려지고, 세트 색을 따르고, 모르는 이름도 그림이 나온다. 퍼 온 그림 없이 직접 그린다."""
+    from moa import blog_flow as BF, blog_icons as BI, blog_kit as K
+    assert set(BI.NAMES) == set(BF.ICONS) == set(BI.ICONS)
+    src = open(BI.__file__, encoding="utf-8").read()
+    assert "http" not in src and "open(" not in src
+    st = K.SETS["plum"]
+    a = BI.render("shield", 80, st["head"], st["acc"], st["soft"])
+    assert a.size == (200, 200) and a.getbbox()
+    assert a.getpixel((100, 100))[3] == 255 and a.getpixel((2, 198))[3] == 0                     # 가운데는 그림, 귀퉁이는 투명
+    ims = {n: BI.render(n, 60, st["head"], st["acc"], st["soft"]).tobytes() for n in BI.NAMES}
+    assert len(set(ims.values())) == len(BI.NAMES)                                                 # 열다섯이 모두 다른 그림
+    assert BI.render("없는 이름", 60, st["head"], st["acc"], st["soft"]).getbbox()
+    n = K.SETS["navy"]
+    assert BI.render("shield", 60, n["head"], n["acc"], n["soft"]).tobytes() != BI.render("shield", 60, st["head"], st["acc"], st["soft"]).tobytes()
+

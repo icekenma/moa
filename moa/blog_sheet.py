@@ -3,6 +3,7 @@
 글 하나를 인포그래픽 한 장으로: 머리띠(작은 띠 제목 · 큰 숫자 줄 · 아랫줄 · 캐릭터) → 번호 붙은 칸 3~6개(표 · 확인 목록 · 순서 · 주의) → 맺음 띠.
 글자와 숫자는 모두 앱이 그린다(그림 생성기는 한글·숫자를 틀린다). 내용은 글에 이미 있는 값(핵심 표·비교 표·계산 줄·흐름도·체크리스트·주의사항·한 줄 결론)에서만 고른다.
 """
+import json
 import math
 import re
 
@@ -22,12 +23,13 @@ def _f(kind, size):
     return BA.font("black" if kind == "black" else kind, int(size * K))
 
 
-def _clean(s, n=60):
+def _clean0(s, n=60):
     return re.sub(r"\s+", " ", R.plain(str(s or ""))).strip()[:n]
 
 
-def build(nv, keyword="", calc_rows=None):
-    """글(naver 답)에서 한장요약 내용을 고른다. 칸이 셋보다 적으면 None."""
+def build(nv, keyword="", calc_rows=None, wide=False):
+    """글(naver 답)에서 한장요약 내용을 고른다. 칸이 셋보다 적으면 None. wide = fish.audio 에 통째로 맡길 때(칸 글자를 자르지 않는다)."""
+    _clean = (lambda s_, n=60: _clean0(s_, n * 3)) if wide else _clean0      # noqa: E731
     th = dict(BA.thumb_of(nv, keyword))
     raw = nv.get("thumb") if isinstance(nv.get("thumb"), dict) else {}
     th.update({k: raw[k] for k in ("top", "big", "sub") if raw.get(k)})      # 대표 그림용 글자 수 제한(14~18자) 없이 원래 글로
@@ -60,6 +62,7 @@ def build(nv, keyword="", calc_rows=None):
             if isinstance(x, dict):
                 t, pt = _clean(x.get("title"), 20), [_clean(y, 40) for y in (x.get("points") or [])][:1]
                 k3.append(f"{t}: {pt[0]}" if pt and len(t) < 10 else t)
+        k3 = [x for x in k3 if x]
         panels.append({"title": "핵심 요약", "kind": "check", "items": k3})
     panels = [p for p in panels if p.get("rows") or p.get("items")][:6]
     if len(panels) < 3:
@@ -308,3 +311,51 @@ def draw(path, data, mascot=None, accent=None):
     out = im.crop((0, 0, S, y)).resize((W, y // K), Image.LANCZOS)
     out.save(path, "PNG")
     return path
+
+
+# ---------- fish.audio 에 통째로 맡기는 한장요약(v7.27, 2026-12-11 사용자: "이거 이미지 통째로 fish오디오에 요청해서 받아오라니깐, 폰트 이쁘게 해서") ----------
+# 요청문은 앱이 만든다(글자는 따옴표 안 그대로). 그린 그림의 글자가 요청과 한 글자라도 다르면 쓰지 않는다(작성 작업이 확대해 맞춰 보고, 사람이 승인 전에 본다).
+PANEL_COLORS = ["코발트 블루", "짙은 녹색", "보라", "주황", "청록", "남색"]
+
+
+def texts(data):
+    """그림에 들어가야 하는 글자 전부(맞춰 보기용)."""
+    out = [data["chip"], data["big"], data["sub"]]
+    for p in data["panels"]:
+        out.append(p["title"])
+        if p["kind"] == "table":
+            out += [x for x in p["head"]] + [c for r in p["rows"] for c in r]
+        else:
+            out += list(p["items"])
+    out.append(data.get("foot") or "")
+    return [x for x in dict.fromkeys(str(x).strip() for x in out) if x]
+
+
+def fish_prompt(data, subject=""):
+    q = lambda x: "'" + str(x).replace("'", "’") + "'"      # noqa: E731
+    lines = ["세로형 한국어 인포그래픽 한 장(블로그용 '한장요약' 카드). 고급 매거진·카드뉴스 스타일, 흰 바탕, 둥근 모서리 카드, 은은한 그림자, 넉넉한 여백. "
+             "글자는 아래 따옴표 안의 한국어를 한 글자도 바꾸지 말고 정확히 그대로 쓰고(맞춤법을 고치거나 줄이지 않는다), 그 밖의 글자·숫자·로고·워터마크는 넣지 않는다. "
+             "제목은 아주 굵고 둥근 고딕(지마켓 산스 Bold 느낌), 본문은 깔끔하고 읽기 쉬운 고딕(프리텐다드 느낌), 금액·시간·숫자는 굵게 강조. 실존 인물·상표·가게 간판은 그리지 않는다.",
+             f"[맨 위] 남색 알약 라벨 {q(data['chip'])}, 그 아래 아주 큰 제목 {q(data['big'])}, 그 아래 부제 {q(data['sub'])}."
+             + (f" 제목 오른쪽에 주제({subject})를 보여 주는 사실적인 사물 그림 하나(글자 없음)." if subject else "")]
+    for i, p in enumerate(data["panels"]):
+        no = "①②③④⑤⑥"[i]
+        head = f"[{i + 1}번 카드: {PANEL_COLORS[i % 6]} 머리띠 {q(no + ' ' + p['title'])}]"
+        if p["kind"] == "table":
+            lines.append(head + f" {len(p['head'])}열 표, 머리줄 " + " / ".join(q(x) for x in p["head"]) + ".")
+            lines += ["- " + " / ".join(q(c) for c in r) for r in p["rows"]]
+        elif p["kind"] == "steps":
+            lines.append(head + " 번호 동그라미로 이은 순서: " + ", ".join(q(x) for x in p["items"]))
+        elif p["kind"] == "warn":
+            lines.append(head + " 주의 아이콘과 함께 목록: " + ", ".join(q(x) for x in p["items"]))
+        else:
+            lines.append(head + " 체크 표시 목록: " + ", ".join(q(x) for x in p["items"]))
+    if data.get("foot"):
+        lines.append(f"[맨 아래 띠] 전구 아이콘과 한 줄 {q(data['foot'])}")
+    lines.append("카드가 둘씩 나란히 놓일 수 있으면 나란히, 표가 넓으면 한 줄 전체를 쓴다.")
+    return "\n".join(lines)
+
+
+def data_key(data):
+    import hashlib
+    return hashlib.sha1(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]

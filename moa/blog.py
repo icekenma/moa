@@ -1645,7 +1645,10 @@ class Blog:
         from . import blog_sheet as BS
         crow = next((rows for s_ in (nv.get("sections") or []) for _, _, rows in R.calc_runs([str(x) for x in (s_.get("lines") or [])])), None)
         sdata = BS.build(nv, p["keyword"] or "", crow)
-        if sdata:
+        ai = self._sheet_ai_file(p, nv)               # fish.audio 가 통째로 그린 한장요약(v7.27)이 지금 글 내용과 맞으면 그것을 쓴다
+        if ai:
+            extra["sheet"] = ai
+        elif sdata:
             mpng = (BC.mascot_team(mcat, "png") if team else BC._mascot_file(BC.mascot_key(mcat), "png")) if mascot else None
             extra["sheet"] = safe("한장요약", lambda: BS.draw(pre + "-sheet.png", sdata, mpng, BC.TEAM_RED if team else None))
         return R.naver_blocks(self._follow(nv), p["url"], cover, check, photos, tags, table, extra, dense=bool(mine), caps=caps)
@@ -1667,6 +1670,97 @@ class Blog:
                     pls.append({"name": name.strip()[:40], "addr": val.strip()[:80]})
                     break
         return pls[:PLACE_MAX]
+
+    # ---------- fish.audio 가 통째로 그리는 한장요약(v7.27, 2026-12-11 사용자: "이거 이미지 통째로 fish오디오에 요청해서 받아오라니깐, 폰트 이쁘게 해서") ----------
+    # 요청문과 넣어야 할 글자는 앱이 글 내용으로 만든다. 작성 작업이 fish.audio(GPT Image 2, 3:4, 2K, 높음)로 그리고, 확대해 글자를 맞춰 본 뒤 주소를 넘긴다.
+    # 글 내용이 바뀌면(다시 쓰기) 예전 그림은 쓰지 않는다(data_key). 못 맞춘 그림·사람이 끈 그림 대신 앱이 그린 한장요약이 들어간다.
+    SHEET_AI_TRY = 2
+
+    def _sheet_job(self, p, nv):
+        from . import blog_sheet as BS
+        crow = next((rows for s_ in (nv.get("sections") or []) for _, _, rows in R.calc_runs([str(x) for x in (s_.get("lines") or [])])), None)
+        data = BS.build(nv, p["keyword"] or "", crow, wide=True)
+        return (data, BS.data_key(data)) if data else (None, None)
+
+    def _sheet_ai(self):
+        return dict(self.db.get_setting("blog_sheet_ai") or {})
+
+    def _sheet_ai_file(self, p, nv):
+        st = self._sheet_ai().get(str(p["id"])) or {}
+        if not st.get("file") or st.get("off"):
+            return None
+        _, key = self._sheet_job(p, nv)
+        f = os.path.join(self.ego.dir, "img", st["file"])
+        return f if key and st.get("key") == key and os.path.isfile(f) else None
+
+    def sheet_todo(self, n=2):
+        """작성 작업이 fish.audio 로 그릴 한장요약: 아직 네이버에 안 올라간 최근 글 가운데 그림이 없거나 글이 바뀐 것."""
+        from . import blog_sheet as BS
+        allst, out = self._sheet_ai(), []
+        since = _iso(_now() - timedelta(days=3))
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('pending','approved') AND created >= ? ORDER BY id DESC", (since,)):
+            nv = json.loads(p["naver"] or "null") or {}
+            if not nv or nv.get("posted"):
+                continue
+            data, key = self._sheet_job(p, nv)
+            st = allst.get(str(p["id"])) or {}
+            if not data or st.get("off") or (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY)):
+                continue
+            out.append({"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or ""), "check": BS.texts(data),
+                        "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 2K · 품질 높음 · 1장"})
+            if len(out) >= n:
+                break
+        return {"sheets": out}
+
+    def sheet_ai_set(self, pid, url=None, fail=None):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if nv.get("posted"):
+            raise ValueError("이미 네이버에 올라간 글이에요")
+        data, key = self._sheet_job(p, nv)
+        if not data:
+            raise ValueError("한장요약을 만들 내용이 없는 글이에요")
+        allst = self._sheet_ai()
+        st = allst.get(str(p["id"])) or {}
+        if st.get("key") != key:
+            st = {"key": key}
+        if fail:
+            st["fail"] = int(st.get("fail") or 0) + 1
+            st["why"] = str(fail)[:200]
+        else:
+            from PIL import Image
+            r = self.fish_fetch([url])
+            got = next((x for x in r["files"] if x.get("ok") and x["name"].rsplit(".", 1)[-1] in ("jpg", "png", "webp")), None)
+            if not got:
+                raise ValueError("그림을 받지 못했어요: " + "; ".join(str(x.get("msg") or "") for x in r["files"] if not x.get("ok")))
+            im = Image.open(os.path.join(r["dir"], got["name"])).convert("RGB")
+            if im.width < 800 or im.height < im.width:
+                raise ValueError("세로로 긴 큰 그림(3:4)이 아니에요")
+            im = im.resize((1200, round(im.height * 1200 / im.width)), Image.LANCZOS)
+            f = f"p{int(pid)}-sheetai.jpg"
+            d = os.path.join(self.ego.dir, "img")
+            os.makedirs(d, exist_ok=True)
+            im.save(os.path.join(d, f), "JPEG", quality=90)
+            st.update({"file": f, "at": _iso(), "off": False})
+        allst[str(p["id"])] = st
+        self.db.set_setting("blog_sheet_ai", allst)
+        return {"ok": True, "sheet_ai": self.sheet_ai_view(pid)}
+
+    def sheet_ai_off(self, pid, off=True):
+        allst = self._sheet_ai()
+        st = allst.get(str(int(pid))) or {}
+        st["off"] = bool(off)
+        allst[str(int(pid))] = st
+        self.db.set_setting("blog_sheet_ai", allst)
+        return {"ok": True, "sheet_ai": self.sheet_ai_view(pid)}
+
+    def sheet_ai_view(self, pid):
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        st = self._sheet_ai().get(str(int(pid))) or {}
+        if not nv:
+            return None
+        return {"on": bool(self._sheet_ai_file(p, nv)), "file": st.get("file"), "off": bool(st.get("off")), "fail": int(st.get("fail") or 0), "why": st.get("why") or ""}
 
     # ---------- 가게 비교 글에 내가 찍은 가게 사진(v7.21, 2026-12-10 사용자: "맛집 비교 글 작성 시 내가 해당 음식점 관련 사진을 첨부하면 적절한 위치에 반영") ----------
     # 사람이 '직접 찍은 사진'이라고 확인한 것만 받는다(남의 사진·지도 앱 캡처는 넣지 않는다). 촬영 정보(위치 등)는 지우고 1600px로 줄여 둔다.
@@ -2784,7 +2878,7 @@ class Blog:
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,
-                    "art_wait": (self.art_state(p) if nv else None), "shop": self.shop_view(pid),
+                    "art_wait": (self.art_state(p) if nv else None), "shop": self.shop_view(pid), "sheet_ai": self.sheet_ai_view(pid),
                     "naver_wait": (self._naver_wait_why() if nv and nv.get("want") and not nv.get("posted") else None), "ego": self.ego_status(),
                     "asks": [a["kind"] for a in self.db.q("SELECT kind FROM bl_asks WHERE ref=? AND status='open' AND kind IN ('rewrite','naver')", (p["id"],))]})
         return out

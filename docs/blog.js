@@ -408,9 +408,17 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const c = p.naver_cat || {};
     return `<section class="bl-card"><h2>네이버에 올라갈 모습 <small>${esc(c.sub_new || c.name || "")}</small></h2>
       ${p.art_wait ? `<p class="bl-warnline bl-artw">${esc(p.art_wait.msg)}</p>` : ""}
+      ${sheetAi(p)}
       ${c.sub_new ? `<p class="bl-sub">이 갈래 글이 3개가 돼서, 이번 글부터 '${esc(c.top)}' 아래에 '${esc(c.sub_new)}' 카테고리를 만들어 넣어요.</p>` : ""}
       <div class="bl-nvp"><h3>${esc(p.naver_full.title)}</h3>${p.naver_prev.map((b) => b.img ? `<img alt="" data-nimg="${esc(b.img)}">` : b.html).join("")}
       ${(p.naver_full.tags || []).length ? `<p class="bl-nvt">${p.naver_full.tags.map((x) => `<span>#${esc(x)}</span>`).join("")}</p>` : ""}</div></section>`;
+  }
+  function sheetAi(p) {           // 한장요약을 fish.audio 가 통째로 그렸나(v7.27)
+    const S = p.sheet_ai;
+    if (!S || p.naver_full.posted) return "";
+    if (S.on) return `<p class="bl-sub bl-sai">한장요약: fish.audio가 그린 그림을 써요. 그림 속 가게 이름·숫자를 한 번 봐 주세요. <button type="button" class="bl-link" data-saioff="1">앱이 그린 걸로</button></p>`;
+    if (S.off && S.file) return `<p class="bl-sub bl-sai">한장요약: 앱이 그린 그림을 써요. <button type="button" class="bl-link" data-saioff="0">fish.audio 그림으로</button></p>`;
+    return `<p class="bl-sub bl-sai">한장요약: ${S.fail >= 2 ? "fish.audio 그림의 글자가 맞지 않아 앱이 그린 그림을 써요" : "fish.audio 그림을 기다리는 동안 앱이 그린 그림이 들어가 있어요"}.</p>`;
   }
   async function nvImgs() {       // 그림은 로그인 머리글이 있어야 받아져서 따로 받아 끼운다(다시 그릴 때는 받아 둔 것을 쓴다)
     const cache = B.nimg || (B.nimg = {});
@@ -1001,6 +1009,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       await act(() => api("POST", "/api/team/decide", { id: B.post.rv.doc, action: a }), a === "rewrite" ? "검수팀 의견대로 다시 쓰게 했어요" : "버렸어요").catch(() => {});
       if (a === "discard") location.hash = "#blog/today";
       return;
+    }
+    if ((b = t("[data-saioff]"))) {
+      return void await act(() => api("POST", `/api/blog/post/${B.post.id}/sheet_ai_off`, { off: b.dataset.saioff === "1" }), "바꿨어요").catch(() => {});
     }
     if ((b = t("[data-shopdel]"))) {
       return void await act(() => api("POST", `/api/blog/post/${B.post.id}/shop_photo_del`, { name: b.dataset.shopdel }), "사진을 뺐어요").catch(() => {});

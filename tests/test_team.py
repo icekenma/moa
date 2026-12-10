@@ -1560,3 +1560,45 @@ def test_vibe_coding_diary_topic(env):
                   (iss["id"], "x", "pending", "pass", "{}", "{}", "2026-12-11T08:00:00", "2026-12-11T08:00:00"))
     assert rt.blog._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))) is False
     assert o.vibe_del(r["id"])["ok"] and not os.path.isfile(f)
+
+
+def test_sheet_drawn_whole_by_fish(env, tmp_path):
+    """한장요약을 fish.audio 가 통째로(v7.27, 사용자: "이미지 통째로 fish오디오에 요청해서 받아오라니깐, 폰트 이쁘게"):
+    앱이 요청문·맞춰 볼 글자를 만들고, 받은 그림은 지금 글 내용과 맞을 때만 쓰며, 글이 바뀌면 다시 그리게 한다. 글자를 못 맞춘 그림은 쓰지 않는다."""
+    from PIL import Image
+    from moa import blog_sheet as BS
+    rt, _ = env
+    b = rt.blog
+    nv = {"title": "역삼 한우 3곳 가격 비교", "intro": ["a"], "thumb": {"top": "역삼역 한우 특수부위", "big": "3곳 가격 비교", "sub": "룸·발렛·휴무 확인"},
+          "compare": {"head": ["구분", "솔직한우 역삼점", "순정한우정육식당 역삼점", "칠프로칠백식당 역삼직영점"],
+                      "rows": [["영업시간", "11:00~22:00", "11:30~22:00(평일 15:00~17:00 브레이크)", "11:00 시작, 마감 확인 필요"], ["쉬는 날", "확인 필요", "일요일", "확인 필요"]]},
+          "checklist": ["상차림비 여부", "콜키지 가능 여부"], "key3": [{"title": "가격 표기", "points": ["안창살 100g 23,900원"]}],
+          "one_line": "역삼 한우 3곳, 예약 전 가격·룸·휴무부터 확인", "sections": [{"heading": "x", "lines": ["y"]}]}
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,keyword,status,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (0, nv["title"], "역삼 한우", "pending", json.dumps(nv, ensure_ascii=False), "{}", time.strftime("%Y-%m-%dT%H:%M:%S"), time.strftime("%Y-%m-%dT%H:%M:%S")))
+    todo = b.sheet_todo()["sheets"]
+    job = next(x for x in todo if x["post"] == pid)
+    assert "'11:30~22:00(평일 15:00~17:00 브레이크)'" in job["prompt"] and "GPT Image 2" in job["settings"]
+    assert "솔직한우 역삼점" in job["check"] and "역삼 한우 3곳, 예약 전 가격·룸·휴무부터 확인" in job["check"]
+    assert "한 글자도 바꾸지 말고" in job["prompt"] and "실존 인물·상표·가게 간판" in job["prompt"]
+    # 글자를 못 맞추면 두 번까지만
+    b.sheet_ai_set(pid, fail="'솔직란우'로 나옴")
+    b.sheet_ai_set(pid, fail="또 틀림")
+    assert all(x["post"] != pid for x in b.sheet_todo()["sheets"])
+    # 받은 그림(가짜 fish)
+    src = tmp_path / "g.png"
+    Image.new("RGB", (1536, 2048), (240, 240, 250)).save(src)
+    b.fish_fetch = lambda urls: {"dir": str(tmp_path), "files": [{"ok": True, "name": "g.png"}]}
+    v = b.sheet_ai_set(pid, url="https://platform.r2.fish.audio/tasks/2026-12-11/" + "a" * 32 + "/0.png")["sheet_ai"]
+    assert v["on"]
+    f = os.path.join(b.ego.dir, "img", f"p{pid}-sheetai.jpg")
+    assert Image.open(f).size == (1200, 1600)
+    p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
+    assert b._sheet_ai_file(p, nv) == f
+    assert b.sheet_ai_off(pid)["sheet_ai"]["on"] is False and b.sheet_ai_off(pid, False)["sheet_ai"]["on"]
+    # 글이 바뀌면 예전 그림은 쓰지 않고 다시 그릴 차례가 된다
+    nv["one_line"] = "바뀐 결론"
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
+    assert b._sheet_ai_file(p, nv) is None and any(x["post"] == pid for x in b.sheet_todo()["sheets"])
+    assert BS.texts(BS.build(nv, "역삼 한우", None, wide=True))[0] == "역삼역 한우 특수부위"

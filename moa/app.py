@@ -2021,6 +2021,10 @@ def create_app(rt, updater=None):
     def blog_post_art(pid):
         return _blog(rt.blog.add_art, pid, body().get("urls") or [])
 
+    @app.get("/api/blog/local")
+    def blog_local():          # v7.35: 네이버 지역 검색 결과 보기(읽기만, 가게 확인이 왜 안 맞는지 볼 때)
+        return _blog(lambda: {"items": rt.blog._local(str(request.args.get("q") or "")[:60])})
+
     @app.get("/api/blog/sheet_todo")
     def blog_sheet_todo():
         return _blog(rt.blog.sheet_todo)

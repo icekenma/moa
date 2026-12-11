@@ -1720,7 +1720,12 @@ class Blog:
             gu = next((w for w in a.split()[1:] if re.search(r"(구|군|시)$", w)), "")
             road = " ".join(a.split()[1:]) if len(a.split()) > 2 else a
             hit = None
-            for q, by_addr in ((f"{name} {gu}".strip(), False), (name, False), (road, True)):
+            base = re.sub(r"\s+\S*점$", "", name).strip()          # v7.35: '○○식당 역삼직영점' → '○○식당'(지점 이름을 다르게 올린 가게)
+            qs = [(f"{name} {gu}".strip(), False), (name, False)]
+            if base and base != name:
+                qs.append((f"{base} {gu}".strip(), False))
+            qs.append((road, True))
+            for q, by_addr in qs:
                 if not q or (by_addr and not a):
                     continue
                 try:

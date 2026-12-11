@@ -234,18 +234,21 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   function prepSheet(h) {
     const blk = (k, title, body) => `<section class="bl-ph" data-ph="${k}"><h3>${title}</h3>${body}</section>`;
     const parts = [];
-    if (h.ask) parts.push(blk("ask", `${esc(h.ask.kind)} 요청`, `<p class="bl-sub">요청문을 복사해 대화창에 붙여 넣고, 받은 답(JSON 전체)을 아래에 넣어요. 복사하면 1시간 동안 작성 작업이 이 글을 쓰지 않아요.</p>
-      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="ask">요청문 복사</button><a class="bl-btn" href="${esc(h.chat_url)}" target="_blank" rel="noopener">대화창 열기</a></div>
-      <textarea class="bl-in" id="blPhAns" rows="5" placeholder="대화창에서 받은 답을 통째로 붙여 넣어요"></textarea>
-      <button type="button" class="bl-btn main wide" data-phdo="ask">답 넣기</button>`));
-    if (h.sheet) parts.push(blk("sheet", "한장요약 그림", `<p class="bl-sub">요청문을 복사해 fish.audio 이미지 탭에 붙여 넣고 그려요(${esc(h.sheet.settings)}). 그림 속 가게 이름·숫자가 맞는지 보고, 그림을 길게 눌러 '이미지 주소 복사' → 아래에 붙여 넣어요.</p>
-      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="sheet">요청문 복사</button><a class="bl-btn" href="https://fish.audio/ko/app/image-video/" target="_blank" rel="noopener">fish.audio 열기</a></div>
+    const jobs = [h.ask && "고쳐 쓰기", h.art && "대표 삽화", h.sheet && "한장요약"].filter(Boolean);
+    if (h.claude) parts.push(blk("claude", "Claude에게 지금 시키기", `<p class="bl-sub">지시문을 복사해 Claude 대화창(노트북이 연결된 대화)에 붙여 넣으면, Claude가 이 글의 ${jobs.join("·")}를 바로 해요. 예약 작업을 기다리지 않아도 돼요.</p>
+      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="claude">지시문 복사</button><a class="bl-btn" href="${esc(h.chat_url)}" target="_blank" rel="noopener">Claude 대화창 열기</a></div>`));
+    const manual = [];
+    if (h.ask) manual.push(`<p class="bl-sub"><b>${esc(h.ask.kind)} 요청문</b>을 대화창에 붙여 넣고 받은 답(JSON 전체)을 넣어요.</p>
+      <div class="bl-btns"><button type="button" class="bl-btn" data-phcopy="ask">요청문 복사</button></div>
+      <textarea class="bl-in" id="blPhAns" rows="4" placeholder="받은 답을 통째로 붙여 넣어요"></textarea>
+      <button type="button" class="bl-btn wide" data-phdo="ask">답 넣기</button>`);
+    if (h.sheet) manual.push(`<p class="bl-sub"><b>한장요약</b>: 그림 주소를 넣거나, 기다리지 않고 앱이 그린 한장요약으로 써요.</p>
       <input class="bl-in" id="blPhSheet" type="url" inputmode="url" placeholder="https://platform.r2.fish.audio/tasks/…" autocomplete="off">
-      <div class="bl-btns"><button type="button" class="bl-btn main" data-phdo="sheet">그림 넣기</button><button type="button" class="bl-btn" data-phdo="sheetoff">앱이 그린 한장요약으로 쓰기</button></div>`));
-    if (h.art) parts.push(blk("art", "대표 삽화", `<p class="bl-sub">요청문을 fish.audio 이미지 탭에 붙여 넣고 그려요(${esc(h.art.settings)}). 다 되면 그림 주소를 아래에 붙여 넣어요.</p>
-      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="art">요청문 복사</button><a class="bl-btn" href="https://fish.audio/ko/app/image-video/" target="_blank" rel="noopener">fish.audio 열기</a></div>
+      <div class="bl-btns"><button type="button" class="bl-btn" data-phdo="sheet">그림 넣기</button><button type="button" class="bl-btn" data-phdo="sheetoff">앱이 그린 한장요약으로 쓰기</button></div>`);
+    if (h.art) manual.push(`<p class="bl-sub"><b>대표 삽화</b> 그림 주소를 넣어요.</p>
       <input class="bl-in" id="blPhArt" type="url" inputmode="url" placeholder="https://platform.r2.fish.audio/tasks/…" autocomplete="off">
-      <button type="button" class="bl-btn main wide" data-phdo="art">그림 넣기</button>`));
+      <button type="button" class="bl-btn wide" data-phdo="art">그림 넣기</button>`);
+    if (manual.length) parts.push(`<details class="bl-ph bl-ph-more"><summary>직접 붙여 넣기</summary>${manual.join("")}</details>`);
     const rest = (h.why || []).filter((x) => !/다시 쓰는 중|보강 중|한장요약|삽화/.test(x));
     if (rest.length) parts.push(blk("rest", "내가 확인할 것", `<p class="bl-sub">${rest.map(esc).join(" · ")} — 글 화면에서 확인해요.</p><a class="bl-btn wide" href="#blog/post?id=${h.post}">글 화면 열기</a>`));
     return `<div class="bl-phs"><p class="bl-sub"><b>${esc(h.title)}</b></p>${parts.join("") || `<p class="bl-sub">지금 직접 할 수 있는 일이 없어요(검수 중이면 1~3분 안에 끝나요).</p>`}</div>`;
@@ -1048,9 +1051,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if ((b = t("[data-phcopy]"))) {
       const H = B.ph, k = b.dataset.phcopy;
       if (!H) return;
-      const txt = k === "ask" ? H.ask.prompt : k === "sheet" ? H.sheet.prompt : H.art.prompt;
-      await copyText(txt, "요청문을 복사했어요");
-      if (k === "ask") api("POST", `/api/blog/post/${H.post}/prep_hand`, { take: H.ask.id }).catch(() => {});
+      const txt = { claude: H.claude, ask: H.ask && H.ask.prompt, sheet: H.sheet && H.sheet.prompt, art: H.art && H.art.prompt }[k];
+      await copyText(txt || "", k === "claude" ? "지시문을 복사했어요. Claude 대화창에 붙여 넣어요" : "요청문을 복사했어요");
+      if (k === "ask" || (k === "claude" && H.ask)) api("POST", `/api/blog/post/${H.post}/prep_hand`, { take: H.ask.id }).catch(() => {});
       return;
     }
     if ((b = t("[data-phdo]"))) {

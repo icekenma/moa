@@ -656,3 +656,5 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-ph h3{margin:0;font-size:1rem}
 .bl-ph .bl-btns{display:flex;gap:8px;flex-wrap:wrap}
 .bl-ph textarea,.bl-ph input{width:100%;box-sizing:border-box}
+.bl-ph-more summary{cursor:pointer;font-weight:600;font-size:.92rem}
+.bl-ph-more[open]{gap:10px}

@@ -2394,8 +2394,13 @@ def create_app(rt, updater=None):
         stocks_cache.d.clear()
         d = body()
         allowed = {"data_source", "demo_speed", "trade_mode", "kiwoom", "kiwoom_view", "real_orders_allowed", "paper_start_cash",
-                   "costs", "holidays", "ntfy_topic", "notify", "dca_window", "public_url", "allowed_origins", "ai"}
+                   "costs", "holidays", "ntfy_topic", "notify", "dca_window", "public_url", "allowed_origins", "ai", "dart", "naver"}
         patch = {k: v for k, v in d.items() if k in allowed}
+        # v7.34: 전자공시·네이버 검색 키 — 화면의 '저장'이 이 두 칸을 버리고 있었다(키가 저장되지 않음). 글자 칸만 받는다.
+        for k, keys in (("dart", ("api_key",)), ("naver", ("client_id", "client_secret"))):
+            if k in patch:
+                v = patch[k] if isinstance(patch[k], dict) else {}
+                patch[k] = {x: str(v[x]).strip() for x in keys if isinstance(v.get(x), str)}
         if patch.get("data_source") not in (None, "demo", "kiwoom"):
             raise ValueError("시세 출처를 골라 주세요")
         rt.settings.update(patch)

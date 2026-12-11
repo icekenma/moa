@@ -249,6 +249,10 @@ def test_api_smoke(rt):
     assert s["settings"]["kiwoom"]["scalp"]["secretkey"] == "********"
     c.put("/api/settings", json={"kiwoom": {"scalp": {"secretkey": "********"}}})
     assert rt.settings.all()["kiwoom"]["scalp"]["secretkey"] == "b"
+    # v7.34: 네이버 검색 키·전자공시 키가 실제로 저장된다(전에는 조용히 버려졌다)
+    s = c.put("/api/settings", json={"naver": {"client_id": " id1 ", "client_secret": "sec1", "x": "y"}, "dart": {"api_key": "dk"}}).get_json()
+    assert s["settings"]["naver"]["client_secret"] == "********" and s["settings"]["dart"]["api_key"] == "********"
+    assert rt.settings.all()["naver"] == {"client_id": "id1", "client_secret": "sec1"} and rt.settings.all()["dart"]["api_key"] == "dk"
 
 
 def test_remote_access_requires_token(rt):

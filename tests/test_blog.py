@@ -1387,6 +1387,8 @@ def test_food_posts_split_by_region_and_strong_regions_get_picked(env):
         food(720 + i, "대흥동", 10, 30)                                                     # 주소에서 시·도를 못 읽는 글은 지역 없이 '맛집'으로
     new = food(706, "서울특별시 마포구", 0, 0, posted=False)
     assert b.food_region(b.post_row(new)) == "서울" and b._sub_name(b.post_row(new)) == "서울 맛집" and b._sub_name(b.post_row(720)) is None
+    rt.db.x("UPDATE bl_posts SET keyword='세종 칼국수', naver=? WHERE id=725", (json.dumps({"title": "x", "posted": "2026-01-01T00:00:00"}),))
+    assert b.food_region(b.post_row(725)) == "세종"                                         # 주소가 없던 예전 글은 키워드 맨 앞의 시·도 이름으로
     assert b.naver_sub_due(new) == ("맛집", "서울 맛집", 29)                                 # 서울 글이 이 글까지 3편
     assert b.naver_sub_due(food(707, "대구 달서구", 0, 0, posted=False)) == ("맛집", "대구 맛집", 29)
     assert b.naver_sub_due(food(708, "부산 해운대구", 0, 0, posted=False)) is None            # 부산은 아직 2편

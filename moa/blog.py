@@ -1335,7 +1335,13 @@ class Blog:
             rs = [r for r in (sido_of(x.get("addr")) for x in self.places(nv, p)) if r]
         except Exception:      # noqa: BLE001
             rs = []
-        return max(set(rs), key=rs.count) if rs else None
+        if rs:
+            return max(set(rs), key=rs.count)
+        for t in (dict(p).get("keyword"), dict(p).get("title")):      # 주소가 없던 예전 글: 키워드·제목 맨 앞 낱말이 시·도 이름일 때만("세종 나성동 양꼬치")
+            w = (str(t or "").strip().split(" ") or [""])[0]
+            if w in SIDO:
+                return w
+        return None
 
     def _sub_name(self, p, key=None):
         """이 글의 하위 카테고리 이름(없으면 None). 맛집은 지역별('서울 맛집'), 그 밖은 갈래별."""

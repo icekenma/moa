@@ -152,9 +152,8 @@ class Lab:
     def samples(self):
         """네이버에 올린 내 글(최근 WINDOW_D일): 특징과 올린 지 1·3·7·14일째 조회수(그 날짜에 적어 둔 값이 있을 때만)."""
         from .blog_grade import kw_tokens
-        from . import blog_prompts as PR
+        from . import blog_sched as SC
         from . import blog_thumbs as BT
-        from .blog_own import SOURCE as OWN
         today = self._today()
         since = (today - timedelta(days=WINDOW_D)).isoformat()
         snap = {}
@@ -185,15 +184,7 @@ class Lab:
                 return next((v for day, v, _ in rows if cut <= day <= lim), None)
             title = str(nv.get("title") or p["title"] or "").strip()
             toks = kw_tokens(p["keyword"])
-            link, src = str(p["link"] or ""), str(p["source"] or "")
-            try:
-                own = (json.loads(p["triage"] or "{}") or {}).get("own") or {}
-            except ValueError:
-                own = {}
-            kind = ("가게 비교" if own.get("kind") == "compare" or link.startswith("team:compare")
-                    else "흐름·증권" if p["angle"] == PR.EXPLAIN_ANGLE or link.startswith("team:stock")
-                    else "요즘 이야기" if p["angle"] == PR.TREND_ANGLE
-                    else "내 자료" if src == OWN else "정보 정리")
+            kind = SC.NAMES[SC.kind_key(p["angle"], p["link"], p["source"], p["triage"])]      # 발행 시간표와 같은 갈래(v7.59)
             body = len(re.sub(r"\s+", "", " ".join(map(str, list(nv.get("intro") or []) + [x for sec in nv.get("sections") or [] for x in (sec.get("lines") or [])]
                                                          + [str(q.get("a") or "") for q in nv.get("faq") or [] if isinstance(q, dict)]))))
             sh = sheets.get(str(p["id"])) if isinstance(sheets, dict) else None

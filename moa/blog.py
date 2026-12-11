@@ -33,6 +33,7 @@ from . import naverapi as NAPI
 from . import blog_art as BA
 from . import blog_concept as BK
 from .blog_lab import Lab
+from .blog_sched import Sched
 from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
@@ -48,6 +49,7 @@ NEWS = (("구글뉴스 주요", "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR
         ("구글뉴스 경제", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"))
 NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간", "설문조사 결과", "인식 조사", "실태조사 결과")      # 설문조사 결과(v7.57): '요즘 이야기' 글감
 TREND_DAY = 1                     # 통계로 읽는 요즘 이야기는 하루 이만큼만 채택
+TREND_MAX = 3                     # 발행 시간표로 늘려도 하루 이만큼까지
 TREND_SCORE = 55                  # 그 글감의 점수 문턱(v7.58): 급한 정도·광고 단가가 낮게 나오는 유형이라 생활정보 글 문턱(70)으로는 하루 한 편이 안 나온다
 TREND_CATS = ("finance", "housing", "consumer", "policy", "welfare", "tax", "other")      # 돈·집·일·소비 이야기면 '다루는 주제' 밖이어도 받는다(하루 한 편뿐)
 HT = "{https://trends.google.com/trending/rss}"
@@ -400,6 +402,7 @@ class Blog:
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
         self.concept = BK.Concepts(self)          # 대표 그림 컨셉 돌려 쓰기·2주 점검(v7.46)
+        self.sched = Sched(self)                  # 발행 시간표: 종류별 시각·편수(v7.59)
         self.lab = Lab(self)                      # 개선 현황: 발행 글 통계 → 판정 → 반영 → 기록(v7.48)
         self.goal = Goal(self)                    # 월 100만 원 로드맵(v7.20)
         self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
@@ -749,7 +752,8 @@ class Blog:
         n = (self.db.one("SELECT COUNT(*) AS n FROM bl_issues WHERE angle=? AND status IN ('accepted','drafting') AND fetched >= ?",      # 이틀 넘게 안 쓴 글감은 세지 않는다(막힌 채 남지 않게)
                          (PR.TREND_ANGLE, _iso(_now() - timedelta(days=2))))["n"]
              + self.db.one("SELECT COUNT(*) AS n FROM bl_posts p JOIN bl_issues i ON i.id = p.issue_id WHERE i.angle=? AND substr(p.created,1,10)=?", (PR.TREND_ANGLE, day))["n"])
-        return max(0, TREND_DAY - n)
+        cap = min(TREND_MAX, self.sched.count("trend")) or TREND_DAY       # 발행 시간표에 요즘 이야기 편수를 적었으면 그만큼(v7.59, 많아야 TREND_MAX)
+        return max(0, cap - n)
 
     def triage_rules(self):
         """선별 요청문에 넣을 앱의 채택 조건(v6.99). 2026-12-10 실제: 다루는 주제(focus)와 점수 문턱이 요청문에 없어서
@@ -1562,7 +1566,7 @@ class Blog:
         ts = [str((json.loads(r["naver"]) or {}).get("posted") or "") for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'")]
         return max([t for t in ts if t], default="")
 
-    def naver_want(self, pid, dry=False, ack=False):
+    def naver_want(self, pid, dry=False, ack=False, now=False):
         """사용자가 '네이버에 발행'을 눌렀다(승인). 줄을 세우고, 지금 올릴 수 있으면 바로 시작한다.
         ack: 확인할 숫자가 남았지만 사람이 그 숫자를 보고 그대로 올리겠다고 한 경우."""
         self._renum(pid)
@@ -1585,6 +1589,8 @@ class Blog:
             return {"msg": "발행 직전까지만 해 보는 중이에요(1~2분). 끝나면 '채운 화면 보기'로 확인해요"}
         nv["want"] = _iso()
         nv.pop("hold", None)
+        if now:                                   # 글 화면에서 사람이 '네이버에 발행'을 직접 누른 글은 발행 시간표를 기다리지 않는다(v7.59. 간격·하루 상한은 그대로)
+            nv["now"] = True
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
         why = self.naver_due()
         return {"msg": "네이버에 올리는 중이에요(1~2분). 끝나면 알림이 와요" if why is True else f"승인했어요. {why}"}
@@ -1635,8 +1641,10 @@ class Blog:
         ready = [(r, nv) for r, nv in rows if not self._sheet_waiting(r, nv)]
         if not ready:
             return "한장요약 그림(fish.audio)을 기다렸다가 올려요"
-        r, nv = sorted(ready, key=lambda x: x[1]["want"])[0]
-        self._naver_run(r["id"])
+        pick, why = self.sched.pick(ready)        # 발행 시간표(v7.59): 켜져 있으면 그 종류의 시각이 된 글만. 꺼져 있으면 오래 기다린 글부터
+        if not pick:
+            return why
+        self._naver_run(pick[0]["id"])
         return True
 
     PREP_MAX_H = 6            # v7.38: 한장요약은 글이 올라온 뒤 이만큼까지만 '준비 중'으로 기다린다(작성 작업이 멈춰도 내 차례가 막히지 않게)
@@ -2612,8 +2620,13 @@ class Blog:
             last = self._naver_last()
             start = max(now, datetime.fromisoformat(last) + timedelta(minutes=int(c["naver_gap_min"]))) if last else now
             hold = "" if (c["ego"] and self.ego.ready()) else "노트북의 Ego Lite가 켜져야 올라가요"
-            for (i, _), t in zip(rows, self._slots(start, int(c["naver_gap_min"]), self.naver_today(), int(c["naver_cap"]), len(rows))):
-                out.setdefault(i, {}).update(naver=_iso(t), hold=hold)
+            if self.sched.state()["on"]:           # 발행 시간표가 켜져 있으면 그 시각으로 어림한다(v7.59)
+                full = [(r, json.loads(r["naver"])) for r in self.db.q("SELECT * FROM bl_posts WHERE naver LIKE '%\"want\"%'")]
+                for i, t in self.sched.plan([(r, nv) for r, nv in full if nv.get("want") and not nv.get("posted")], now).items():
+                    out.setdefault(i, {}).update(naver=_iso(t), hold=hold, sched=True)
+            else:
+                for (i, _), t in zip(rows, self._slots(start, int(c["naver_gap_min"]), self.naver_today(), int(c["naver_cap"]), len(rows))):
+                    out.setdefault(i, {}).update(naver=_iso(t), hold=hold)
         q, free = self.db.q("SELECT * FROM bl_posts WHERE status='approved' ORDER BY approved"), []
         for r in q:
             h = self._hold_for_naver(r, c)
@@ -3290,7 +3303,7 @@ class Blog:
             stuck = []
         th = self.keys().get("threads") or {}
         return {"helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "naver_stuck": stuck, "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "sched": self.sched.brief(), "naver_stuck": stuck, "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
@@ -3358,6 +3371,8 @@ class Blog:
             return f"오늘 네이버 상한({c['naver_cap']}개)이라 내일 올려요"
         if not (c["ego"] and self.ego.ready()):
             return "노트북의 Ego Lite가 켜지면 올려요"
+        if self.sched.state()["on"]:
+            return "발행 시간표의 시각이 되면 올려요"
         return "순서가 되면 올려요(간격 " + str(c["naver_gap_min"]) + "분)"
 
     def issues(self, f="all"):

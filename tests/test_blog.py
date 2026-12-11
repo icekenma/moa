@@ -1516,3 +1516,82 @@ def test_trend_story_gets_one_a_day(env):
     b.save_cfg({"trend_auto": True})
     assert b._auto_ok(row()) is True
     assert b.view()["cands"][0]["id"] != i1                                                       # 오늘 한 편 썼으면 다시 점수 순
+
+
+def test_publish_timetable_by_kind(env):
+    """발행 시간표(v7.59, 사용자: "발행 시각이랑 편수를 종류별로 세부적으로 설정할 수 있는 페이지"): 종류마다 '몇 시에 몇 편'.
+    꺼져 있으면 예전처럼 오래 기다린 글부터. 켜면 그 종류의 시각이 된 글만 나가고, 칸이 없는 종류는 바로, 다 찬 종류는 다음 날.
+    칸은 한동안만 열려 있고, 사람이 글 화면에서 직접 누른 글은 기다리지 않는다. 네이버 간격·하루 상한은 그대로 셈한다."""
+    from datetime import datetime, time as T, timedelta
+    from moa import blog as B
+    from moa import blog_prompts as PR
+    from moa import blog_sched as SC
+    rt, _ = env
+    b, sc = rt.blog, rt.blog.sched
+    b.save_cfg({"naver_cap": 20})
+    day = B._now().date()
+    at = lambda h, m=0: datetime.combine(day, T(h, m))
+    n = [0]
+
+    def post(angle="신청방법", link="https://example.com/x", want=None, **nv):
+        n[0] += 1
+        iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,angle) VALUES(?,?,?,?,?,?,?)", ("뉴스", f"이슈 {n[0]}", link, f"s{n[0]}", "drafted", at(6).isoformat(), angle))
+        d = dict({"want": (want or at(6, n[0])).isoformat()}, **nv)
+        return rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                       (iid, f"글 {n[0]}", "approved", "pass", json.dumps(d), "{}", at(6).isoformat(), at(6).isoformat()))
+
+    def rows():
+        out = [(r, json.loads(r["naver"])) for r in rt.db.q("SELECT * FROM bl_posts ORDER BY id")]
+        return [(r, nv) for r, nv in out if nv.get("want") and not nv.get("posted")]
+
+    def posted(pid, t):
+        nv = json.loads(rt.db.one("SELECT naver FROM bl_posts WHERE id=?", (pid,))["naver"])
+        nv["posted"] = t.isoformat()
+        rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv), pid))
+
+    i1, i2, i3 = post(), post(), post()
+    tr = post(angle=PR.TREND_ANGLE)
+    fd = post(link="team:compare:가나동양꼬치")
+    assert [sc.kind_of(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (x,))) for x in (i1, tr, fd)] == ["info", "trend", "food"]
+    assert sc.pick(rows(), at(10))[0][0]["id"] == i1 and sc.count("info") == 0                 # 꺼져 있으면 오래 기다린 글부터
+    for bad, word in (({"info": [{"t": "25:00", "n": 1}]}, "07:30"), ({"info": [{"t": "12:00", "n": 9}]}, "1~5편"),
+                      ({"info": [{"t": "12:00", "n": 1}, {"t": "12:00", "n": 2}]}, "두 번"), ({"nope": []}, "모르는"),
+                      ({k: [{"t": f"{6 + i:02d}:00", "n": 5} for i in range(5)] for k in ("info", "trend")}, "상한")):
+        with pytest.raises(ValueError, match=word):
+            sc.save({"kinds": bad})
+    v = sc.save({"on": True, "kinds": {"info": [{"t": "12:00", "n": 2}], "trend": [{"t": "20:00", "n": 1}]}})
+    assert v["on"] and v["total"] == 3 and v["hours"][12] == 2 and v["hours"][20] == 1 and sc.count("info") == 2
+    assert [k["wait"] for k in v["kinds"] if k["key"] in ("info", "trend", "food")] == [3, 1, 1]
+    got, why = sc.pick(rows(), at(10))
+    assert got[0]["id"] == fd                                                                   # 칸이 없는 종류(가게 비교)는 바로
+    posted(fd, at(10))
+    got, why = sc.pick(rows(), at(10, 40))
+    assert got is None and "12:00" in why and "정보 정리" in why                                # 정보 글은 12시를 기다린다
+    assert sc.pick(rows(), at(12, 1))[0][0]["id"] == i1
+    posted(i1, at(12, 1))
+    got, why = sc.pick(rows(), at(12, 20))
+    assert got is None and "12:31" in why                                                       # 같은 칸의 다음 글은 네이버 간격(30분) 뒤
+    assert sc.pick(rows(), at(12, 35))[0][0]["id"] == i2
+    posted(i2, at(12, 35))
+    got, why = sc.pick(rows(), at(13, 10))
+    assert got is None and "20:00" in why and "요즘 이야기" in why                              # 정보 2편이 찼으니 다음은 저녁 요즘 이야기
+    eta = sc.plan(rows(), at(13, 10))
+    assert eta[tr] == at(20) and eta[i3] == at(12) + timedelta(days=1)                          # 남은 정보 글은 내일 12시
+    assert b.etas()[i3]["sched"] is True
+    assert sc.pick(rows(), at(20, 5))[0][0]["id"] == tr
+    posted(tr, at(20, 5))
+    got, why = sc.pick(rows(), at(21))
+    assert got is None and "내일 12:00" in why
+    hand = post(want=at(21), now=True)                                                          # 글 화면에서 직접 누른 글은 기다리지 않는다
+    assert sc.pick(rows(), at(21, 10))[0][0]["id"] == hand
+    posted(hand, at(21, 10))
+    sc.save({"kinds": {"info": [{"t": "08:00", "n": 1}, {"t": "22:30", "n": 1}]}})              # 08시 칸은 이미 닫혔다(90분) → 22:30 칸으로
+    got, why = sc.pick(rows(), at(21, 45))
+    assert got is None and "22:30" in why
+    sc.save({"kinds": {"trend": [{"t": "09:00", "n": 2}, {"t": "20:00", "n": 2}]}})
+    assert sc.count("trend") == 4 and b.trend_left() == B.TREND_MAX - 1                        # 요즘 이야기 편수는 시간표를 따르되 많아야 TREND_MAX(오늘 한 편 씀)
+    br = sc.brief()
+    assert br["on"] and br["total"] == 6 and br["next"] and b.view()["sched"]["on"]
+    sc.save({"on": False})
+    assert sc.pick(rows(), at(21, 50))[0][0]["id"] == i3 and sc.count("trend") == 0 and b.trend_left() <= B.TREND_DAY
+    assert SC.kind_key("신청방법", "https://x", "뉴스", None) == "info" and SC.NAMES["explain"] == "흐름·증권"

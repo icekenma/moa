@@ -1459,9 +1459,25 @@ class Blog:
                 return f"앞 글과 간격을 두려고 {left}분 뒤에 올려요"
         if not (c["ego"] and self.ego.ready()):
             return "노트북의 Ego Lite가 켜지면 올려요"
-        r, nv = sorted(rows, key=lambda x: x[1]["want"])[0]
+        ready = [(r, nv) for r, nv in rows if not self._sheet_waiting(r, nv)]
+        if not ready:
+            return "한장요약 그림(fish.audio)을 기다렸다가 올려요"
+        r, nv = sorted(ready, key=lambda x: x[1]["want"])[0]
         self._naver_run(r["id"])
         return True
+
+    SHEET_WAIT_MIN = 150      # v7.36: 승인 뒤 fish.audio 한장요약을 이만큼까지 기다렸다가 네이버에 올린다(작성 작업이 한 시간에 한 장씩 그림)
+
+    def _sheet_waiting(self, p, nv):
+        """네이버에 올리기 전에 fish.audio 한장요약을 기다리는 중인가(그릴 내용이 있고, 아직 그림·포기가 없고, 승인 뒤 SHEET_WAIT_MIN 안)."""
+        try:
+            if (_now() - datetime.fromisoformat(str(nv.get("want")))).total_seconds() >= self.SHEET_WAIT_MIN * 60:
+                return False
+            data, key = self._sheet_job(p, nv)
+            st = self._sheet_ai().get(str(p["id"])) or {}
+            return bool(data) and not st.get("off") and not (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY))
+        except Exception:      # noqa: BLE001
+            return False
 
     def _naver_already(self, title, fresh=False):
         """내 네이버 블로그에 같은 제목의 글이 이미 있으면 그 글 번호. fresh면 글 목록을 지금 한 번 읽어 확인한다(읽기만)."""
@@ -1797,7 +1813,7 @@ class Blog:
         from . import blog_sheet as BS
         allst, out = self._sheet_ai(), []
         since = _iso(_now() - timedelta(days=3))
-        for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('pending','approved') AND created >= ? ORDER BY id DESC", (since,)):
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('pending','approved') AND created >= ? ORDER BY (status='approved') DESC, id DESC", (since,)):
             nv = json.loads(p["naver"] or "null") or {}
             if not nv or nv.get("posted"):
                 continue

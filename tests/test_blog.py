@@ -1183,3 +1183,39 @@ def test_goal_roadmap(env):
         g.check("nope", True)
     c = create_app(rt).test_client()
     assert c.get("/api/blog/goal").status_code in (200, 401)
+
+
+def test_cover_concepts_rotate_and_biweekly_review(env):
+    """v7.46(사용자: "대표 이미지 컨셉을 여러 버전으로 써 가면서 2주에 한 번 컨셉별 조회수로 점검해 도움 되는 컨셉으로 개선"):
+    글마다 컨셉 하나를 적어 두고(늘 같은 컨셉, 모두 밝은 표정의 수달), 2주 점검은 올린 지 7일 조회수로 1등 비중을 키우되
+    다른 컨셉도 바닥 비중을 남긴다. 컨셉마다 3편이 안 모이면 비중을 바꾸지 않는다."""
+    from moa import blog_concept as BC
+    rt, _ = env
+    b = rt.blog
+    c = b.concept
+    pids = flow(rt)
+    k0 = c.of(pids[0])
+    assert k0 in BC.CONCEPTS and c.of(pids[0]) == k0
+    pr = b.cover_prompt(b.post_row(pids[0]))
+    assert BC.CONCEPTS[k0]["style"] in pr and "활짝 올라간 미소" in pr and "반쯤 감은 눈" in pr and "위쪽 45%" in pr
+    first = c.review()                                         # 모인 글이 없으면 비중 그대로, 시계만 시작
+    assert "비중은 그대로" in first["last"]["note"] and c.due() is False
+    # 컨셉 둘에 3편씩: react 쪽이 7일 조회가 훨씬 많다
+    m, day0 = {}, "2026-11-20"
+    for i in range(6):
+        pid = 9000 + i
+        rt.db.x("INSERT INTO bl_posts(id, title, status, created, updated, naver) VALUES(?,?,?,?,?,?)",
+                (pid, f"글{i}", "published", day0, day0, json.dumps({"posted": day0 + "T09:00:00", "url": f"https://blog.naver.com/x/{100000000 + i}"})))
+        rt.db.x("INSERT INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)",
+                ("2026-11-28", str(100000000 + i), f"글{i}", "", day0, 90 if i < 3 else 10, 0, 0))
+        m[str(pid)] = "react" if i < 3 else "flat"
+    old = c.plan()["weights"]
+    m.update(rt.db.get_setting("blog_cover_concept") or {})
+    rt.db.set_setting("blog_cover_concept", m)
+    v = c.review()
+    w = c.plan()["weights"]
+    assert w["react"] > old["react"] and w["flat"] < w["react"] and min(w.values()) >= 0.05 and abs(sum(w.values()) - 1) < 1e-6
+    row = {r["key"]: r for r in v["concepts"]}
+    assert row["react"]["n"] == 3 and row["react"]["avg"] == 90 and row["flat"]["avg"] == 10
+    assert "리액션 클로즈업" in v["last"]["note"] and len(v["templates"]) == 5
+    assert rt.blog.stats.view()["cover"]["concepts"]

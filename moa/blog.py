@@ -31,6 +31,7 @@ import requests
 from . import blog_prompts as PR
 from . import naverapi as NAPI
 from . import blog_art as BA
+from . import blog_concept as BC
 from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
@@ -367,6 +368,7 @@ class Blog:
         _BC.MASCOT_EXTRA = os.path.join(data_dir or ".", "mascot")      # 나중에 받은 갈래별 캐릭터(v6.60)
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
+        self.concept = BC.Concepts(self)          # 대표 그림 컨셉 돌려 쓰기·2주 점검(v7.46)
         self.goal = Goal(self)                    # 월 100만 원 로드맵(v7.20)
         self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
         self.supply = Supply(self)                # 글감 지키기: 모자라면 다시 모으고 기준을 단계적으로 낮춘다(v6.36)
@@ -746,12 +748,10 @@ class Blog:
     # 수달은 위쪽 45% 안에 작게 — 대표 그림 글자가 수달을 가리지 않게(사용자: "폰트 때문에 너무 안 가려지게").
     # v7.46(사용자: "수달이 왜 이리 슬퍼 보여"): 반쯤 감은 눈·어두운 조명이 원인 → 밝은 표정과 밝은 조명을 못 박고 시무룩한 표정을 금지.
     OTTER = ("참조 이미지의 수달 캐릭터가 주인공이다(같은 얼굴, 털 색, 자주색 목도리, 목도리 매듭의 기역(ㄱ) 모양 금색 핀을 그대로). "
-             "반짝이는 도자기 피규어처럼 만들어 실제로 찍은 고급 사진처럼 사실적으로. "
-             "표정은 밝고 신나게: 눈을 동그랗게 크게 뜨고 눈동자에 반짝이는 하이라이트, 입꼬리가 활짝 올라간 미소, 볼이 살짝 올라감, 몸을 살짝 기울인 경쾌한 자세. "
-             "졸린 눈·반쯤 감은 눈·처진 눈썹·무표정·시무룩한 표정은 절대 안 됨. "
-             "위쪽 배경은 밝고 따뜻한 햇살 조명(어둡거나 침침한 실내 아님), 얕은 심도. ")
+             "표정은 밝고 신나게: 눈을 동그랗게 크게 뜨고 눈동자에 반짝이는 하이라이트, 입꼬리가 활짝 올라간 미소, 볼이 살짝 올라감, 경쾌한 자세. "
+             "졸린 눈·반쯤 감은 눈·처진 눈썹·무표정·시무룩한 표정은 절대 안 됨. 그림 풍: ")
     OTTER_LAYOUT = (" 수달은 한 마리만. 수달과 사물은 화면 위쪽 45% 안에 머리부터 발끝까지 모두 들어오게(잘리지 않게) 조금 작게 두고, "
-                    "아래쪽 55%는 어두운 남색 그늘로 비워 둔다(글자를 얹을 자리). 글자·숫자·로고·상표·실제 인물·가게 간판 없음, 정사각형 1:1")
+                    "아래쪽 55%는 어두운 남색 그늘로 비워 둔다(글자를 얹을 자리). 종이·서류·화면에는 글씨 대신 옅은 회색 줄만. 글자·숫자·로고·상표·실제 인물·가게 간판 없음, 정사각형 1:1")
     COVER_REF = "fish.audio 기록 검색 '기역' → 흰 바탕에 수달 한 마리가 정면으로 서서 손가락 하나를 든 그림 → '참조로 사용'"
     COVER_SET = "이미지 탭 · 모델 Nano Banana 2.1 · 비율 1:1 · 해상도 1K · 1장 · 수달 참조 그림 붙이기"
 
@@ -768,7 +768,9 @@ class Blog:
                      f"{dish}가 아닌 다른 음식이 주인공이 되지 않게 한다." + (f" 참고 장면: {desc}." if desc else ""))
         else:
             scene = f"장면: 수달이 이 글의 주제 사물을 품에 안거나 곁에 두고 있다. 주제 사물: {desc or (dict(p).get('keyword') or '서류와 계산기')}."
-        return self.OTTER + scene + self.OTTER_LAYOUT
+        pid = dict(p).get("id")
+        style = self.concept.style(pid)[1]["style"] if pid else BC.CONCEPTS["figure"]["style"]
+        return self.OTTER + style + " " + scene + self.OTTER_LAYOUT
 
     def food_art_prompt(self, p):
         """가게 비교 정리 글의 대표 그림 설명(v7.45부터 수달 주인공, cover_prompt 와 같음)."""
@@ -2971,6 +2973,11 @@ class Blog:
                 self.stats_pull_bg()
         except Exception as e:
             self.db.log("system", "error", f"블로그 조회수 읽기 실패: {e}", _iso())
+        try:                                          # 대표 그림 컨셉 2주 점검(v7.46)
+            if self.concept.due():
+                self.concept.review()
+        except Exception as e:
+            self.db.log("system", "error", f"대표 그림 컨셉 점검 실패: {e}", _iso())
         self.expire()
         self.publish_due()
         try:
@@ -3142,7 +3149,8 @@ class Blog:
         out["pending_ids"] = [r["id"] for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' ORDER BY score DESC, id DESC") if not (self.rv(r["id"]) or {}).get("busy")]
         out["rv"] = self.rv(pid)
         try:                                       # v7.45: 대표 삽화를 그릴 때 쓸 설명(수달 주인공)과 설정 — 자동 글쓰기 예약 작업이 읽는다
-            out["cover"] = {"prompt": self.cover_prompt(self.post_row(pid)), "settings": self.COVER_SET, "ref": self.COVER_REF}
+            out["cover"] = {"prompt": self.cover_prompt(self.post_row(pid)), "settings": self.COVER_SET, "ref": self.COVER_REF,
+                            "concept": BC.CONCEPTS[self.concept.of(pid)]["name"]}
         except Exception:      # noqa: BLE001
             out["cover"] = None
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),

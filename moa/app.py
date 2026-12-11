@@ -1848,6 +1848,10 @@ def create_app(rt, updater=None):
     def blog_stats():
         return _blog(rt.blog.stats.view)
 
+    @app.post("/api/blog/cover/review")
+    def blog_cover_review():
+        return _blog(rt.blog.concept.review)
+
     @app.get("/api/blog/goal")
     def blog_goal():
         return _blog(rt.blog.goal.view)

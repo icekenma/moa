@@ -238,6 +238,10 @@ class Stats:
             except ValueError:
                 continue
         out["nd"], out["ages"] = nd, AGES
+        try:
+            out["cover"] = self.b.concept.view()        # 대표 그림 컨셉 2주 점검(v7.46)
+        except Exception:
+            out["cover"] = None
         if not days:
             return out
         snap = {d: {r["log_no"]: r for r in self.b.db.q("SELECT * FROM bl_nstat WHERE day=?", (d,))} for d in days[-15:]}

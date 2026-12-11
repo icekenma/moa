@@ -776,6 +776,21 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${L.more ? `<button type="button" class="bl-btn wide" data-lgmore="${L.rows[L.rows.length - 1].id}">더 보기</button>` : ""}
       <p class="bl-sub">줄을 누르면 세부가 열려요. 예약 작업이 도는 동안(최대 45분) 화면에서 직접 누른 것도 '예약 작업'으로 적힐 수 있어요. 기록은 60일 동안 둬요.${L.task_on ? " 지금 예약 작업이 도는 중이에요." : ""}</p>`;
   }
+  // 대표 그림 컨셉 2주 점검(v7.46): 컨셉마다 쓰는 비중과, 네이버에 올린 지 7일 지난 글의 7일 조회수
+  function coverCard(c) {
+    if (!c) return "";
+    const nf = (x) => (x == null ? "–" : Number(x).toLocaleString("ko-KR"));
+    const top = Math.max(1, ...c.concepts.map((r) => r.avg || 0));
+    const row = (r, w) => `<li><span>${esc(r.name)}<small>${r.n ? `${r.n}편 · 중앙 ${nf(r.med)}회` : "아직 7일 지난 글 없음"}${w && r.w != null ? ` · 비중 ${r.w}%` : ""}</small></span><i style="--w:${Math.round((r.avg || 0) / top * 100)}%"></i><b>${r.avg == null ? "–" : nf(r.avg)}</b></li>`;
+    const ttop = Math.max(1, ...c.templates.map((r) => r.avg || 0));
+    return `<section class="bl-card"><h2>대표 그림 컨셉 <small>올린 지 ${c.age}일 조회 평균</small></h2>
+      <ul class="bl-st-rows">${c.concepts.map((r) => row(r, true)).join("")}</ul>
+      <p class="bl-sub">${c.last ? `${esc(md(c.last.at))} 점검: ${esc(c.last.note)}<br>` : ""}${c.next ? `다음 점검 ${esc(md(c.next))}. ` : ""}${c.every}일마다 컨셉마다 ${c.min}편 이상 모이면 1등 비중을 키우고, 나머지도 조금씩 계속 써서 견줘요.${c.young ? ` 아직 7일 안 된 글 ${c.young}편.` : ""} 조회수는 글감 영향이 훨씬 커서 편수가 쌓일수록 믿을 만해요.</p>
+      <details class="bl-st-more"><summary>글자 틀(템플릿)별로 보기</summary>
+        <ul class="bl-st-rows">${c.templates.map((r) => `<li><span>${esc(r.name)}<small>${r.n ? `${r.n}편` : "아직 없음"}</small></span><i style="--w:${Math.round((r.avg || 0) / ttop * 100)}%"></i><b>${r.avg == null ? "–" : nf(r.avg)}</b></li>`).join("")}</ul></details>
+      <div class="bl-st-foot"><span></span><button type="button" class="bl-btn" data-covrev>지금 점검</button></div></section>`;
+  }
+
   function stats() {
     const s = B.st || {}, T = s.total, nf = (x) => Number(x || 0).toLocaleString("ko-KR"), last = s.last || {}, nd = s.nd || [];
     const tab = B.stab || "sum", per = B.stp || 7;
@@ -814,6 +829,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${T.zero ? `<li>아직 조회가 0인 글 ${T.zero}개</li>` : ""}</ul></section>
       <section class="bl-card"><h2>갈래마다 <small>글당 평균 조회</small></h2>
         ${bar(s.cats.map((c) => ({ ...c, cv: c.avg })), (c) => `${esc(c.name)}<small>${c.posts ? `${c.posts}개 · 모두 ${nf(c.views)}회` : "아직 글 없음"}</small>`)}</section>
+      ${coverCard(s.cover)}
       ${s.google ? `<section class="bl-card"><h2>구글 검색 <small>블로그스팟 · 최근 28일</small></h2>
         <dl class="bl-st-sum light"><div><dt>클릭</dt><dd>${nf(s.google.clicks)}</dd></div><div><dt>노출</dt><dd>${nf(s.google.impr)}</dd></div><div><dt>글</dt><dd>${nf(s.google.posts)}</dd></div></dl></section>` : ""}`;
     } else if (tab === "posts") {
@@ -1119,6 +1135,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if ((b = t("[data-stp]"))) { B.stp = Number(b.dataset.stp); return draw(); }
     if ((b = t("[data-stsort]"))) { B.stsort = b.dataset.stsort; return draw(); }
+    if ((b = t("[data-covrev]"))) {
+      const r = await run(() => api("POST", "/api/blog/cover/review"), "점검했어요").catch(() => null);
+      if (r && B.st) { B.st.cover = r; draw(); }
+      return;
+    }
     if ((b = t("[data-stpull]"))) {
       b.disabled = true; b.textContent = "읽는 중…";
       const r = await run(() => api("POST", "/api/blog/stats/pull"), null).catch(() => null);

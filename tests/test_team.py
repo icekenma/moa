@@ -1572,7 +1572,7 @@ def test_sheet_drawn_whole_by_fish(env, tmp_path):
                   (0, nv["title"], "역삼 한우", "pending", json.dumps(nv, ensure_ascii=False), "{}", time.strftime("%Y-%m-%dT%H:%M:%S"), time.strftime("%Y-%m-%dT%H:%M:%S")))
     todo = b.sheet_todo()["sheets"]
     job = next(x for x in todo if x["post"] == pid)
-    assert "'11:30~22:00(평일 15:00~17:00 브레이크)'" in job["prompt"] and "GPT Image 2" in job["settings"]
+    assert "'11:30~22:00(평일 15:00~17:00 브레이크)'" in job["prompt"] and "GPT Image 2" in job["settings"] and "1K · 품질 중간" in job["settings"]
     assert "솔직한우 역삼점" in job["check"] and "역삼 한우 3곳, 예약 전 가격·룸·휴무부터 확인" in job["check"]
     assert "한 글자도 바꾸지 말고" in job["prompt"] and "실존 인물·상표·가게 간판" in job["prompt"]
     # 글자를 못 맞추면 두 번까지만
@@ -1587,6 +1587,9 @@ def test_sheet_drawn_whole_by_fish(env, tmp_path):
     assert v["on"]
     f = os.path.join(b.ego.dir, "img", f"p{pid}-sheetai.jpg")
     assert Image.open(f).size == (1200, 1600)
+    Image.new("RGB", (768, 1024), (240, 240, 250)).save(src)          # v7.39: 1K·중간 그림도 받고, 늘리지 않는다
+    assert b.sheet_ai_set(pid, url="https://platform.r2.fish.audio/tasks/2026-12-11/" + "b" * 32 + "/0.png")["sheet_ai"]["on"]
+    assert Image.open(f).size == (768, 1024)
     p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
     assert b._sheet_ai_file(p, nv) == f
     assert b.sheet_ai_off(pid)["sheet_ai"]["on"] is False and b.sheet_ai_off(pid, False)["sheet_ai"]["on"]

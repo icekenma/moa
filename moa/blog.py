@@ -1861,7 +1861,7 @@ class Blog:
             if not data or st.get("off") or (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY)):
                 continue
             out.append({"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or ""), "check": BS.texts(data),
-                        "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 2K · 품질 높음 · 1장"})
+                        "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"})
             if len(out) >= n:
                 break
         return {"sheets": out}
@@ -1888,9 +1888,10 @@ class Blog:
             if not got:
                 raise ValueError("그림을 받지 못했어요: " + "; ".join(str(x.get("msg") or "") for x in r["files"] if not x.get("ok")))
             im = Image.open(os.path.join(r["dir"], got["name"])).convert("RGB")
-            if im.width < 800 or im.height < im.width:
-                raise ValueError("세로로 긴 큰 그림(3:4)이 아니에요")
-            im = im.resize((1200, round(im.height * 1200 / im.width)), Image.LANCZOS)
+            if im.width < 700 or im.height < im.width:            # v7.39: 1K(768×1024)도 받는다(사용자: "1K·중간으로 바꿔 줘")
+                raise ValueError("세로로 긴 그림(3:4)이 아니에요")
+            if im.width > 1200:                                    # 늘리지는 않는다(1K는 그대로)
+                im = im.resize((1200, round(im.height * 1200 / im.width)), Image.LANCZOS)
             f = f"p{int(pid)}-sheetai.jpg"
             d = os.path.join(self.ego.dir, "img")
             os.makedirs(d, exist_ok=True)

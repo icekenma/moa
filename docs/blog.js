@@ -30,7 +30,7 @@
   const STATUS = { pending: ["승인 대기", "wait"], approved: ["발행 예정", "go"], publishing: ["발행 중", "go"], published: ["발행됨", "done"],
     rejected: ["반려", "off"], expired: ["만료", "off"], failed: ["발행 실패", "bad"] };
   const LEVEL = { pass: ["점검 통과", "pass"], warn: ["확인 필요", "warn"], fail: ["점검 실패", "fail"] };    // 앱의 자동 점검(규칙·숫자). 검수팀(챗GPT) 결과와 헷갈리지 않게 v7.24부터 '점검'
-  const rvPill = (R) => R.busy ? pill(`검수 중${R.round > 1 ? ` · ${R.round}차` : ""}`, "go") : R.passed ? pill("검수팀 통과 · 직접 확인", "pass") : pill("검수팀 의견 있음", "warn");
+  const rvPill = (R) => R.busy ? pill(`검수 중${R.round > 1 ? ` · ${R.round}차` : ""}`, "go") : R.fixed ? pill("검수 의견 반영 · 직접 확인", "pass") : R.passed ? pill("검수팀 통과 · 직접 확인", "pass") : pill("검수팀 의견 있음", "warn");
   const ANGLE_ICON = { "신청방법": "✍︎", "대상조회": "⌕", "금액계산": "₩", "일정정리": "◷", "변경점": "↻", "대처요령": "!", "비교": "⇄" };
   const hm = (s) => (s ? s.slice(11, 16) : "");
   // 예정 시각을 '오늘 14:30 · 1시간 20분 뒤'처럼. 지났으면 '곧'
@@ -193,6 +193,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>내 차례 · 승인 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? " · 점검 통과 글은 10분 뒤 자동 승인" : ""}</small></h2>
         ${pend.filter((p) => p.level === "pass" && !p.rv).length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>점검 통과 ${pend.filter((p) => p.level === "pass" && !p.rv).length}편 한 번에 승인</button>` : ""}
         ${pend.map(postCard).join("")}</section>` : ""}
+      ${(v.rvg || []).length ? `<details class="bl-fold" id="bl-s-prep"${opened("prep", false)} data-det="prep"><summary><b>준비 중 ${v.rvg.length}편</b><small>삽화·한장요약·검수가 끝나면 내 차례로 와요</small></summary>
+        ${v.rvg.map(postCard).join("")}</details>` : ""}
       ${asks.length ? `<details class="bl-fold" id="bl-s-asks"${opened("asks", !A.on)} data-det="asks"><summary><b>대화창 요청 ${asks.length}건</b><small>${A.on ? `${next} 자동 글쓰기가 처리해요 · 급하면 직접` : "직접 처리"}</small></summary>
         ${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</details>` : ""}
       ${cands.length ? `<details class="bl-fold" id="bl-s-cands"${opened("cands", false)} data-det="cands"><summary><b>글감 후보 ${cands.length}개</b><small>점수 높은 순 · 자동 글쓰기가 위에서부터 써요</small></summary>
@@ -216,9 +218,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const row = (k, name, on, does, why, key) => `<div class="bl-hp-r${on ? " on" : ""}">
         <span class="bl-hp-t"><b>${name}</b><small>${does}</small>${on && why ? `<em>${esc(why)}</em>` : !key ? `<em>연결 키가 없어요 · 자세히에서 넣어요</em>` : ""}</span>
         <button type="button" class="bl-hp-sw" data-helper="${k}" aria-pressed="${on}" aria-label="${name} ${on ? "끄기" : "켜기"}"><i></i></button></div>`;
-    const rv = (v.rvg || []).length;
+    const rv = (v.rvg || []).filter((p) => p.rv && p.rv.busy).length;
     return `<section class="bl-hp" aria-label="도우미">
-      ${row("review", "검수팀", H.review, H.review ? `새 글을 모두 먼저 봐요 · 통과하면 바로 발행 대기${rv ? ` · 지금 ${rv}편 보는 중` : ""}` : "꺼짐 · 새 글은 내가 읽고 승인해요", H.b_why, H.b_key)}
+      ${row("review", "검수팀", H.review, H.review ? `새 글을 한 번 봐요 · 의견이 있으면 자동으로 한 번 고쳐 써요${rv ? ` · 지금 ${rv}편 보는 중` : ""}` : "꺼짐 · 새 글은 내가 읽고 승인해요", H.b_why, H.b_key)}
       ${row("research", "조사팀", H.research, H.research ? `글감을 하루 ${H.daily}편 더 골라요 · 오늘 ${H.picked_today}편` : "꺼짐 · 기본 글감만 써요", H.c_why, H.c_key)}
       <a class="bl-hp-f" href="#team/office"><span>${esc(H.month_label)} 도우미 비용 <b>$${Number(H.month).toFixed(2)}</b> / $${H.cap}</span><span>자세한 기록 ›</span></a></section>`;
   }
@@ -230,7 +232,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const nv = p.status !== "published" && !(p.naver && (p.naver.posted || p.naver.want)) ? "" : p.naver && p.naver.posted ? pill("네이버 ✓", "done") : p.naver && p.naver.ego === "saved" ? pill("네이버 임시저장", "go") : p.naver && p.naver.want ? pill("네이버 대기", "go") : pill("네이버 안 올림", "wait");
     return `<a class="bl-post${p.thumb ? " has-th" : ""} st-${p.status}" href="#blog/post?id=${p.id}">
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
-      <div class="bl-pt">${pill(st, sc)}${p.rv ? rvPill(p.rv) : ""}${!p.rv && (p.status === "pending" || p.status === "failed") ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
+      <div class="bl-pt">${pill(st, sc)}${p.prep && p.prep.length ? pill(p.prep.slice(0, 2).join(" · "), "go") : p.rv ? rvPill(p.rv) : ""}${!p.rv && (p.status === "pending" || p.status === "failed") ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
       ${p.status === "approved" && p.eta && p.eta.blog ? `<small class="bl-eta">블로그스팟 발행 ${whenLeft(p.eta.blog)}${p.eta.after_naver ? " (네이버 뒤)" : ""}</small>` : ""}
       ${p.eta && p.eta.naver ? `<small class="bl-eta">네이버 발행 ${whenLeft(p.eta.naver)}${p.eta.hold ? ` <i>${esc(p.eta.hold)}</i>` : ""}</small>` : ""}
@@ -244,7 +246,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   // ---------- 글 목록 ----------
   function posts(v) {
-    const tabs = [["pending", "대기"], ...((v.rvg || []).length ? [["review", "검수 중"]] : []), ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
+    const tabs = [["pending", "대기"], ...((v.rvg || []).length ? [["review", `준비 중 ${(v.rvg || []).length}`]] : []), ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
     // 네이버에 이미 올라간 글은 블로그스팟을 기다리는 중이어도 '발행됨'에 둔다(v6.46: 네이버가 먼저라 '발행 예정'에 있으면 안 올라간 것처럼 보였다)
     const onNv = (p) => !!(p.naver && p.naver.posted), at = (p) => (onNv(p) ? p.naver.posted : p.published) || p.published || "";
     const P = { ...v.posts, review: v.rvg || [], queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
@@ -945,10 +947,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   async function reload(full) {
     B.v = await GET("/api/blog");
-    {     // v7.19: 검수팀이 보는 중인 글은 '내 차례'에서 빼서 따로 둔다(승인 단추 없음)
+    {     // v7.19·v7.38: 준비가 덜 된 글(검수 중·다시 쓰는 중·삽화/한장요약 기다림·확인 필요)은 '내 차례'에서 빼서 '준비 중'에 둔다
       const pend = B.v.posts.pending || [];
-      B.v.rvg = pend.filter((p) => p.rv && p.rv.busy);
-      B.v.posts.pending = pend.filter((p) => !(p.rv && p.rv.busy));
+      const prep = (p) => (p.prep && p.prep.length) || (p.rv && p.rv.busy);
+      B.v.rvg = pend.filter(prep);
+      B.v.posts.pending = pend.filter((p) => !prep(p));
     }
     if (full) B.picks = null;
     if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);

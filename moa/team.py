@@ -25,7 +25,7 @@ ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "�
 CATS = [c for _, _, cs in NAVER_MENU for c in cs]
 POOL_H = 48             # 조사팀이 보는 글감: 최근 이만큼 사이에 모은 것
 CHECKS = [("rule", "회사 규정"), ("voice", "글투"), ("title", "제목"), ("facts", "사실과 출처")]
-STAGES = {"draft": "작성 중", "review": "검수 중", "rewrite": "고쳐 쓰는 중", "passed": "발행 대기", "published": "발행됨", "rejected": "반려, 결재 올림", "dropped": "버림"}
+STAGES = {"draft": "작성 중", "review": "검수 중", "rewrite": "고쳐 쓰는 중", "passed": "발행 대기", "published": "발행됨", "rejected": "반려, 결재 올림", "ready": "사장 차례", "dropped": "버림"}
 
 ALWAYS = "편집부는 쉬는 시간 없이 늘 일하고 있다. 출근·퇴근·참석 같은 말은 쓰지 않는다."
 BILL = {"B": "https://platform.openai.com/settings/organization/billing", "C": "https://aistudio.google.com/usage"}
@@ -222,7 +222,7 @@ class Team:
             w = self.db.one("SELECT * FROM tm_work WHERE post_id=? ORDER BY id DESC", (int(pid),))
         except Exception:
             return None
-        if not w or w["stage"] not in ("review", "rewrite", "rejected"):
+        if not w or w["stage"] not in ("review", "rewrite", "rejected", "ready"):
             return None
         hist = json.loads(w["comments"] or "[]")
         last = hist[-1] if hist else {}
@@ -236,7 +236,7 @@ class Team:
                     break
         return {"stage": w["stage"], "round": w["round"], "busy": w["stage"] in ("review", "rewrite") and bool(self.cfg()["review"]),
                 "summary": str(last.get("summary") or ""), "items": items[:8], "rounds": len(hist), "doc": doc, "hold": hold,
-                "passed": bool(last.get("pass"))}
+                "passed": bool(last.get("pass")), "fixed": bool(last.get("fixed"))}
 
     def rv_fixes(self):
         """검수팀이 되돌려 고쳐 쓰는 글 번호들: 이 글들의 고쳐 쓰기 요청은 작성 작업(/api/team/desk)이 맡는다."""
@@ -1173,13 +1173,13 @@ class Team:
                     self.log("S", "note", "고쳐 쓰기 요청이 취소됨. 같은 원고를 다시 봅니다", post=w["post_id"])
                 else:
                     self.log("A", "draft", f"{w['round'] + 1}차 원고 올림", post=w["post_id"])
-        for w in self.db.q("SELECT * FROM tm_work WHERE stage IN ('passed','review','rejected')"):
+        for w in self.db.q("SELECT * FROM tm_work WHERE stage IN ('passed','review','rejected','ready')"):
             p = self.db.one("SELECT status, url, naver, error FROM bl_posts WHERE id=?", (w["post_id"],))
             if not p:
                 self._set(w, stage="dropped")
-            elif p["status"] in ("approved", "publishing") and w["stage"] == "review":      # 검수 전에 사장이 다른 화면에서 직접 승인했다 → 기록을 남기고 검수는 하지 않는다
+            elif p["status"] in ("approved", "publishing") and w["stage"] in ("review", "ready"):      # 검수 전에 사장이 다른 화면에서 직접 승인했다 → 기록을 남기고 검수는 하지 않는다
                 self._set(w, stage="passed")
-                self.log("S", "pass", "사장이 직접 승인(검수팀을 거치지 않음)", post=w["post_id"])
+                self.log("S", "pass", "사장이 직접 승인(검수팀을 거치지 않음)" if w["stage"] == "review" else "사장이 승인", post=w["post_id"])
             elif p["status"] == "published" and w["stage"] != "published":
                 if w["stage"] == "review" and not self.db.one("SELECT id FROM tm_events WHERE post=? AND kind='pass'", (w["post_id"],)):
                     self.log("S", "pass", "사장이 직접 승인(검수팀을 거치지 않음)", post=w["post_id"])
@@ -1227,6 +1227,51 @@ class Team:
     # v7.29(2026-12-11 사용자 화면: 연차 수당 글에 "발행 범위인 맛집 비교에 해당하지 않습니다" 반려): 블로그를 하나로 합친 뒤 검수팀이 기본 글쓰기 글도 보는데,
     # 예전 팀에게 준 사장 지시("맛집 카테고리에 한정")를 모든 글의 발행 범위로 읽었다. 분야는 앱 설정이 정하므로 검수는 분야를 따지지 않는다.
     SCOPE_SAY = re.compile(r"(발행|글감|작성)\s*(범위|대상)|카테고리\s*(한정|지시)|맛집\s*(비교|카테고리)?\s*(로|에)?\s*(한정|제한|교체|원고로)|맛집 비교에 해당하지")
+
+    B_TONE_N = 20             # v7.38: 검수 강도 — 최근 첫 원고 이만큼에서 must 의견이 나온 비율을 본다
+    B_TONE = (0.4, 0.6)       # 사용자: "검수팀 의견이 있을 확률은 40~60% 정도"
+
+    def b_rate(self):
+        """최근 첫 원고(1차) 검수에서 검수팀이 must 의견을 낸 비율: (편수, must 있었던 편수)."""
+        n = k = 0
+        for w in self.db.q("SELECT comments FROM tm_work WHERE comments IS NOT NULL AND comments<>'[]' ORDER BY id DESC LIMIT 60"):
+            h = next((x for x in json.loads(w["comments"] or "[]") if x.get("round") == 1), None)
+            if not h:
+                continue
+            m = h["bm"] if "bm" in h else sum(1 for x in h.get("items") or [] if x.get("must", True))
+            n, k = n + 1, k + (1 if m else 0)
+            if n >= self.B_TONE_N:
+                break
+        return n, k
+
+    def _b_tone(self):
+        lo, hi = self.B_TONE
+        n, k = self.b_rate()
+        base = (f"강도: 첫 원고 가운데 {int(lo * 100)}~{int(hi * 100)}%쯤에만 must 의견이 나오는 정도로 본다. 독자가 틀린 정보를 믿게 되거나 규정·글 종류 기준을 어기는 것만 must=true, "
+                "애매하거나 취향 문제면 must=false. 의견은 한 번만 받고 작성팀이 고쳐 쓴 뒤에는 다시 보지 않으니, must 는 한 번에 빠짐없이 적는다.")
+        if n < 5:
+            return base
+        r = k / n
+        if r > hi:
+            return base + f" 최근 첫 원고 {n}편 중 {k}편({round(r * 100)}%)에 must 의견을 냈다. 목표보다 많으니 이번엔 더 너그럽게 본다."
+        if r < lo:
+            return base + f" 최근 첫 원고 {n}편 중 {k}편({round(r * 100)}%)에 must 의견을 냈다. 목표보다 적으니 숫자·날짜·금액이 확인된 사실과 맞는지 더 꼼꼼히 본다."
+        return base
+
+    def once_v738(self):
+        """v7.38 바뀐 기준(검수 의견은 한 번만)으로, 결재에 올라가 있던 글을 한 번 다시 돌린다: 결재 문서를 닫고 고쳐 쓴 원고처럼(2차) 다시 확인 → 코드 확인만 하고 사장 차례로."""
+        if self.db.get_setting("team_once_v738"):
+            return 0
+        self.db.set_setting("team_once_v738", _iso())
+        n = 0
+        for w in self.db.q("SELECT w.* FROM tm_work w JOIN bl_posts p ON p.id=w.post_id WHERE w.stage='rejected' AND p.status='pending'"):
+            for d in self.db.q("SELECT id, body FROM tm_docs WHERE kind='reject' AND state='open'"):
+                if json.loads(d["body"] or "{}").get("post") == w["post_id"]:
+                    self.db.x("UPDATE tm_docs SET state='returned', decided=?, opinion=? WHERE id=?", (_iso(), "새 기준: 검수 의견은 한 번만, 그 뒤엔 사장 차례", d["id"]))
+            self._set(w, stage="review", round=2)
+            self.log("B", "note", "새 기준(검수 의견은 한 번만)으로 결재에서 꺼내 다시 확인함", post=w["post_id"])
+            n += 1
+        return n
 
     def unscope(self):
         """분야 탓으로 결재에 올라간 글을 다시 검수에 돌린다(한 번만)."""
@@ -1304,7 +1349,8 @@ class Team:
             extra = ("이 원고는 전자공시의 일정 공시를 정리한 글이다(투자 권유가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 주가 전망, 사라·팔라는 말, 목표 주가, "
                      "'저평가·수혜주·급등' 같은 말, 수익을 기대하게 하는 표현, 확인된 사실에 없는 숫자·날짜. 첫 구역 첫 줄에 '공시 내용을 정리한 것이고 권유가 아니다'라는 고지가 있어야 한다."
                      + ("\n\n" + extra if extra else ""))
-        data = self._llm("B", SYS_B, f"{w['round']}차 원고다. 네 가지를 본다: 회사 규정(rule), 글투(voice), 제목(title), 사실과 출처(facts).\n"
+        once = int(w["round"] or 1) >= 2         # v7.38: 검수팀 의견은 한 번만(1차 원고). 고쳐 쓴 원고는 코드 확인만 하고 사장 차례로
+        data = {"pass": True, "checks": {}, "comments": [], "summary": "검수팀 의견을 반영해 고쳐 썼습니다(검수 의견은 한 번만 받아요)."} if once else self._llm("B", SYS_B, f"{w['round']}차 원고다. 네 가지를 본다: 회사 규정(rule), 글투(voice), 제목(title), 사실과 출처(facts).\n"
                          "회사 규정:\n" + "\n".join(f"- {r}" for r in RULES[:2]) +
                          f"\n글투 기준(사장 글투):\n{self.blog.voice()[:1500] or '정해진 글투 없음. 쉬운 말, 짧은 문장.'}\n"
                          "제목 기준: 검색 결과에서 잘리지 않게 짧고, 무엇을 알려 주는지 분명하게.\n"
@@ -1314,6 +1360,7 @@ class Team:
                          "의견마다 must 를 정한다. must=true 는 이것만: 확인된 사실에 없거나 다른 숫자·날짜·금액·주소, 사실과 어긋나는 문장, 회사 규정 위반, 위 글 종류 기준 위반(가 본 척·권유 등). "
                          "그 밖의 것(제목 다듬기, 문장 순서, 소제목 표현, 반복 줄이기, 글투 다듬기)은 must=false 이고 원고를 되돌리는 이유가 아니다. "
                          "고지 문장의 위치, 요약 표기, 형광펜·목록 기호는 앱이 정하므로 의견을 내지 않는다. 의견은 must 부터, 모두 합쳐 6개 안쪽.\n"
+                         + self._b_tone() + "\n"
                          '답 형식: {"pass":true/false,"checks":{"rule":true/false,"voice":true/false,"title":true/false,"facts":true/false},'
                          '"comments":[{"where":"원고의 어느 부분(짧게 인용)","say":"무엇을 어떻게 고칠지","must":true/false}],"summary":"한 문장 결론","note":"앞으로 모든 글에 적용할 기준이 새로 생겼으면 한 문장, 없으면 빈 문자열"}',
                          f"{w['round']}차 원고 검수", post=p["id"])
@@ -1321,9 +1368,9 @@ class Team:
         com = [{"where": str(x.get("where") or "")[:120], "say": str(x.get("say") or "")[:300], "must": x.get("must") is not False}
                for x in (data.get("comments") or []) if isinstance(x, dict) and x.get("say")][:6]
         com = [x for x in com if not self.SCOPE_SAY.search(x["say"])]      # 분야 탓 반려는 버린다(v7.29)
-        flags = [f["msg"] for f in chk.get("flags", [])] if p["level"] != "pass" else []
+        flags = [f["msg"] for f in chk.get("flags", [])] if p["level"] != "pass" and not once else []      # v7.38: 고친 원고는 자동 점검 경고로 또 되돌리지 않는다(숫자 확인은 '준비 중'에서 사장이)
         nvw = (json.loads(p["naver"] or "null") or {}).get("warn") or []
-        if nvw:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
+        if nvw and not once:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
             flags.append(f"출처에서 확인되지 않은 숫자: {', '.join(str(x) for x in nvw[:8])}. 출처에 있는 값으로 고치거나 빼 주세요")
         if is_stock or is_explain:                 # 코드로도 한 번 더: 쓰지 않는 말, 고지 문장
             body = self._text(p)
@@ -1335,7 +1382,8 @@ class Team:
         # 통과 기준(v7.14, 사용자: "검수팀 죄다 보완·반려야, 너무 심해"): 막아야 할 것(must 의견·코드 확인)이 없으면 통과. 다듬을 거리(must=false)는 기록만 남긴다.
         must = [x for x in com if x["must"]]
         ok = not must and not flags and checks.get("rule", True)
-        hist = json.loads(w["comments"] or "[]") + [{"round": w["round"], "at": _iso(), "pass": ok, "summary": str(data.get("summary") or "")[:200], "items": com, "auto": flags}]
+        hist = json.loads(w["comments"] or "[]") + [{"round": w["round"], "at": _iso(), "pass": ok, "summary": str(data.get("summary") or "")[:200], "items": com, "auto": flags,
+                                                     **({"fixed": True} if once else {"bm": len(must)})}]
         self._set(w, checks=json.dumps(checks), comments=json.dumps(hist, ensure_ascii=False))
         note = str(data.get("note") or "").strip()
         if note and not self.db.one("SELECT id FROM tm_notes WHERE text=?", (note[:200],)):
@@ -1343,16 +1391,14 @@ class Team:
                 self.db.x("INSERT INTO tm_notes(team,text,src,at) VALUES(?,?,?,?)", ("B", note[:200], f"원고 #{p['id']} 검수", _iso()))
             except Exception:
                 pass
-        if ok and (is_stock or is_explain or not self.blog._auto_ok(p)):
-            # 검수는 통과했지만 기존 블로그의 자동 승인 조건(같은 주제 글, 채점 기준, 내 자료)에 걸린 글: 자동으로 내보내지 않고 사장이 본다
-            self._set(w, stage="rejected")
-            did = self.doc("reject", p["title"], "B", {"post": p["id"], "hold": 1, "why": ("검수는 통과했습니다. 실제 가게 이름이 나오는 비교 정리 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_cmp else
-                                                                                     "검수는 통과했습니다. 실제 회사 이름과 돈에 관한 내용이 나오는 증권 공시 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_stock else
-                                                                                     "검수는 통과했습니다. 투자와 맞닿은 경제 흐름 글이라 자동으로 내보내지 않고 사장 확인을 받습니다." if is_explain else
-                                                                                     "검수는 통과했지만 자동 발행 조건에 걸려 사장 확인이 필요합니다(같은 주제의 글이 있거나 채점 기준 아래)."), "items": [], "rounds": w["round"]})
-            self.log("B", "reject", "검수 통과, 자동 발행 조건에 걸려 결재에 올림", post=p["id"], doc=did)
-            self.blog.notify(f"사장 확인이 필요한 글: {p['title']}", "블로그 · 사장 확인", key=f"team:hold:{p['id']}", link=f"#blog/post?id={p['id']}")
-            return "rejected"
+        if ok and (once or is_stock or is_explain or not self.blog._auto_ok(p)):
+            # v7.38(사용자: "내 차례에는 삽화·검수까지 끝나서 내가 발행 버튼만 누르면 되는 글만"): 결재 문서 없이 사장 차례(블로그 '내 차례')로 둔다
+            self._set(w, stage="ready")
+            why = ("검수팀 의견을 반영해 고쳐 썼어요" if once else "실제 가게 이름이 나오는 비교 정리 글" if is_cmp else "증권 공시 글" if is_stock else
+                   "경제 흐름 글" if is_explain else "자동 발행 조건(같은 주제·채점 기준·내 자료)에 걸린 글")
+            self.log("B", "pass", f"{w['round']}차 원고 확인 끝 · 사장 차례({why})", post=p["id"])
+            self.blog.notify(f"내 차례: {p['title']} ({why})", "블로그 · 내 차례", key=f"team:ready:{p['id']}", link=f"#blog/post?id={p['id']}")
+            return "ready"
         if ok:
             try:
                 msg = self.blog.approve(p["id"])["msg"]
@@ -1381,7 +1427,7 @@ class Team:
     def pass_by_boss(self, wid):
         """검수팀 없이 사장이 직접 통과(검수팀 미연결일 때의 길). 기존 블로그의 승인과 같다."""
         w = self.db.one("SELECT * FROM tm_work WHERE id=?", (int(wid),))
-        if not w or not w["post_id"] or w["stage"] not in ("review", "rejected"):
+        if not w or not w["post_id"] or w["stage"] not in ("review", "rejected", "ready"):
             raise ValueError("지금 통과시킬 수 있는 원고가 아니에요")
         msg = self.blog.approve(w["post_id"])["msg"]
         self._set(w, stage="passed")
@@ -1944,6 +1990,7 @@ class Team:
         if c["review"]:
             self.adopt()
             self.unscope()
+            self.once_v738()
         if c["research"] and self._today_works() < self._quota() and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
             if self._busy.acquire(blocking=False):  # 사장의 '지금 실행'이 고르는 중이면 이번 순환은 건너뛴다
                 try:
@@ -1998,10 +2045,10 @@ class Team:
         c, now = self.cfg(), _now()
         day, W = now.strftime("%Y-%m-%d"), self._when
         rows = self.db.q("SELECT * FROM tm_work WHERE created LIKE ? AND NOT (stage='dropped' AND ask_id IS NULL AND post_id IS NULL)", (day + "%",))
-        act = self.db.q("SELECT * FROM tm_work WHERE stage IN ('draft','rewrite','review','rejected','passed') ORDER BY id")
+        act = self.db.q("SELECT * FROM tm_work WHERE stage IN ('draft','rewrite','review','rejected','ready','passed') ORDER BY id")
         quota, given = self._quota(), len(rows)
         today = {"daily": int(c["daily"]), "extra": self._extra(), "quota": quota, "given": given, "left": max(0, quota - given),
-                 "doing": sum(1 for w in act if w["stage"] in ("draft", "rewrite", "review")), "boss": sum(1 for w in act if w["stage"] == "rejected"),
+                 "doing": sum(1 for w in act if w["stage"] in ("draft", "rewrite", "review")), "boss": sum(1 for w in act if w["stage"] in ("rejected", "ready")),
                  "queue": sum(1 for w in act if w["stage"] == "passed"),
                  "pub": self.db.one("SELECT COUNT(*) AS n FROM tm_events WHERE day=? AND kind='publish'", (day,))["n"],
                  "dropped": sum(1 for w in rows if w["stage"] == "dropped"), "can_more": bool(c["open"]) and self._extra() < self.EXTRA_MAX}
@@ -2041,6 +2088,8 @@ class Team:
                     r.update(next=f"검수팀을 부를 수 없어 기다립니다: {b_why}", at="멈춤", tone="bad")
                 else:
                     r.update(next=f"검수팀이 {w['round']}차 원고를 봅니다", at="1~3분 안", tone="on")
+            elif w["stage"] == "ready":
+                r.update(who="S", next="사장 차례: 블로그 '내 차례'에서 읽고 승인하면 바로 발행", at="내 차례", tone="boss")
             elif w["stage"] == "rejected":
                 r.update(who="S", next="사장 결재를 기다립니다(결재에서 다시 쓰게 하기·버리기·발행)", at="결재 대기", tone="boss")
             else:                                   # passed: 발행 대기열

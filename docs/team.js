@@ -89,7 +89,7 @@
   }
 
   // ---------- 원고 ----------
-  const stageCls = (s) => ({ draft: "k-A", rewrite: "k-A", review: "k-B", passed: "lime", published: "", rejected: "bad", dropped: "" })[s] || "";
+  const stageCls = (s) => ({ draft: "k-A", rewrite: "k-A", review: "k-B", passed: "lime", ready: "lime", published: "", rejected: "bad", dropped: "" })[s] || "";
   function drafts(v) {
     const c = v.count;
     return head("원고", "글 한 편이 누구 손을 거쳐 나가는지 봅니다.",

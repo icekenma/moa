@@ -110,15 +110,9 @@ def test_review_rewrite_then_reject_goes_to_approval(env):
     t.track()
     w = rt.db.one("SELECT * FROM tm_work")
     assert w["stage"] == "review" and w["round"] == 2
-    assert t.review(w) == "rejected"
-    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,))["status"] == "pending"      # 반려한 글은 나가지 않는다
-    d = rt.db.one("SELECT * FROM tm_docs")
-    assert d["kind"] == "reject" and d["no"].startswith("보고 제")
-    with pytest.raises(ValueError):
-        t.decide(d["id"], "publish")                # 검수팀이 반려한 글은 결재에서도 그대로 내보낼 수 없다
-    t.decide(d["id"], "discard", "다음에")
-    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,))["status"] == "rejected"
-    assert rt.db.one("SELECT stage FROM tm_work")["stage"] == "dropped"
+    assert t.review(w) == "ready"                  # v7.38: 검수 의견은 한 번만 — 고친 원고는 검수팀을 다시 부르지 않고 사장 차례로
+    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (pid,))["status"] == "pending"      # 저절로 나가지 않는다(사장이 승인)
+    assert not rt.db.one("SELECT * FROM tm_docs")
 
 
 def test_same_topic_is_not_written_twice(env):
@@ -596,18 +590,18 @@ def test_food_compare_route(env):
     os.makedirs(os.path.join(rt.blog.ego.dir, "img"), exist_ok=True)
     open(os.path.join(rt.blog.ego.dir, "img", f"p{post['id']}-art1.jpg"), "wb").write(b"x")
     assert t.art_todo()["art"] == [] and rt.blog.art_state(post) is None                                  # 그림이 들어오면 표시도 사라진다
-    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rejected"
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "ready"              # v7.38: 결재가 아니라 사장 차례(내 차례)
     assert "비교 정리' 글이다" in asked[0] and "가 본 것처럼" in asked[0]
     f0 = json.loads(post["research"])["facts"][0]                                                         # v7.01: 검수팀이 근거 자료(사실 목록)를 실제로 받는다(예전에는 빈 줄만 갔다)
     assert f0["claim"] in asked[0] and f0["source_url"] in asked[0] and "- 없음" not in asked[0]
     assert t._fact_lines({"facts": [{"id": "F1", "claim": "입장료는 3,000원이다", "value": "3,000원", "source_name": "시청", "source_url": "https://x.go.kr/a", "value_found": False}]}) == \
         "- F1 입장료는 3,000원이다 (값: 3,000원) - 출처: 시청 https://x.go.kr/a [출처 페이지에서 이 값을 찾지 못함]"
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"          # 자동으로 나가지 않았다
-    doc = rt.db.one("SELECT * FROM tm_docs WHERE kind='reject' ORDER BY id DESC")
-    body = json.loads(doc["body"])
-    assert body["hold"] and "실제 가게 이름" in body["why"] and doc["state"] == "open"
-    t.decide(doc["id"], "publish", "확인했습니다")
-    assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] in ("approved", "published", "publishing", "failed")
+    assert not rt.db.one("SELECT * FROM tm_docs WHERE kind='reject' AND state='open'")
+    assert rt.blog.rv(post["id"])["stage"] == "ready" and not rt.blog.rv(post["id"])["busy"]
+    rt.blog.approve(post["id"])
+    t.track()
+    assert rt.db.one("SELECT stage FROM tm_work WHERE id=?", (w["id"],))["stage"] in ("passed", "published")
 
 
 def test_food_free_pick_ignores_gather(env):
@@ -993,10 +987,9 @@ def test_stock_schedule_route(env):
     c["sections"][0]["paragraphs"][0] = t.STOCK_NOTE + " 1주당 361원입니다."
     rt.db.x("UPDATE bl_posts SET content=? WHERE id=?", (json.dumps(c, ensure_ascii=False), post["id"]))
     assert not t.STOCK_BAN.search(t.STOCK_NOTE)
-    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "rejected"
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE id=?", (w["id"],))) == "ready"
     assert rt.db.one("SELECT status FROM bl_posts WHERE id=?", (post["id"],))["status"] == "pending"
-    body = json.loads(rt.db.one("SELECT * FROM tm_docs WHERE kind='reject' ORDER BY id DESC")["body"])
-    assert body["hold"] and "증권 공시 글" in body["why"]
+    assert rt.blog.rv(post["id"])["stage"] == "ready"
     v = t.view("admin")
     assert v["dart"] and v["parts"] == ["stock"] and set(v["topics"]) == {"news", "food", "both", "stock", "food_stock", "all"}
     # 원문을 못 받은 공시는 글감으로 만들지 않는다(숫자를 확인할 길이 없다)
@@ -1718,3 +1711,62 @@ def test_naver_search_moved_to_api_hub():
     N.call("trend", "new", "s", body={"a": 1}, http=http)
     assert seen[0][0].endswith("/search-trend/v1/search") and seen[0][1]["Content-Type"] == "application/json"
     assert not N.call("news", "bad", "s", http=http).ok          # 둘 다 안 되면 마지막 응답(401)
+
+
+def test_review_once_then_my_turn(env):
+    """v7.38(사용자: "검수 의견은 최대 1회만 받아서 자동으로 다시 쓰게, 의견이 나올 확률은 40~60%, 내 차례에는 삽화·검수까지 끝나 발행 버튼만 누르면 되는 글만"):
+    1차 원고에 must 의견이 있으면 자동으로 한 번 고쳐 쓰고, 고친 원고는 검수팀을 다시 부르지 않고 사장 차례(ready)로. 결재 문서는 만들지 않는다.
+    준비가 덜 된 글(검수 중·삽화/한장요약 기다림·숫자 확인)은 '내 차례' 수에 세지 않는다. 검수 강도는 최근 must 비율로 조절한다."""
+    rt, _ = env
+    t = ready(rt)
+    t.helpers_set(research=False, review=True)
+    b = rt.blog
+    b.request_articles([c["id"] for c in rt.db.q("SELECT id FROM bl_issues WHERE status='accepted' ORDER BY score DESC LIMIT 1")])
+    a = next(x for x in b.asks() if x["kind"] == "article")
+    pid = b.answer(a["id"], article_answer(a["ref"], "제목 신청 방법과 대상 총정리"))["post"]
+    old = "2020-01-01T00:00:00"
+    rt.db.x("UPDATE bl_posts SET created=? WHERE id=?", (old, pid))
+    rt.db.set_setting("team_adopt_since", old)
+    for x in [x for x in b.asks() if x["kind"] in ("rewrite", "naver")]:
+        b.cancel(x["id"])
+    t.adopt()
+    w = rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid,))
+    seen = []
+    t.call["B"] = fake({"pass": False, "checks": {"rule": True, "voice": True, "title": True, "facts": False},
+                        "comments": [{"where": "지급일", "say": "출처에 없는 날짜", "must": True}], "summary": "날짜 확인", "note": ""}, seen)
+    assert "prep" in b.view()["posts"]["pending"][0]
+    assert t.review(w) == "rewrite" and len(seen) == 1
+    assert "40~60%" in seen[0] and "한 번만" in seen[0]
+    assert b.prep_why(b.post_row(pid)) == ["다시 쓰는 중"] and b.brief()["pending"] == 0
+    # 작성팀이 고쳐 씀 → 2차 원고: 검수팀을 다시 부르지 않고 사장 차례
+    w = rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid,))
+    t._set(w, stage="review", round=2)
+    for x in rt.db.q("SELECT id FROM bl_asks WHERE status='open' AND ref=?", (pid,)):
+        b.cancel(x["id"])
+    assert t.review(rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid,))) == "ready" and len(seen) == 1
+    rv = b.rv(pid)
+    assert rv["stage"] == "ready" and not rv["busy"] and rv["fixed"]
+    assert not rt.db.one("SELECT id FROM tm_docs WHERE kind='reject' AND state='open'")
+    nv = json.loads(b.post_row(pid)["naver"] or "null") or {"title": "x", "sections": []}
+    if b._sheet_open(b.post_row(pid), nv):                       # 한장요약이 남아 있으면 갓 올라온 글은 '준비 중'
+        rt.db.x("UPDATE bl_posts SET created=? WHERE id=?", (time.strftime("%Y-%m-%dT%H:%M:%S"), pid))
+        assert "한장요약 기다림" in b.prep_why(b.post_row(pid))
+        rt.db.x("UPDATE bl_posts SET created=? WHERE id=?", (old, pid))
+    assert b.prep_why(b.post_row(pid)) == [] and b.brief()["pending"] == 1
+    nv["warn"] = ["3600"]
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    assert b.prep_why(b.post_row(pid)) == ["숫자 확인 필요"] and b.brief()["pending"] == 0
+    # 강도: 최근 첫 원고 must 비율이 60%를 넘으면 너그럽게, 40% 밑이면 꼼꼼히
+    t.b_rate = lambda: (10, 9)
+    assert "너그럽게" in t._b_tone() and "40~60%" in t._b_tone()
+    t.b_rate = lambda: (10, 2)
+    assert "꼼꼼히" in t._b_tone()
+    t.b_rate = lambda: (10, 5)
+    assert "너그럽게" not in t._b_tone() and "꼼꼼히" not in t._b_tone()
+    # 예전 기준으로 결재에 올라간 글은 한 번 꺼내 2차로 다시 확인
+    w = rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid,))
+    t._set(w, stage="rejected", round=3)
+    did = t.doc("reject", "x", "B", {"post": pid, "why": "y", "items": [], "rounds": 3})
+    assert t.once_v738() == 1 and t.once_v738() == 0
+    assert rt.db.one("SELECT state FROM tm_docs WHERE id=?", (did,))["state"] == "returned"
+    assert rt.db.one("SELECT stage, round FROM tm_work WHERE post_id=?", (pid,))["round"] == 2

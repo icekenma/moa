@@ -1466,6 +1466,44 @@ class Blog:
         self._naver_run(r["id"])
         return True
 
+    PREP_MAX_H = 6            # v7.38: 한장요약은 글이 올라온 뒤 이만큼까지만 '준비 중'으로 기다린다(작성 작업이 멈춰도 내 차례가 막히지 않게)
+
+    def _sheet_open(self, p, nv):
+        """fish.audio 한장요약을 아직 기다리는가(그릴 내용이 있고, 그림·포기·끄기가 없음)."""
+        data, key = self._sheet_job(p, nv)
+        st = self._sheet_ai().get(str(p["id"])) or {}
+        return bool(data) and not st.get("off") and not (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY))
+
+    def prep_why(self, p):
+        """'내 차례'에 아직 못 올리는 이유들(v7.38, 사용자: "내 차례에는 fish.audio 삽화까지 다 들어가고 검수까지 끝나서, 내가 발행 버튼을 누르면 바로 발행되는 글만").
+        빈 목록이면 준비 끝. 보여 주기만 한다 — 사람이 글 화면에서 직접 승인하는 것은 막지 않는다."""
+        p, out = dict(p), []
+        try:
+            rv = self.rv(p["id"]) or {}
+            if rv.get("busy"):
+                out.append("다시 쓰는 중" if rv.get("stage") == "rewrite" else "검수 중")
+            elif rv.get("stage") == "rejected":
+                out.append("검수 결재 대기")
+            if not out and rv.get("stage") != "rewrite" and self.db.one("SELECT 1 AS x FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],)):
+                out.append("보강 중")
+            a = self.art_state(p)
+            if a and a.get("state") in ("wait", "must"):
+                out.append("대표 삽화 기다림")
+            nv = json.loads(p.get("naver") or "null") or {}
+            if nv and not nv.get("posted"):
+                if self._sheet_open(p, nv) and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.PREP_MAX_H * 3600:
+                    out.append("한장요약 기다림")
+                if nv.get("warn"):
+                    out.append("숫자 확인 필요")
+                if self._is_cmp(p) and self.place_missing(p):
+                    out.append("지도에 없는 가게")
+                om = self.own.meta(p["issue_id"]) or {}
+                if om.get("photos") and not nv.get("own_ok"):
+                    out.append("내 사진 확인 필요")
+        except Exception:      # noqa: BLE001
+            pass
+        return out
+
     SHEET_WAIT_MIN = 150      # v7.36: 승인 뒤 fish.audio 한장요약을 이만큼까지 기다렸다가 네이버에 올린다(작성 작업이 한 시간에 한 장씩 그림)
 
     def _sheet_waiting(self, p, nv):
@@ -1473,9 +1511,7 @@ class Blog:
         try:
             if (_now() - datetime.fromisoformat(str(nv.get("want")))).total_seconds() >= self.SHEET_WAIT_MIN * 60:
                 return False
-            data, key = self._sheet_job(p, nv)
-            st = self._sheet_ai().get(str(p["id"])) or {}
-            return bool(data) and not st.get("off") and not (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY))
+            return self._sheet_open(p, nv)
         except Exception:      # noqa: BLE001
             return False
 
@@ -2856,8 +2892,9 @@ class Blog:
     # ---------- 화면 ----------
     def brief(self):
         open_n = len(self.asks())                 # 블로그(팀)이 맡긴 글 요청은 세지 않는다
-        busy = [bool((self.rv(r["id"]) or {}).get("busy")) for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending'")]
-        pend = busy.count(False)                    # 검수팀이 보는 중인 글은 내 차례가 아니다
+        rows = self.db.q("SELECT * FROM bl_posts WHERE status='pending'")
+        busy = [bool((self.rv(r["id"]) or {}).get("busy")) for r in rows]
+        pend = sum(1 for r in rows if not self.prep_why(r))    # 내 차례 = 준비가 다 된 글만(v7.38)
         return {"asks": open_n, "pending": pend, "reviewing": busy.count(True), "today": self.published_today(), "cap": int(self.cfg()["publish_cap"]),
                 "target": self.cfg()["target"], "solo": self.solo_on()}
 
@@ -2935,6 +2972,8 @@ class Blog:
                                  ("done", "'published'", "published DESC"), ("closed", "'rejected','expired','failed'", "updated DESC"))}
         for p in posts["pending"]:                  # v7.19: 팀 글도 여기서 본다. 검수팀이 보는 중(busy)인 글은 화면이 '검수 중'으로 따로 두고 승인 단추를 감춘다(v6.85 사고)
             p["rv"] = self.rv(p["id"])
+            row = self.db.one("SELECT * FROM bl_posts WHERE id=?", (p["id"],))
+            p["prep"] = self.prep_why(row) if row else []      # v7.38: 비어 있지 않으면 '준비 중'(내 차례 아님)
         eta, exp_h = self.etas(), int(c["expire_h"])
         for k in ("queue", "done"):
             for p in posts[k]:

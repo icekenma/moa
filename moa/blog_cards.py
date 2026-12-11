@@ -254,7 +254,9 @@ def key3(path, title, items):
     pad = 26
     cells = []
     for it in items:
-        tl = p.wrap(it["title"], fh, cw - pad * 2 - 62, 2)
+        tf = next((f for f in (fh, p.font(33), p.font(30)) if p.tw(_plain(it["title"]), f) <= cw - pad * 2 - 62), None)      # 한 줄에 들어가는 가장 큰 글자(한 글자만 다음 줄로 넘어가지 않게)
+        tl = [_plain(it["title"])] if tf else p.wrap(it["title"], p.font(32), cw - pad * 2 - 62, 2)
+        tf = tf or p.font(32)
         pts = []
         for x in (it.get("points") or [])[:3]:
             if not _plain(x):
@@ -264,14 +266,14 @@ def key3(path, title, items):
                 pts.append((p.wrap(lab, fp, cw - pad * 2 - p.tw(val, fv) - 18, 2), val))
             else:
                 pts.append((p.wrap(_plain(x), fp, cw - pad * 2 - 30, 3), ""))
-        cells.append((tl, pts))
-    HC = max(96 + (len(tl) - 1) * 44 for tl, _ in cells)                # 머리 높이
+        cells.append((tl, pts, tf))
+    HC = max(96 + (len(tl) - 1) * 44 for tl, _, _ in cells)             # 머리 높이
     row = lambda pt: max(74, len(pt[0]) * 38 + 30)                       # noqa: E731
-    ph = max(300, HC + 14 + max(sum(row(pt) for pt in pts) for _, pts in cells) + 18)
+    ph = max(300, HC + 14 + max(sum(row(pt) for pt in pts) for _, pts, _ in cells) + 18)
     h = K.TH + ph + K.FOOT + 8
     p.open(W, h)
     top = p.title(_plain(title)[:20])
-    for i, (tl, pts) in enumerate(cells):
+    for i, (tl, pts, tf) in enumerate(cells):
         x = K.M + i * (cw + gap)
         b = [x, top, x + cw, top + ph]
         K.panel(p, b)
@@ -279,7 +281,7 @@ def key3(path, title, items):
         K.badge(p, x + pad + 26, top + HC / 2, 25, i + 1, ring=st["sheet"] if st["cap"] == "fill" else None)
         ty = top + HC / 2 - (len(tl) - 1) * 22
         for ln in tl:
-            p.text(x + pad + 66, ty, ln, fh, fg, "lm")
+            p.text(x + pad + 66, ty, ln, tf, fg, "lm")
             ty += 44
         y = top + HC + 14
         for j, (lab, val) in enumerate(pts):

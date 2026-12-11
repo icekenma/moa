@@ -1429,3 +1429,55 @@ def test_categories_improve_themselves_from_views(env):
     assert b._sub_name(b.post_row(pid)) != name and name in L.cats()["off"]
     assert name not in {x["name"] for x in L.review()["applied"]["cats"]["topics"]}
     assert BL.TOPIC_MIN >= 4 and BL.TOPIC_MAX <= 8 and "delete" not in "".join(n for n in dir(L) if "topic" in n or "cat" in n)
+
+
+def test_trend_story_type_stats_charts_and_daily_cap(env, tmp_path):
+    """통계로 읽는 요즘 이야기(v7.57, 사용자: 남의 '요즘 2030 신혼부부가 월세 사는 이유' 글 → "이 정도 블로그 글 작성 가능해?" → "응"):
+    선별에 '요즘 이야기'가 생기고 하루 한 편만 채택한다. 요청문에 틀이 붙고(조사 2개 이상·지어낸 처지 금지·집단 단정 금지·남의 화면 금지),
+    조사 숫자는 근거 자료에 그대로 있을 때만 그래프 자료로 받는다. 사람이 승인해야 나가고, 분량 바닥은 따로 본다."""
+    import json as J
+    from moa import blog as B
+    from moa import blog_cards as BC
+    from moa import blog_prompts as PR
+    from moa import blog_render as R
+    from moa import team as T
+    rt, _ = env
+    b = rt.blog
+    assert "요즘 이야기" in PR.TRIAGE and PR.TREND_ANGLE in T.ANGLES and B.TREND_DAY == 1
+    blk = PR.trend_block()
+    for w in ("조사 기관", "2개 이상", "지어내지 않는다", "뭉뚱그리지", "익명 커뮤니티", "stats", "1,300~2,000자", "화면을 옮겨"):
+        assert w in blk, w
+    assert "사실 목록의 조사만" in PR.trend_block(again=True)
+    now = B._now().strftime("%Y-%m-%dT%H:%M:%S")
+    mk = lambda t, k, st="new": rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched) VALUES(?,?,?,?,?,?)", ("뉴스", t, "https://example.com/" + k, k, st, now))
+    i1, i2 = mk("신혼부부 주거 인식 조사", "t1"), mk("청년 저축 인식 조사", "t2")
+    aid = rt.db.x("INSERT INTO bl_asks(kind,prompt,meta,status,created) VALUES('triage','p',?,'open',?)", (J.dumps({"ids": [i1, i2]}), now))
+    item = lambda i, kw: {"id": i, "decision": "accept", "risk": "low", "demand": 5, "commercial": 5, "urgency": 4, "evergreen": 4, "reach": 5,
+                          "category": "finance", "angle_type": "요즘 이야기", "keyword": kw, "title": kw + " 이유", "reason": "조사 숫자가 있다"}
+    b.save_cfg({"focus": []})
+    b._answer_triage(rt.db.one("SELECT * FROM bl_asks WHERE id=?", (aid,)), {"items": [item(i1, "신혼부부 월세"), item(i2, "청년 저축")]})
+    got = {r["id"]: r for r in rt.db.q("SELECT id, status, reason FROM bl_issues WHERE id IN (?,?)", (i1, i2))}
+    assert sorted(r["status"] for r in got.values()) == ["accepted", "rejected"]
+    assert "하루 한 편" in [r for r in got.values() if r["status"] == "rejected"][0]["reason"]
+    iid = [k for k, r in got.items() if r["status"] == "accepted"][0]
+    pr = rt.db.one("SELECT prompt FROM bl_asks WHERE id=?", (b.request_articles([iid])["asks"][0],))["prompt"]
+    assert "■ 통계로 읽는 요즘 이야기" in pr
+    res = {"facts": [{"claim": "원하는 집을 구하기 어려우면 월세로 시작하겠다는 응답", "value": "36.1%"}, {"claim": "전세를 고르겠다는 응답", "value": "34.4%"},
+                     {"claim": "결혼을 미루겠다는 응답", "value": "9%"}]}
+    n = {"title": "요즘 신혼부부가 월세로 시작하는 이유", "sections": [{"heading": "a", "lines": ["b"]}],
+         "stats": [{"title": "원하는 집을 구하기 어렵다면", "unit": "%", "source": "가나 조사 · 2026년 11월", "rows": [["월세로 시작", 36.1], ["전세 선택", 34.4], ["결혼 미루기", 9]]},
+                   {"title": "지어낸 숫자", "unit": "%", "source": "없음", "rows": [["가", 36.1], ["나", 77.7]]}]}
+    nv = b._naver_from(n, {"title": "다른 제목"}, res)
+    assert len(nv["stats"]) == 1 and nv["stats"][0]["rows"][2] == ["결혼 미루기", 9.0]      # 근거에 없는 숫자(77.7)가 낀 그래프는 버린다
+    st = nv["stats"][0]
+    f = BC.hbars(str(tmp_path / "s.png"), st["title"], st["rows"], st["unit"], st["source"])
+    assert f and os.path.isfile(f) and BC.hbars(str(tmp_path / "x.png"), "하나뿐", [["가", 1]]) is None
+    secs = [{"heading": f"질문 {i} | 답", "lines": ["줄 하나입니다.", "줄 둘입니다."]} for i in range(4)]
+    blocks = R.naver_blocks({"title": "t", "intro": ["첫 줄"], "sections": secs, "faq": [], "tags": []}, "https://example.com", extra={"stats": ["/tmp/a.png", "/tmp/b.png"]})
+    imgs = [x["img"] for x in blocks if isinstance(x, dict) and x.get("img")]
+    assert imgs.index("/tmp/a.png") < imgs.index("/tmp/b.png")
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (iid, "요즘 신혼부부가 월세로 시작하는 이유", "pending", "pass", "{}", "{}", now, now))
+    assert b._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))) is False       # 해석이 섞이는 글은 사람이 승인한다
+    src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "team.py"), encoding="utf-8").read()
+    assert "PR.trend_block()" in src and "설문·통계를 읽어 주는 짧은 글" in src

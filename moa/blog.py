@@ -46,7 +46,8 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 TRENDS = ("https://trends.google.com/trending/rss?geo=KR", "https://trends.google.co.kr/trending/rss?geo=KR")
 NEWS = (("구글뉴스 주요", "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko"),
         ("구글뉴스 경제", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"))
-NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간")
+NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간", "설문조사 결과")      # 설문조사 결과(v7.57): '요즘 이야기' 글감
+TREND_DAY = 1                     # 통계로 읽는 요즘 이야기는 하루 이만큼만 채택
 HT = "{https://trends.google.com/trending/rss}"
 # "강남구, …"처럼 자치구가 주어인 제목(v7.50). 낱말이 겹치지 않게 이름을 적어 둔다(친구·연구·한국군 같은 말을 잡지 않게). 시·도·군은 남긴다
 _GU = ("강남 강동 강북 강서 관악 광진 구로 금천 노원 도봉 동대문 동작 마포 서대문 서초 성동 성북 송파 양천 영등포 용산 은평 종로 중랑 "
@@ -739,6 +740,14 @@ class Blog:
                                       "headlines": [x.get("title", "") for x in json.loads(r["related"] or "[]")[:3]]}, ensure_ascii=False) for r in rows)
         return self._ask("triage", PR.TRIAGE.format(today=_now().strftime("%Y-%m-%d"), items=lines, perf=self.perf_block(), focus=self.triage_rules()), meta={"ids": [r["id"] for r in rows]})
 
+    def trend_left(self):
+        """통계로 읽는 요즘 이야기(v7.57)를 오늘 더 채택해도 되는 수: 하루 TREND_DAY편에서 오늘 이미 쓴 글과 아직 안 쓴 채택 글감을 뺀다."""
+        day = _now().strftime("%Y-%m-%d")
+        n = (self.db.one("SELECT COUNT(*) AS n FROM bl_issues WHERE angle=? AND status IN ('accepted','drafting') AND fetched >= ?",      # 이틀 넘게 안 쓴 글감은 세지 않는다(막힌 채 남지 않게)
+                         (PR.TREND_ANGLE, _iso(_now() - timedelta(days=2))))["n"]
+             + self.db.one("SELECT COUNT(*) AS n FROM bl_posts p JOIN bl_issues i ON i.id = p.issue_id WHERE i.angle=? AND substr(p.created,1,10)=?", (PR.TREND_ANGLE, day))["n"])
+        return max(0, TREND_DAY - n)
+
     def triage_rules(self):
         """선별 요청문에 넣을 앱의 채택 조건(v6.99). 2026-12-10 실제: 다루는 주제(focus)와 점수 문턱이 요청문에 없어서
         답이 accept 한 두 건(소비·여행 갈래, 63점)을 앱이 모두 버려 채택 0건이 됐다. 답하는 쪽이 같은 기준으로 고르게 미리 알린다."""
@@ -863,6 +872,8 @@ class Blog:
                 p += PR.own_block(om["kind"], om["material"], len(om["photos"]))
             elif iss["angle"] == PR.EXPLAIN_ANGLE:      # 경제 흐름 뉴스: 쉽게 풀어 주는 글 틀(v7.25)
                 p += PR.explain_block()
+            elif iss["angle"] == PR.TREND_ANGLE:        # 통계로 읽는 요즘 이야기(v7.57)
+                p += PR.trend_block()
             p += self.lab.topic_block(iss)              # 개선 현황에서 올린 글감(유입 검색어·새 기준으로 다시 쓰기, v7.48)
             self.db.x("UPDATE bl_issues SET status='drafting' WHERE id=?", (iss["id"],))
             made.append(self._ask("article", p, iss["id"]))
@@ -966,8 +977,12 @@ class Blog:
             narrow = str(x.get("reach", "")).strip() == "1"            # 몇백 명·한 지역만 해당되는 이슈는 버린다
             off = bool(focus) and x.get("category") not in focus          # 다루는 주제 밖(v6.43): 점수가 높아도 채택하지 않고, 기준 낮춤으로도 올리지 않는다
             ok = sc >= mins and x.get("keyword") and x.get("title") and not narrow and not off
+            many = False
+            if ok and x.get("angle_type") == PR.TREND_ANGLE:       # 통계로 읽는 요즘 이야기는 하루 TREND_DAY편(v7.57: 정보 글과 조회수를 견줘 보며 늘릴지 정한다)
+                many = self.trend_left() <= 0
+                ok = ok and not many
             self.db.x("UPDATE bl_issues SET status=?, reason=?, category=?, angle=?, keyword=?, title_s=?, score=?, triage=? WHERE id=?",
-                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else (f"주제 밖({FOCUS_CATS.get(x.get('category'), x.get('category') or '갈래 없음')})" if off else "해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{mins})"), x.get("category"),
+                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else ("요즘 이야기는 하루 한 편이에요" if many else f"주제 밖({FOCUS_CATS.get(x.get('category'), x.get('category') or '갈래 없음')})" if off else "해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{mins})"), x.get("category"),
                        x.get("angle_type"), x.get("keyword"), x.get("title"), sc, tj, r["id"]))
             acc += 1 if ok else 0
         return f"선별 {len(rows) - miss}건, 채택 {acc}건" + (f" (답에 빠진 {miss}건은 다음 선별에)" if miss else ""), {}
@@ -1053,7 +1068,10 @@ class Blog:
                 nv = self._naver_from(data["naver"], c, res, same=one)
                 self.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
                 nvmsg = " · 네이버판도 받음" + (f"(확인할 숫자 {', '.join(nv['warn'])})" if nv["warn"] else "")
-                if nv.get("chars", 9999) < 2200:          # 글이 얕으면 한 번 더 쓰게 한다(보강 요청은 글마다 하나로 모은다)
+                if iss["angle"] == PR.TREND_ANGLE:        # 통계로 읽는 요즘 이야기(v7.57): 짧은 글이라 바닥이 다르다
+                    if nv.get("chars", 9999) < PR.TREND_MIN:
+                        short = f"글이 {nv['chars']}자입니다. 구역 글자 수를 1,300자 이상으로 늘려 주세요(구역 4~5개, 사실 목록 범위 안에서 조사가 말하는 것·풀이·다른 면을 더해서)."
+                elif nv.get("chars", 9999) < 2200:          # 글이 얕으면 한 번 더 쓰게 한다(보강 요청은 글마다 하나로 모은다)
                     short = f"글이 {nv['chars']}자입니다. 2,500자 이상으로 늘려 주세요(구역 6개 이상, 구역마다 줄 7개 이상. 사실 목록 범위 안에서 계산 예시·대상 확인·순서·예외를 더해서)"
             except ValueError as e:
                 nvmsg = f" · 네이버판은 못 씀({e})"
@@ -1132,7 +1150,10 @@ class Blog:
         prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()) + self.lab.learn_block(), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]),
                                  original=json.dumps(cur, ensure_ascii=False))
         tips = [x for x in [feedback.strip(), *[f["msg"] for f in chk.get("flags", [])]] if x]
-        if nv and nv.get("chars"):                    # v7.50: 고쳐 쓰다 글이 짧아져 기준 아래로 내려간 일이 잦았다(2,131자·2,191자) → 지금 분량과 지킬 분량을 알려 준다
+        trend = bool(p["issue_id"]) and (self.db.one("SELECT angle FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("angle") == PR.TREND_ANGLE
+        if nv and nv.get("chars") and trend:
+            tips.append(f"지금 글은 구역(sections) 글자 수가 공백 빼고 {int(nv['chars']):,}자입니다. 고친 뒤에도 1,300~2,000자를 지킵니다.")
+        elif nv and nv.get("chars"):                  # v7.50: 고쳐 쓰다 글이 짧아져 기준 아래로 내려간 일이 잦았다(2,131자·2,191자) → 지금 분량과 지킬 분량을 알려 준다
             n0 = int(nv["chars"])
             tips.append(f"지금 글은 구역(sections) 글자 수가 공백 빼고 {n0:,}자입니다. 고친 뒤에도 2,500자 이상이어야 합니다(내용을 뺐으면 그만큼 사실 목록 범위 안에서 계산 예시·예외·순서로 채웁니다)."
                         if n0 >= 2200 else f"지금 글은 구역(sections) 글자 수가 공백 빼고 {n0:,}자로 모자랍니다. 2,500자 이상으로 채웁니다.")
@@ -1146,6 +1167,8 @@ class Blog:
             iss = self.db.one("SELECT angle, link FROM bl_issues WHERE id=?", (p["issue_id"],)) if p["issue_id"] else None
             if iss and (iss["angle"] == PR.EXPLAIN_ANGLE or str(iss["link"] or "").startswith("team:stock:")):
                 prompt += PR.explain_block(stock=str(iss["link"] or "").startswith("team:stock:"), again=True)
+            elif iss and iss["angle"] == PR.TREND_ANGLE:
+                prompt += PR.trend_block(again=True)
         return {"ask": self._ask("naver", prompt, p["id"])}
 
     def _naver_from(self, n, c, res, same=False):
@@ -1177,7 +1200,26 @@ class Blog:
         extra = " ".join([optext, str(n.get("ask") or ""),
                           *(f"{x['title']} {' '.join(x['points'])}" for x in key3), *([fl["title"], fl["sub"], *(f"{x['title']} {x['desc']}" for x in fl["steps"])] if fl else []), *(" ".join(r) for r in (cmp_ or {}).get("rows", [])), str(n.get("one_line") or "")])
         full += " " + extra                       # 카드에 들어가는 숫자도 근거 검사를 받는다
-        return {"title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
+        stats = []                                # 조사 숫자 그래프 자료(v7.57): 값이 근거 자료에 그대로 있는 것만 받는다(없는 숫자가 하나라도 있으면 그 그래프는 버린다)
+        ftext = " ".join(f"{f.get('claim', '')} {f.get('value', '')}" for f in (res.get("facts") or []))
+        for st in _list(n.get("stats"), 2):
+            if not isinstance(st, dict):
+                continue
+            rows = []
+            for r in _list(st.get("rows"), 6):
+                try:
+                    lab, val = str(r[0]).strip()[:22], float(r[1])
+                except (TypeError, ValueError, IndexError, KeyError):
+                    continue
+                txt = (f"{val:.2f}".rstrip("0").rstrip(".") if val != int(val) else str(int(val)))
+                if lab and re.search(r"(?<![\d.])" + re.escape(txt) + r"(?![\d])", ftext):
+                    rows.append([lab, val])
+                else:
+                    rows = None
+                    break
+            if rows and len(rows) >= 2:
+                stats.append({"title": str(st.get("title") or "")[:24], "unit": str(st.get("unit") or "")[:4], "source": str(st.get("source") or "")[:44], "rows": rows})
+        return {"stats": stats, "title": str(n["title"]).strip(), "intro": [str(x) for x in _list(n.get("intro"), 3)], "sections": secs,
                 "checklist_title": str(n.get("checklist_title") or ""), "checklist": [str(x) for x in _list(n.get("checklist"), 10)], "faq": faq,
                 "outro": str(n.get("outro") or ""), "tags": [re.sub(r"[\s#]+", "", str(x))[:20] for x in _list(n.get("tags"), 20)], "onepage": op, "ask": str(n.get("ask") or "")[:80],
                 "art": [str(x.get("prompt") if isinstance(x, dict) else x)[:400] for x in _list(n.get("art"), 3) if x], "cover": [str(x)[:14] for x in _list(n.get("cover"), 2) if x], "thumb": BA.thumb_of({"thumb": n.get("thumb")}) if isinstance(n.get("thumb"), dict) and n["thumb"].get("big") else None,
@@ -1842,7 +1884,9 @@ class Blog:
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or "")),
-                 "chart": safe("내 기록 그래프", lambda: BC.bars(pre + "-usage.png", **chart)) if chart else None}
+                 "chart": safe("내 기록 그래프", lambda: BC.bars(pre + "-usage.png", **chart)) if chart else None,
+                 "stats": [x for x in (safe("조사 그래프", lambda st=st, i=i: BC.hbars(f"{pre}-stat{i}.png", st.get("title"), st.get("rows"), st.get("unit") or "", st.get("source") or ""))
+                                       for i, st in enumerate(nv.get("stats") or [])) if x]}
         if self.cfg().get("head_art"):            # 소제목 띠(v6.92): 대표 그림과 같은 색·글꼴, 캐릭터는 갈래 캐릭터 → 받아 둔 자세를 돌아가며
             from . import blog_art as BA
             ms = BC.head_mascots(mcat, team) if mascot else []
@@ -2600,6 +2644,8 @@ class Blog:
         if self.grade.gate(p["id"]) is not None:          # 채점이 믿을 만해진 뒤, 기준 점수 아래인 글은 사람이 보고 승인한다(v6.40)
             return False
         iss = self.db.one("SELECT angle FROM bl_issues WHERE id=?", (p["issue_id"],)) if p["issue_id"] else None
+        if iss and iss["angle"] == PR.TREND_ANGLE:        # 통계를 읽어 주는 글(v7.57)은 해석이 섞이므로 사람이 읽고 승인한다
+            return False
         if iss and iss["angle"] == PR.EXPLAIN_ANGLE:      # 투자와 맞닿은 경제 흐름 글(v7.25)은 사람이 읽고 승인한다
             return False
         om = self.own.meta(p["issue_id"])

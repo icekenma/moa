@@ -21,7 +21,7 @@ TEAMS = {"A": {"name": "작성팀", "boss": "클로드 팀장", "model": "Claude
          "C": {"name": "조사팀", "boss": "제미나이 팀장", "model": "Gemini", "seal": "제", "job": "검색 흐름 조사, 주제 제안, 근거 자료"}}
 RULES = ["가 보지 않은 곳을 가 본 것처럼 쓰지 않는다.", "남의 사진을 쓰지 않는다.", "발행은 30분 이상 띄우고 하루 한도까지만.",
          "검수팀이 반려한 글은 발행하지 않고 결재에 올린다.", "경비가 하루 한도를 넘으면 그날은 그 팀을 부르지 않는다.", "비밀번호와 연결 키는 팀이 다루지 않는다. 사장이 직접 넣는다."]
-ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "조회방법", "일정·적용일", "대처요령", "변경점 정리", "흐름 풀이"]      # 흐름 풀이(v7.25): 경제 흐름 뉴스를 쉽게 풀어 주는 글
+ANGLES = ["신청방법", "신청기간", "대상·자격", "금액·보상", "조회방법", "일정·적용일", "대처요령", "변경점 정리", "흐름 풀이", "요즘 이야기"]      # 흐름 풀이(v7.25): 경제 흐름 뉴스를 쉽게 풀어 주는 글
 CATS = [c for _, _, cs in NAVER_MENU for c in cs]
 POOL_H = 48             # 조사팀이 보는 글감: 최근 이만큼 사이에 모은 것
 CHECKS = [("rule", "회사 규정"), ("voice", "글투"), ("title", "제목"), ("facts", "사실과 출처")]
@@ -1104,6 +1104,15 @@ class Team:
                     picks.append({"iss": by[iid], "keyword": str(x["keyword"]).strip()[:40], "title": str(x.get("title") or by[iid]["title"]).strip()[:80],
                                   "angle": x.get("angle") if x.get("angle") in ANGLES else ANGLES[0], "category": x.get("category") if x.get("category") in CATS else (by[iid]["category"] or CATS[0]),
                                   "why": str(x.get("why") or "")[:200], "points": [str(p)[:160] for p in (x.get("points") or [])][:6]})
+            left = self.blog.trend_left()            # 통계로 읽는 요즘 이야기는 하루 한 편(v7.57): 넘치면 그 글감은 이번에 쓰지 않는다
+            keep = []
+            for pk in picks:
+                if pk["angle"] == PR.TREND_ANGLE and (pk["iss"].get("angle") != PR.TREND_ANGLE or pk["iss"]["status"] != "accepted"):
+                    if left <= 0:
+                        continue
+                    left -= 1
+                keep.append(pk)
+            picks = keep
             if data.get("say"):
                 self.say("C", data["say"])
         except Off as e:
@@ -1132,6 +1141,8 @@ class Team:
         prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()) + self.blog.lab.learn_block(), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type=pk["angle"], title=pk["title"], context=ctx)
         if pk["angle"] == PR.EXPLAIN_ANGLE:
             prompt += PR.explain_block()
+        elif pk["angle"] == PR.TREND_ANGLE:           # 통계로 읽는 요즘 이야기(v7.57)
+            prompt += PR.trend_block()
         refs = self.gather_refs(kw)
         if refs:
             prompt += "\n\n■ 수집 자료(블로그(팀) 글. 참고만)\n- " + self.GATHER_RULE + "".join(f"\n- {r['title']} — {r['link']}" for r in refs)
@@ -1357,6 +1368,11 @@ class Team:
         if is_explain:
             extra = ("이 원고는 경제 흐름 뉴스를 쉽게 풀어 준 글이다(투자 권유가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 사라·팔라·버티라는 말, 주가 방향 단정(오른다·내린다·바닥·추세 전환), "
                      "목표 주가, 출처 없이 글쓴이가 내린 전망, 지어낸 전문가 경력·매매 경험·수익, 실존 인물의 평판·구설, 확인된 사실에 없는 숫자. 전망은 '○○은 ~로 본다'처럼 출처의 말이어야 한다."
+                     + ("\n\n" + extra if extra else ""))
+        if not is_stock and iss_["angle"] == PR.TREND_ANGLE:      # 통계로 읽는 요즘 이야기(v7.57): 짧은 글이고 계산 예시·할 일 순서가 없어도 된다
+            extra = ("이 원고는 설문·통계를 읽어 주는 짧은 글이다(생활정보 안내서가 아니므로 분량 1,300~2,000자, 계산 예시·대상 확인·할 일 순서가 없는 것은 문제 삼지 않는다). "
+                     "다음이 하나라도 있으면 통과시키지 않는다: 확인된 사실에 없는 숫자·조사, 조사 기관·대상을 밝히지 않은 통계, 지어낸 글쓴이의 처지·경험(\"나도 ~라서\", \"내 주변도\"), "
+                     "세대·성별·지역을 뭉뚱그려 단정하거나 깎아내리는 말, 한쪽을 탓하는 결론, 익명 커뮤니티 글을 근거로 삼은 대목, 숫자가 말하지 않는 과장(\"모두\", \"압도적\")."
                      + ("\n\n" + extra if extra else ""))
         if is_stock:                               # 증권 일정·공시 글: 투자 권유가 아니라는 기준을 검수팀도 본다
             extra = ("이 원고는 전자공시의 일정 공시를 정리한 글이다(투자 권유가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 주가 전망, 사라·팔라는 말, 목표 주가, "

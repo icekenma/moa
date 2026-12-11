@@ -320,6 +320,9 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         out.append({"img": table})
     if extra.get("chart"):                       # 내 기록 사용기: 가계부를 달마다 합친 그래프(사진 대신 증거)
         out.append({"img": extra["chart"]})
+    stat_imgs = list(extra.get("stats") or [])   # 조사 숫자 그래프(v7.57 '요즘 이야기'): 첫 장은 요약 바로 뒤, 둘째 장은 구역 한가운데
+    if stat_imgs:
+        out.append({"img": stat_imgs.pop(0)})
     secs = hl_sections(n)
     places = [x for x in (extra.get("places") or []) if isinstance(x, dict) and x.get("name")]
     left = list(places)
@@ -352,7 +355,10 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         if k:
             mid[k] = extra["flow"]
     sheet_at = max(1, len(secs) // 2) if extra.get("sheet") and len(secs) > 1 else -1      # 한장요약(v7.15): 글 한가운데
+    stat_at = max(1, (len(secs) + 1) // 2) if stat_imgs and len(secs) > 1 else -1
     for i, s in enumerate(secs):
+        if i == stat_at:
+            out.append({"img": stat_imgs.pop(0)})
         if i == sheet_at:
             out.append({"img": extra["sheet"], "alt": "한장요약"})
             txt([_nv("한장요약", 13, "#8a8f98")], ["한장요약"])

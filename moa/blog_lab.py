@@ -69,7 +69,7 @@ FACTORS = [
     ("sheet", "한장요약 그림", "manual", "fish.audio가 그린 한장요약과 앱이 그린 한장요약"),
     ("region", "맛집 지역", "pick", "가게 비교 글의 지역(시·도)별. 조회가 높은 지역을 조사팀이 더 자주 고른다"),
     ("cat", "갈래", "pick", "네이버 카테고리별"),
-    ("kind", "글 유형", "manual", "정보 정리 · 가게 비교 · 흐름·증권 · 내 자료"),
+    ("kind", "글 유형", "manual", "정보 정리 · 가게 비교 · 흐름·증권 · 요즘 이야기 · 내 자료"),
     ("slot", "올린 시간대", "manual", "네이버에 올라간 시각"),
     ("wday", "평일·주말", "manual", "네이버에 올라간 요일"),
 ]
@@ -192,6 +192,7 @@ class Lab:
                 own = {}
             kind = ("가게 비교" if own.get("kind") == "compare" or link.startswith("team:compare")
                     else "흐름·증권" if p["angle"] == PR.EXPLAIN_ANGLE or link.startswith("team:stock")
+                    else "요즘 이야기" if p["angle"] == PR.TREND_ANGLE
                     else "내 자료" if src == OWN else "정보 정리")
             body = len(re.sub(r"\s+", "", " ".join(map(str, list(nv.get("intro") or []) + [x for sec in nv.get("sections") or [] for x in (sec.get("lines") or [])]
                                                          + [str(q.get("a") or "") for q in nv.get("faq") or [] if isinstance(q, dict)]))))

@@ -194,6 +194,9 @@ class Grade:
             return False
         row = self.stored(pid)
         tips = [i["tip"] for i in g["items"] if i["k"] in TEXT_KEYS and i["tip"]]
+        ang = self.b.db.one("SELECT i.angle FROM bl_posts p JOIN bl_issues i ON i.id = p.issue_id WHERE p.id=?", (int(pid),))
+        if ang and ang["angle"] == "요즘 이야기":       # 통계로 읽는 짧은 글(v7.57): 분량·숫자 개수를 생활정보 글 기준으로 늘리라고 하지 않는다
+            tips = [i["tip"] for i in g["items"] if i["k"] in ("title", "kw", "sent") and i["tip"]]
         if not row or row["fixed"] or not tips:
             return False
         self.b.db.x("UPDATE bl_grade SET fixed=1 WHERE pid=?", (int(pid),))

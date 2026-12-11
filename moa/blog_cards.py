@@ -317,6 +317,45 @@ def bars(path, title, labels, values, unit=""):
     return p.save(path)
 
 
+def hbars(path, title, rows, unit="%", source=""):
+    """조사 숫자 그래프 카드(v7.57 '요즘 이야기'): 항목마다 가로 막대. 값은 글의 근거 자료에 있는 숫자이고 가장 큰 값을 강조한다. 아래에 조사 출처 한 줄."""
+    p, K = _pen()
+    pairs = []
+    for r in rows or []:
+        try:
+            pairs.append((_plain(r[0])[:22], max(0.0, float(r[1]))))
+        except (TypeError, ValueError, IndexError):
+            continue
+    pairs = pairs[:6]
+    if not p or len(pairs) < 2 or not any(v for _, v in pairs):
+        return None
+    st = p.st
+    fl, fv, fs = p.font(34), p.font(40), p.font(24, "regular")
+    row_h = 104
+    src = _plain(source)[:44]
+    h = K.TH + 60 + len(pairs) * row_h + (56 if src else 16) + K.FOOT
+    p.open(W, h)
+    y0 = p.title(_plain(title)[:24])
+    K.panel(p, [K.M, y0, W - K.M, h - K.FOOT])
+    x0, x1 = K.M + K.IN + 10, W - K.M - K.IN - 10
+    bx0, bx1 = x0 + 360, x1 - 150
+    mx = max(v for _, v in pairs)
+    y = y0 + 36
+    for lab, v in pairs:
+        hot = v == mx
+        lines = p.wrap(lab, fl, 340, 2)
+        for i, ln in enumerate(lines):
+            p.text(x0, y + row_h / 2 - 14 + (i - (len(lines) - 1) / 2) * 40, ln, fl, st["ink"], "lm")
+        bw = max(8, (bx1 - bx0) * (v / mx if mx else 0))
+        p.box([bx0, y + 20, bx0 + bw, y + row_h - 34], fill=st["bar"][1 if hot else 0], r=min(st["panel"].get("r", 0), 12))
+        txt = (f"{v:.1f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))) + (unit or "")
+        p.text(bx0 + bw + 16, y + row_h / 2 - 14, txt, fv, st["hot"] if hot else st["ink"], "lm")
+        y += row_h
+    if src:
+        p.text(x0, y + 14, "자료: " + src, fs, st["ink"], "lm")
+    return p.save(path)
+
+
 def oneline(path, text):
     """핵심 한 줄 정리 카드."""
     p, K = _pen()

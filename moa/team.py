@@ -1247,6 +1247,31 @@ class Team:
             n += 1
         return n
 
+    def _place_gate(self, w, p):
+        pc = self.blog.place_check(p["id"])
+        if not pc:
+            return None                             # 키가 없거나 검색이 안 되면 넘어간다(사람이 승인 전에 본다)
+        norm = lambda x: re.sub(r"[^0-9A-Za-z가-힣%]", "", str(x or ""))      # noqa: E731
+        for n, v in list(pc.items()):
+            if v.get("ok") and v.get("naver") and norm(v["naver"]) != norm(n):
+                self.blog.place_rename(p["id"], n, v["naver"])
+                self.log("B", "note", f"가게 이름을 네이버 지도 이름으로 바꿈: {n} → {v['naver']}", post=p["id"])
+        p = self.blog.post_row(p["id"])
+        miss = self.blog.place_missing(p)
+        if not miss:
+            return None
+        okn = sum(1 for v in (json.loads(p["naver"] or "{}").get("place_chk") or {}).values() if v.get("ok"))
+        if okn < 2:
+            self.blog.reject(p["id"], f"네이버 지도에 있는 가게가 {okn}곳뿐이라 버림(없는 가게: {', '.join(miss)})")
+            self._set(w, stage="dropped")
+            self.log("B", "reject", f"네이버 지도에 있는 가게가 2곳 미만이라 버림: {', '.join(miss)}", post=p["id"])
+            return False
+        self.blog.request_naver(p["id"], "네이버 지도에 없는 가게 빼기\n- 다음 가게는 네이버 지도에서 찾을 수 없어 글에서 뺀다: " + ", ".join(miss)
+                                + "\n- 제목·요약·표·구역·카드(key3·onepage·thumb)·FAQ·checklist·places 어디에도 남기지 않고, 남은 가게만으로 견주어 다시 쓴다. 가게 수가 들어간 제목(○곳)도 고친다.")
+        self._set(w, stage="rewrite")
+        self.log("B", "review", f"네이버 지도에 없는 가게를 빼고 다시 쓰게 함: {', '.join(miss)}", post=p["id"])
+        return False
+
     def review(self, w):
         p = self.blog.post_row(w["post_id"])
         if p["status"] != "pending":
@@ -1259,6 +1284,11 @@ class Team:
         facts = self._fact_lines(res)
         extra = self._brief("B")
         is_cmp = res.get("own_kind") == "compare"
+        if is_cmp or self.blog._is_cmp(p):          # 가게가 네이버 지도에 있는가(v7.31): 다른 이름이면 바꾸고, 없는 가게는 빼고 다시 쓰게
+            done = self._place_gate(w, p)
+            if done is not None:
+                return done
+            p = self.blog.post_row(p["id"])
         if is_cmp:                                 # 맛집 비교 정리 글: 방문 후기가 아니라는 기준을 검수팀도 본다
             extra = ("이 원고는 '비교 정리' 글이다(방문 후기가 아니다). 다음이 하나라도 있으면 통과시키지 않는다: 가 본 것처럼 읽히는 표현(먹어 보니·다녀왔다·맛있었다), 맛 순위나 '최고·1등' 단정, "
                      "가게에 대한 나쁜 평가(위생·불친절), 한 사람의 후기를 옮긴 문장. 첫 구역 첫 줄에 '직접 방문한 후기가 아니라 공개된 정보를 모아 견준 글'이라는 고지가 있어야 하고, 확인하지 못한 칸은 '확인 필요'여야 한다."

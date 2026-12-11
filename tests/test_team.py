@@ -1622,3 +1622,53 @@ def test_review_ignores_topic_scope(env):
     assert t.SCOPE_SAY.search("주택담보대출 글은 맛집 카테고리 한정 지시에 어긋납니다") and not t.SCOPE_SAY.search("영업시간 범위를 바로잡으세요")
     src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "team.py"), encoding="utf-8").read()
     assert "분야를 이유로 의견을 내거나 되돌리지 않는다" in src
+
+
+def test_compare_shops_must_be_on_naver_map(env):
+    """v7.31(사용자: "네이버 지도에 검색해서 결과 없는 상점은 빼 줘"): 네이버 지역 검색으로 가게를 찾고, 다른 이름으로 올라 있으면 글 속 이름을 바꾸고,
+    없는 가게는 빼고 다시 쓰게 한다. 남는 가게가 2곳 미만이면 글을 버린다. 지도에 없는 가게가 남은 글은 승인되지 않는다."""
+    rt, _ = env
+    t = ready(rt)
+    b = rt.blog
+    rt.settings.get = (lambda g: lambda k: {"client_id": "id", "client_secret": "sec"} if k == "naver" else g(k))(rt.settings.get)
+    iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,keyword,category) VALUES(?,?,?,?,?,?,?,?)",
+                  ("팀", "역삼 한우 비교", "team:compare:x", "team:cmp:x", "drafting", "2026-12-11T10:00:00", "역삼 한우", "food"))
+    b.own.meta = lambda i: {"kind": "compare", "photos": [], "material": "[비교 정리] 지역: 역삼 · 업종: 한우"} if i == iid else None
+    nv = {"title": "역삼 한우 3곳 비교", "places": [{"name": "솔직한우 역삼점", "addr": "서울특별시 강남구 테헤란로 205"},
+                                                {"name": "칠프로칠백식당 역삼직영점", "addr": "서울특별시 강남구 테헤란로38길 27 1층"},
+                                                {"name": "없는한우집", "addr": "서울특별시 강남구 역삼로 999"}],
+          "compare": {"head": ["구분", "솔직한우 역삼점", "칠프로칠백식당 역삼직영점", "없는한우집"], "rows": [["위치", "a", "b", "c"]]}, "sections": [{"heading": "칠프로칠백식당 역삼직영점 가격", "lines": ["x"]}]}
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,naver,content,research,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (iid, nv["title"], "pending", json.dumps(nv, ensure_ascii=False), "{}", json.dumps({"facts": [], "own_kind": "compare"}), "2026-12-11T10:00:00", "2026-12-11T10:00:00"))
+
+    class R:
+        def __init__(self, items):
+            self.ok, self._j = True, {"items": items}
+
+        def json(self):
+            return self._j
+    db = {"솔직한우 역삼점 강남구": [{"title": "<b>솔직한우</b> 역삼점", "roadAddress": "서울특별시 강남구 테헤란로 205 지하1층", "category": "한식>소고기구이"}],
+          "강남구 테헤란로38길 27 1층": [{"title": "7%칠백식당 역삼직영점", "roadAddress": "서울특별시 강남구 테헤란로38길 27 1층", "category": "한식>소고기구이"}]}
+    calls = []
+    b.http = lambda m, u, params=None, headers=None, **k: (calls.append(params["query"]), R(db.get(params["query"], [])))[1]
+    pc = b.place_check(pid)
+    assert pc["솔직한우 역삼점"]["ok"] and pc["칠프로칠백식당 역삼직영점"]["naver"] == "7%칠백식당 역삼직영점" and not pc["없는한우집"]["ok"]
+    w = {"id": 0}
+    rt.db.x("INSERT INTO tm_work(issue_id,post_id,stage,round,title,created,updated) VALUES(?,?,?,?,?,?,?)", (iid, pid, "review", 1, "x", "x", "x"))
+    w = rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid,))
+    b.cover_art_must = lambda p_: False
+    with pytest.raises(ValueError, match="네이버 지도에 없는 가게"):
+        b.approve(pid)
+    assert t._place_gate(w, b.post_row(pid)) is False
+    p = b.post_row(pid)
+    assert "7%칠백식당 역삼직영점" in p["naver"] and "칠프로칠백식당" not in json.dumps(json.loads(p["naver"])["sections"], ensure_ascii=False)
+    ask = rt.db.one("SELECT prompt FROM bl_asks WHERE status='open' AND kind='naver' AND ref=?", (pid,))
+    assert ask and "없는한우집" in ask["prompt"] and rt.db.one("SELECT stage FROM tm_work WHERE post_id=?", (pid,))["stage"] == "rewrite"
+    # 두 곳이 없으면 버린다
+    nv2 = dict(nv, places=nv["places"][1:], compare={"head": ["구분", "없는집A", "없는한우집"], "rows": [["위치", "a", "b"]]})
+    nv2["places"] = [{"name": "없는집A", "addr": "서울특별시 강남구 역삼로 1"}, {"name": "없는한우집", "addr": "서울특별시 강남구 역삼로 999"}]
+    pid2 = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,naver,content,research,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                   (iid, "x", "pending", json.dumps(nv2, ensure_ascii=False), "{}", json.dumps({"facts": [], "own_kind": "compare"}), "2026-12-11T10:00:00", "2026-12-11T10:00:00"))
+    rt.db.x("INSERT INTO tm_work(issue_id,post_id,stage,round,title,created,updated) VALUES(?,?,?,?,?,?,?)", (iid, pid2, "review", 1, "x", "x", "x"))
+    assert t._place_gate(rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid2,)), b.post_row(pid2)) is False
+    assert b.post_row(pid2)["status"] == "rejected"

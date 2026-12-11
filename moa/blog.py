@@ -1671,6 +1671,100 @@ class Blog:
                     break
         return pls[:PLACE_MAX]
 
+    # ---------- 가게가 네이버 지도에 있는가(v7.31, 2026-12-11 사용자: "네이버 지도에 검색해서 결과 없는 상점은 빼 줘") ----------
+    # 네이버 공식 검색 API(지역, 뉴스 모으기에 쓰는 같은 키)로 가게를 찾는다: 이름 + 구 → 이름 → 도로명 주소. 주소(도로명·번지)가 맞아야 '있음'.
+    # 다른 이름으로 올라 있으면(예: 칠프로칠백식당 → 7%칠백식당) 글 속 이름을 네이버 이름으로 바꾸고, 못 찾은 가게는 빼고 다시 쓰게 한다(team.review). 남는 가게가 2곳 미만이면 글을 버린다.
+    LOCAL_URL = "https://openapi.naver.com/v1/search/local.json"
+
+    def _local(self, q):
+        nv = self.rt.settings.get("naver") or {}
+        if not (nv.get("client_id") and nv.get("client_secret")):
+            raise ValueError("네이버 검색 키가 없어요")
+        r = self.http("GET", self.LOCAL_URL, params={"query": q, "display": 5}, headers={"X-Naver-Client-Id": nv["client_id"], "X-Naver-Client-Secret": nv["client_secret"]})
+        if not r.ok:
+            raise ValueError(f"네이버 지역 검색 {r.status_code}")
+        return [{"name": strip_tags(i.get("title") or ""), "road": str(i.get("roadAddress") or ""), "addr": str(i.get("address") or ""), "cat": str(i.get("category") or "")}
+                for i in (r.json().get("items") or [])]
+
+    @staticmethod
+    def _addr_hit(want, got):
+        toks = str(want or "").split()
+        road = [t for t in toks if re.search(r"(로|길)$", t)]
+        num = [t for t in toks if re.fullmatch(r"\d+(-\d+)?", t)]
+        g = re.sub(r"\s+", " ", str(got or ""))
+        return bool(road) and all(r in g for r in road) and (not num or any(re.search(rf"(^|\s){re.escape(n)}(\s|$)", g) for n in num))
+
+    @staticmethod
+    def _name_hit(a, b):
+        n = lambda x: re.sub(r"[^0-9A-Za-z가-힣]", "", str(x or "")).lower()      # noqa: E731
+        na, nb = n(a), n(b)
+        if not na or not nb:
+            return False
+        if na in nb or nb in na or SequenceMatcher(None, na, nb).ratio() >= 0.6:
+            return True
+        core = lambda x: {w for w in re.findall(r"[가-힣]{2,}", re.sub(r"(직영점|본점|식당|점)$", "", x)) if w not in ("식당", "직영점", "본점")}      # noqa: E731
+        return bool(core(str(a)) & core(str(b))) or any(len(w) >= 2 and w in n(b) for w in re.findall(r"[가-힣]{2,}", re.sub(r"점$", "", str(a))) if w not in ("식당", "직영"))
+
+    def place_check(self, pid, force=False):
+        """비교 글의 가게마다 네이버 지도(지역 검색)에 있는지. {이름: {"ok", "naver", "addr"}}. 키가 없거나 비교 글이 아니면 None."""
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if not nv or not self._is_cmp(p):
+            return None
+        addr = {x["name"]: x["addr"] for x in self.places(nv, p)}
+        res = dict(nv.get("place_chk") or {})
+        for name in self.shop_names(p, nv):
+            if name in res and not force:
+                continue
+            a = addr.get(name) or ""
+            gu = next((w for w in a.split()[1:] if re.search(r"(구|군|시)$", w)), "")
+            road = " ".join(a.split()[1:]) if len(a.split()) > 2 else a
+            hit = None
+            for q, by_addr in ((f"{name} {gu}".strip(), False), (name, False), (road, True)):
+                if not q or (by_addr and not a):
+                    continue
+                try:
+                    items = self._local(q)
+                except ValueError:
+                    return None
+                for it in items:
+                    at = it["road"] or it["addr"]
+                    if by_addr:
+                        food = [x for x in items if self._addr_hit(a, x["road"] or x["addr"]) and re.search(r"음식|한식|고기|요리|식당|주점", x["cat"])]
+                        if self._addr_hit(a, at) and (self._name_hit(name, it["name"]) or (len(food) == 1 and food[0] is it)):
+                            hit = it
+                    elif (a and self._addr_hit(a, at)) or (not a and self._name_hit(name, it["name"]) and (not gu or gu in at)):
+                        hit = it
+                    if hit:
+                        break
+                if hit:
+                    break
+            res[name] = {"ok": bool(hit), "naver": hit["name"] if hit else "", "addr": (hit["road"] or hit["addr"]) if hit else "", "at": _iso()}
+        nv["place_chk"] = res
+        self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        return res
+
+    def place_rename(self, pid, old, new):
+        """글 속 가게 이름을 네이버 지도에 올라 있는 이름으로 바꾼다(제목·본문·표·가게 위치 모두)."""
+        p = self.post_row(pid)
+        old, new = str(old or "").strip(), str(new or "").strip()
+        if not old or not new or old == new:
+            return False
+        nv = json.loads(p["naver"] or "null") or {}
+        chk = nv.pop("place_chk", {})
+        body = json.dumps(nv, ensure_ascii=False).replace(old, new)
+        nv = json.loads(body)
+        if old in chk:
+            chk[new] = chk.pop(old)
+        nv["place_chk"] = chk
+        self.db.x("UPDATE bl_posts SET naver=?, title=REPLACE(title, ?, ?), updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), old, new, _iso(), p["id"]))
+        return True
+
+    def place_missing(self, p):
+        nv = json.loads(p["naver"] or "null") or {}
+        names = set(self.shop_names(p, nv)) if nv else set()
+        return [n for n, v in (nv.get("place_chk") or {}).items() if not v.get("ok") and n in names]
+
     # ---------- fish.audio 가 통째로 그리는 한장요약(v7.27, 2026-12-11 사용자: "이거 이미지 통째로 fish오디오에 요청해서 받아오라니깐, 폰트 이쁘게 해서") ----------
     # 요청문과 넣어야 할 글자는 앱이 글 내용으로 만든다. 작성 작업이 fish.audio(GPT Image 2, 3:4, 2K, 높음)로 그리고, 확대해 글자를 맞춰 본 뒤 주소를 넘긴다.
     # 글 내용이 바뀌면(다시 쓰기) 예전 그림은 쓰지 않는다(data_key). 못 맞춘 그림·사람이 끈 그림 대신 앱이 그린 한장요약이 들어간다.
@@ -1803,7 +1897,8 @@ class Blog:
         def road(a_):                               # 시·도 이름을 뺀 주소(도로명·번지까지)
             return " ".join(a_.split()[1:]) if len(a_.split()) > 2 else a_
         return {"shops": [{"name": n, "photos": [x["file"] for x in ph if x["shop"] == n],      # map: 네이버 지도 검색어(가게 이름 + 구), addr: 주소로 찾기(v7.30)
-                           "map": " ".join(x for x in (n, gu(addr.get(n) or "")) if x), "addr": road(addr.get(n) or "")} for n in self.shop_names(p, nv)],
+                           "map": " ".join(x for x in (n, gu(addr.get(n) or "")) if x), "addr": road(addr.get(n) or ""),
+                           "naver": (nv.get("place_chk") or {}).get(n)} for n in self.shop_names(p, nv)],
                 "can": p["status"] in ("pending", "approved") and not nv.get("posted"), "max": self.SHOP_MAX}
 
     def shop_photo_add(self, pid, shop, data, mine=False):
@@ -2317,6 +2412,9 @@ class Blog:
             raise ValueError("이미 처리한 글이에요")
         if self.cover_art_must(p) and not self.art_files(p["id"]):      # 가게 비교 글은 fish.audio 대표 그림이 있어야 나간다(v6.97)
             raise ValueError("맛집 비교 글은 fish.audio 대표 그림이 들어온 뒤에 승인할 수 있어요. 아직 그림이 없어요")
+        miss = self.place_missing(p) if self._is_cmp(p) else []
+        if miss:                                    # 네이버 지도에 없는 가게가 남아 있으면 내보내지 않는다(v7.31)
+            raise ValueError(f"네이버 지도에 없는 가게가 글에 남아 있어요: {', '.join(miss)}. '다시 쓰기 요청'으로 빼 주세요")
         t = (title or "").strip()[:120]
         self.db.x("UPDATE bl_posts SET status='approved', approved=?, error=NULL, title=COALESCE(NULLIF(?, ''), title), updated=? WHERE id=?",
                   (_iso(), t, _iso(), p["id"]))

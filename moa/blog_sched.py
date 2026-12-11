@@ -25,7 +25,12 @@ KINDS = (("info", "정보 정리", "지원금·세금·제도를 정리한 글")
 NAMES = {k: n for k, n, _ in KINDS}
 SLOT_MAX = 8            # 종류마다 칸 수
 N_MAX = 5               # 칸 하나의 편수
-GRACE = 90              # 칸이 열려 있는 시간(분)의 바닥
+GRACE = 90              # 칸이 열려 있는 시간(분)의 바닥 — 화면에서 GRACE_LO~GRACE_HI 로 바꿀 수 있다(v7.62)
+GRACE_LO, GRACE_HI = 30, 240
+GAP_LO = 30             # 네이버 글 사이 간격은 이 화면에서 30분 아래로 못 내린다(계정 보호: "발행 간격 30분 이상")
+CFG_KEYS = ("naver_cap", "naver_gap_min", "blog_after_min", "publish_cap", "gap_min")      # 이 화면에서 같이 고치는 블로그 설정(범위는 blog.CAPS)
+SUG_DAYS = 7            # '지금 발행 기준'을 셀 때 돌아보는 날 수
+TREND_AT = "20:30"      # 아직 올린 적 없는 요즘 이야기를 채울 때의 시각
 DAYS = 8                # 예정 시각을 어림할 때 내다보는 날 수
 
 
@@ -73,13 +78,37 @@ class Sched:
                 except (KeyError, TypeError, ValueError):
                     continue
             kinds[k] = sorted(rows, key=lambda s: s["t"])[:SLOT_MAX]
-        return {"on": bool(raw.get("on")), "kinds": kinds}
+        try:
+            grace = max(GRACE_LO, min(GRACE_HI, int(raw.get("grace") or GRACE)))
+        except (TypeError, ValueError):
+            grace = GRACE
+        return {"on": bool(raw.get("on")), "kinds": kinds, "grace": grace, "hand_now": raw.get("hand_now") is not False}
 
     def save(self, data):
         """시간표 저장. data: {"on": bool, "kinds": {종류: [{"t": "HH:MM", "n": 편수}]}} — 준 것만 바꾼다."""
         st, data = self.state(), data or {}
         if "on" in data:
             st["on"] = bool(data["on"])
+        if "hand_now" in data:
+            st["hand_now"] = bool(data["hand_now"])
+        if data.get("grace") is not None:
+            try:
+                g = int(data["grace"])
+            except (TypeError, ValueError):
+                raise ValueError("시각이 지난 뒤 올려 주는 시간은 숫자(분)로 적어 주세요")
+            if not GRACE_LO <= g <= GRACE_HI:
+                raise ValueError(f"시각이 지난 뒤 올려 주는 시간은 {GRACE_LO}~{GRACE_HI}분으로 적어 주세요")
+            st["grace"] = g
+        patch = {}                                 # 하루 상한·간격 같은 블로그 설정도 이 화면에서 같이(v7.62)
+        for k, v in (data.get("cfg") or {}).items():
+            if k not in CFG_KEYS:
+                continue
+            try:
+                patch[k] = int(v)
+            except (TypeError, ValueError):
+                raise ValueError("상한·간격은 숫자로 적어 주세요")
+        if patch.get("naver_gap_min") is not None and patch["naver_gap_min"] < GAP_LO:
+            raise ValueError(f"네이버 글 사이 간격은 {GAP_LO}분 아래로 줄일 수 없어요(계정 보호)")
         for k, rows in (data.get("kinds") or {}).items():
             if k not in NAMES:
                 raise ValueError("모르는 글 종류예요")
@@ -98,11 +127,85 @@ class Sched:
             if len(out) > SLOT_MAX:
                 raise ValueError(f"{NAMES[k]}: 시각은 {SLOT_MAX}개까지 넣을 수 있어요")
             st["kinds"][k] = sorted(out, key=lambda s: s["t"])
-        cap, tot = int(self.b.cfg()["naver_cap"]), sum(s["n"] for rows in st["kinds"].values() for s in rows)
+        from .blog import CAPS
+        cap = int(self.b.cfg()["naver_cap"])
+        if "naver_cap" in patch:
+            cap = max(CAPS["naver_cap"][0], min(CAPS["naver_cap"][1], patch["naver_cap"]))
+        filled = False
+        if st["on"] and not any(st["kinds"].values()):      # 켰는데 비어 있으면 지금 발행 기준으로 채운다(v7.62, 사용자: "켰을 때 기본적으로 현재 발행 기준 숫자 채워 줘")
+            st["kinds"] = self.suggest(cap)["kinds"]
+            filled = any(st["kinds"].values())
+        tot = sum(s["n"] for rows in st["kinds"].values() for s in rows)
         if tot > cap:
-            raise ValueError(f"시간표를 다 더하면 하루 {tot}편인데 네이버 하루 상한은 {cap}편이에요. 편수를 줄이거나 '채널'에서 상한을 올려 주세요")
+            raise ValueError(f"시간표를 다 더하면 하루 {tot}편인데 네이버 하루 상한은 {cap}편이에요. 편수를 줄이거나 아래 '세부 설정'에서 상한을 올려 주세요")
+        if patch:
+            self.b.save_cfg(patch)
         self.db.set_setting(KEY, st)
-        return dict(self.view(), msg="발행 시간표를 저장했어요" + ("" if st["on"] else " (지금은 꺼져 있어요)"))
+        msg = ("지금 발행 기준으로 시간표를 채우고 켰어요. 시각과 편수를 고쳐 쓰세요" if filled
+               else "발행 시간표를 저장했어요" + ("" if st["on"] else " (지금은 꺼져 있어요)"))
+        return dict(self.view(), msg=msg)
+
+    def suggest(self, cap=None):
+        """지금 발행 기준으로 만든 시간표(v7.62): 지난 SUG_DAYS일(오늘 빼고) 실제로 네이버에 올라간 글을 종류별로 세어
+        하루 평균 편수(반올림)와 올라가던 시각(30분 단위)을 뽑는다. 새벽(0~6시)에 올라간 글은 편수에만 세고 시각에는 쓰지 않는다.
+        아직 올린 적 없는 요즘 이야기는 하루 한 편(TREND_AT)으로 넣는다. 기록이 없으면 자동 글쓰기·조사팀 하루 글 수로 어림한다."""
+        from .blog import _now, TREND_DAY
+        now, c = _now(), self.b.cfg()
+        cap = int(cap or c["naver_cap"])
+        since, today = (now - timedelta(days=SUG_DAYS)).date().isoformat(), now.date().isoformat()
+        by, days = {k: [] for k, _, _ in KINDS}, set()
+        for r in self.db.q("SELECT id, issue_id, naver FROM bl_posts WHERE naver LIKE '%\"posted\"%'"):
+            t = str((json.loads(r["naver"]) or {}).get("posted") or "")
+            if since <= t[:10] < today:
+                at = datetime.fromisoformat(t)
+                by[self.kind_of(r)].append(at.hour * 60 + at.minute)
+                days.add(t[:10])
+        nd, kinds, base = max(1, len(days)), {}, "hist"
+        if not days:                               # 올린 기록이 없으면 쓰는 양으로
+            base = "write"
+            try:
+                tc = self.b.rt.team.cfg()
+                team = int(tc.get("daily") or 0) if tc.get("research", tc.get("open")) else 0
+            except Exception:      # noqa: BLE001
+                team = 0
+            solo = int(c["auto_posts"]) if c["auto_on"] else 0
+            kinds = {"info": self._spread(max(0, solo - TREND_DAY), 8 * 60, 20 * 60), "food": self._spread(team, 11 * 60, 19 * 60)}
+        for k, _, _ in KINDS:
+            ts = sorted(by[k])
+            if not ts:
+                kinds.setdefault(k, [])
+                continue
+            n = max(1, min(SLOT_MAX * N_MAX, round(len(ts) / nd)))
+            day = [m for m in ts if m >= 6 * 60] or [12 * 60]
+            kinds[k] = self._slots_of([day[min(len(day) - 1, int((i + 0.5) * len(day) / n))] for i in range(n)])
+        if not kinds.get("trend"):
+            kinds["trend"] = [{"t": TREND_AT, "n": TREND_DAY}]
+        while sum(s["n"] for rows in kinds.values() for s in rows) > cap:      # 상한을 넘으면 편수가 가장 많은 종류의 마지막 칸부터 줄인다
+            k = max(kinds, key=lambda x: sum(s["n"] for s in kinds[x]))
+            last = kinds[k][-1]
+            if last["n"] > 1:
+                last["n"] -= 1
+            else:
+                kinds[k].pop()
+        tot = sum(s["n"] for rows in kinds.values() for s in rows)
+        note = (f"지난 {nd}일 동안 네이버에 올라간 글({sum(len(v) for v in by.values())}편)의 종류별 하루 평균과 올라가던 시각이에요" if base == "hist"
+                else "아직 올린 기록이 없어 하루에 쓰는 글 수로 어림했어요")
+        return {"kinds": {k: kinds.get(k) or [] for k, _, _ in KINDS}, "total": tot, "base": base, "days": nd if base == "hist" else 0, "note": note}
+
+    @staticmethod
+    def _slots_of(mins):
+        """분 단위 시각들을 30분 단위 칸으로 묶는다(같은 시각은 편수로, 칸마다 N_MAX편까지)."""
+        out = {}
+        for m in mins:
+            m = max(0, min(23 * 60 + 30, int(round(m / 30)) * 30))
+            while out.get(m, 0) >= N_MAX and m < 23 * 60 + 30:
+                m += 30
+            out[m] = out.get(m, 0) + 1
+        return [{"t": f"{m // 60:02d}:{m % 60:02d}", "n": min(N_MAX, n)} for m, n in sorted(out.items())][:SLOT_MAX]
+
+    def _spread(self, n, a, b):
+        """n편을 a~b분 사이에 고르게."""
+        return self._slots_of([a + (b - a) * i / max(1, n - 1) for i in range(n)]) if n > 0 else []
 
     def count(self, kind):
         """시간표가 켜져 있을 때 그 종류의 하루 편수(칸이 없으면 0)."""
@@ -123,17 +226,16 @@ class Sched:
                 out.append((self.kind_of(r), datetime.fromisoformat(t)))
         return out
 
-    @staticmethod
-    def _win(s, gap):
-        return timedelta(minutes=max(GRACE, int(s["n"]) * gap + 30))
+    def _win(self, s, gap, grace=None):
+        return timedelta(minutes=max(int(grace or self.state()["grace"]), int(s["n"]) * gap + 30))
 
     def _usage(self, slots, times, day, gap):
         """그날 올라간 시각들을 칸에 나눠 담는다(이른 칸부터, 그 칸이 열려 있던 동안에 올라간 것만)."""
-        used = [0] * len(slots)
+        used, grace = [0] * len(slots), self.state()["grace"]
         for t in sorted(times):
             for i, s in enumerate(slots):
                 st = datetime.combine(day, _hm(s["t"]))
-                if st <= t < st + self._win(s, gap) and used[i] < s["n"]:
+                if st <= t < st + self._win(s, gap, grace) and used[i] < s["n"]:
                     used[i] += 1
                     break
         return used
@@ -150,7 +252,7 @@ class Sched:
         t = max(now, datetime.fromisoformat(last) + timedelta(minutes=gap)) if last else now
         q = {}
         for r, nv in rows:
-            q.setdefault(self.kind_of(r), []).append((0 if nv.get("now") else 1, str(nv.get("want") or ""), r["id"]))
+            q.setdefault(self.kind_of(r), []).append((0 if nv.get("now") and st["hand_now"] else 1, str(nv.get("want") or ""), r["id"]))
         for lst in q.values():
             lst.sort()
         used, day_n = {}, {now.date(): len(posted)}
@@ -170,7 +272,7 @@ class Sched:
                 u = slot_used(d, k)
                 for i, s in enumerate(st["kinds"][k]):
                     a = datetime.combine(d, _hm(s["t"]))
-                    if u[i] < s["n"] and tt < a + self._win(s, gap):
+                    if u[i] < s["n"] and tt < a + self._win(s, gap, st["grace"]):
                         return max(tt, a), (d, i)
                 d += timedelta(days=1)
                 tt = datetime.combine(d, dtime.min)
@@ -255,7 +357,7 @@ class Sched:
             u = self._usage(sl, [x for kk, x in posted if kk == k], now.date(), gap)
             mine = sorted(eta[r["id"]] for r, _ in wait if r["id"] in eta and self.kind_of(r) == k)
             kinds.append({"key": k, "name": name, "what": what, "total": sum(s["n"] for s in sl),
-                          "slots": [dict(s, used=u[i], to=(datetime.combine(now.date(), _hm(s["t"])) + self._win(s, gap)).strftime("%H:%M")) for i, s in enumerate(sl)],
+                          "slots": [dict(s, used=u[i], to=(datetime.combine(now.date(), _hm(s["t"])) + self._win(s, gap, st["grace"])).strftime("%H:%M")) for i, s in enumerate(sl)],
                           "today": sum(1 for kk, _ in posted if kk == k), "wait": sum(1 for r, _ in wait if self.kind_of(r) == k),
                           "next": when(mine[0], now) if mine else None, "avg7": round(week.get(k, 0) / 7, 1)})
         hours = [0] * 24                           # 시간표대로 나가면 시간대마다 몇 편인가
@@ -272,4 +374,14 @@ class Sched:
         tot = sum(kd["total"] for kd in kinds)
         return {"on": st["on"], "kinds": kinds, "total": tot, "cap": int(c["naver_cap"]), "gap": gap, "after": int(c["blog_after_min"]), "hours": hours,
                 "today": len(posted), "wait": len(wait), "write": {"solo": int(c["auto_posts"]), "auto_on": bool(c["auto_on"]), "team": team},
-                "limits": {"slots": SLOT_MAX, "n": N_MAX, "grace": GRACE}}
+                "grace": st["grace"], "hand_now": st["hand_now"], "suggest": self.suggest(),
+                "cfg": {k: int(c[k]) for k in CFG_KEYS}, "caps": self._caps(),
+                "limits": {"slots": SLOT_MAX, "n": N_MAX, "grace": st["grace"]}}
+
+    @staticmethod
+    def _caps():
+        from .blog import CAPS
+        out = {k: list(CAPS[k]) for k in CFG_KEYS}
+        out["naver_gap_min"][0] = max(out["naver_gap_min"][0], GAP_LO)
+        out["grace"] = [GRACE_LO, GRACE_HI]
+        return out

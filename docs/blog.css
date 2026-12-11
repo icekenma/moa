@@ -828,3 +828,13 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-saih{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--bl-paper)}
 .bl-saih>div{display:flex;gap:8px;flex-wrap:wrap}
 .bl-saih .bl-btn{flex:1 1 130px;min-height:44px}
+
+/* 발행 시간표: 지금 발행 기준(v7.62) */
+.bl-sc-sug{border-style:dashed}
+.bl-sc-sugl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.bl-sc-sugl li{display:grid;grid-template-columns:10px 84px 1fr;gap:8px;align-items:baseline;font-size:13px}
+.bl-sc-sugl b{font-weight:800}
+.bl-sc-sugl span{color:var(--ink2);font-variant-numeric:tabular-nums;line-height:1.5}
+.bl-sc-sugl .bl-sc-dot{align-self:center}
+#blScSet{align-items:end}
+#blScSet>label:not(.bl-sw)>span>small{display:block}

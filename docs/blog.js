@@ -811,7 +811,6 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   const LAB_SHORT = { data: "자료 쌓기", first: "첫 비교", auto: "자동 반영", grade: "채점 신뢰", loop: "되풀이" };
   const LAB_PILL = { wait: "off", flat: "", hint: "wait", firm: "done" };
   // ---------- 발행 시간표(v7.59): 종류마다 '몇 시에 몇 편' ----------
-  const SC_DEMO = { info: [["07:30", 2], ["12:00", 2], ["18:30", 2]], trend: [["20:30", 1]], explain: [["08:30", 1]], food: [["11:00", 1], ["17:00", 1]], own: [["21:30", 1]] };
   const scDraft = (S) => ({ on: S.on, kinds: Object.fromEntries(S.kinds.map((k) => [k.key, k.slots.map((x) => ({ t: x.t, n: x.n }))])) });
   const scTotal = (D) => Object.values(D.kinds).reduce((a, rows) => a + rows.reduce((x, y) => x + y.n, 0), 0);
   const scDirty = () => !!(B.sc && B.scd) && JSON.stringify(scDraft(B.sc).kinds) !== JSON.stringify(B.scd.kinds);
@@ -877,22 +876,43 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         </div>
         <p class="bl-sub">${!W.auto_on ? "자동 글쓰기가 꺼져 있어요. " : ""}${!W.team.on ? "조사팀이 꺼져 있어요. " : ""}하루 ${wsum}편을 쓰고 있어요. ${esc(gapNote)}</p>
       </section>`;
+    const C = S.cfg, R = S.caps, num = (k, label, hint, unit) => `<label><span>${label} <small>${hint}</small></span>
+          <input class="bl-in" type="number" inputmode="numeric" name="${k}" min="${R[k][0]}" max="${R[k][1]}" value="${k === "grace" ? S.grace : C[k]}" aria-label="${label}(${unit})"></label>`;
+    const detail = `<section class="bl-card">
+        <h2>세부 설정 <small>상한·간격·기다리는 시간</small></h2>
+        <form class="bl-form" id="blScSet">
+          ${num("naver_cap", "네이버 하루 상한", `${R.naver_cap[0]}~${R.naver_cap[1]}편`, "편")}
+          ${num("naver_gap_min", "네이버 글 사이 간격", `${R.naver_gap_min[0]}~${R.naver_gap_min[1]}분`, "분")}
+          ${num("grace", "시각이 지난 뒤 올려 주는 시간", `${R.grace[0]}~${R.grace[1]}분`, "분")}
+          ${num("blog_after_min", "블로그스팟은 네이버 뒤", `${R.blog_after_min[0]}~${R.blog_after_min[1]}분`, "분")}
+          ${num("publish_cap", "블로그스팟 하루 상한", `${R.publish_cap[0]}~${R.publish_cap[1]}편`, "편")}
+          ${num("gap_min", "블로그스팟 글 사이 간격", `${R.gap_min[0]}~${R.gap_min[1]}분`, "분")}
+          <label class="bl-sw"><input type="checkbox" name="hand_now" ${S.hand_now ? "checked" : ""}><span>직접 누른 글은 바로 올리기 <small>글 화면의 '네이버에 발행'을 누른 글은 시간표를 기다리지 않아요</small></span></label>
+          <button type="submit" class="bl-btn main wide">세부 설정 저장</button>
+        </form>
+        <p class="bl-sub">상한과 간격은 시간표가 꺼져 있어도 적용돼요. 네이버 간격은 계정 보호 때문에 ${R.naver_gap_min[0]}분 아래로 줄일 수 없어요.</p>
+      </section>`;
     const rules = `<section class="bl-card">
         <h2>이렇게 움직여요</h2>
         <ul class="bl-sc-rules">
           <li>한 시각에 여러 편이면 그 시각부터 ${S.gap}분 간격으로 올려요.</li>
-          <li>시각이 지나도 ${S.limits.grace}분 동안은 올려요. 그 안에 준비된 글이 없으면 다음 시각을 기다려요.</li>
-          <li>글 화면에서 '네이버에 발행'을 직접 누른 글은 시간표를 기다리지 않아요.</li>
-          <li>하루 상한 ${S.cap}편과 간격 ${S.gap}분, 숫자·내 사진 확인은 그대로 지켜요. 상한과 간격은 채널 탭에서 바꿔요.</li>
+          <li>시각이 지나도 ${S.grace}분 동안은 올려요. 그 안에 준비된 글이 없으면 다음 시각을 기다려요.</li>
+          <li>시각이 없는 종류는 시간표가 켜져 있어도 승인되는 대로 올려요.</li>
+          <li>하루 상한과 간격, 숫자·내 사진 확인은 시간표와 상관없이 늘 지켜요.</li>
           <li>'요즘 이야기'는 여기 적은 편수만큼 글감을 골라요(하루 3편까지).</li>
         </ul>
       </section>`;
     const bar = `<div class="bl-sc-bar${dirty ? " dirty" : ""}">
         <p>${dirty ? "<b>저장하지 않은 변경이 있어요</b>" : `<b>하루 ${tot}편</b>`}<small>네이버 상한 ${S.cap}편 가운데</small></p>
-        ${dirty ? `<button type="button" class="bl-btn on-dark" data-screset>되돌리기</button>` : tot ? "" : `<button type="button" class="bl-btn on-dark" data-scdemo>예시로 채우기</button>`}
+        ${dirty ? `<button type="button" class="bl-btn on-dark" data-screset>되돌리기</button>` : `<button type="button" class="bl-btn on-dark" data-scfill>지금 기준으로 채우기</button>`}
         <button type="button" class="bl-btn bl-sc-save" data-scsave ${dirty ? "" : "disabled"}>저장</button>
       </div>`;
-    return hero + kinds + write + rules + bar;
+    const sug = !tot && S.suggest && S.suggest.total ? `<section class="bl-card bl-sc-sug">
+        <h2>지금 발행 기준 <small>하루 ${S.suggest.total}편</small></h2>
+        <p class="bl-sub">${esc(S.suggest.note)}. 시간표를 켜면 이 숫자로 먼저 채워져요.</p>
+        <ul class="bl-sc-sugl">${S.kinds.filter((k) => (S.suggest.kinds[k.key] || []).length).map((k) => `<li class="k-${k.key}"><i class="bl-sc-dot"></i><b>${esc(k.name)}</b><span>${S.suggest.kinds[k.key].map((x) => `${x.t}${x.n > 1 ? ` ${x.n}편` : ""}`).join(" · ")}</span></li>`).join("")}</ul>
+      </section>` : "";
+    return hero + sug + kinds + write + detail + rules + bar;
   }
 
   function lab() {
@@ -1250,7 +1270,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if ((b = t("[data-scn]"))) { const [k, i, d] = b.dataset.scn.split(":"); const s = D.kinds[k][Number(i)]; s.n = Math.max(1, Math.min(B.sc.limits.n, s.n + Number(d))); return draw(); }
       if ((b = t("[data-scx]"))) { const [k, i] = b.dataset.scx.split(":"); D.kinds[k].splice(Number(i), 1); return draw(); }
       if (t("[data-screset]")) { B.scd = scDraft(B.sc); return draw(); }
-      if (t("[data-scdemo]")) { for (const [k, rows] of Object.entries(SC_DEMO)) D.kinds[k] = rows.map(([tt, n]) => ({ t: tt, n })); toast("예시를 채웠어요. 고친 뒤 저장을 눌러 주세요"); return draw(); }
+      if (t("[data-scfill]")) {                   // 지난 며칠 실제로 올라간 편수·시각으로 채운다(저장은 따로)
+        const G = B.sc.suggest;
+        if (!G || !G.total) { toast("채울 기준이 아직 없어요", true); return; }
+        if (scTotal(D) && !confirm("지금 넣은 시각을 지우고 지금 발행 기준으로 다시 채울까요?")) return;
+        for (const [k, rows] of Object.entries(G.kinds)) D.kinds[k] = rows.map((x) => ({ t: x.t, n: x.n }));
+        toast("지금 발행 기준으로 채웠어요. 고친 뒤 저장을 눌러 주세요"); return draw();
+      }
       if (t("[data-scsave]")) {
         const r = await run(() => api("PUT", "/api/blog/sched", { on: D.on, kinds: D.kinds }), null);
         B.sc = r; B.scd = scDraft(r); toast(r.msg); return draw();
@@ -1557,7 +1583,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if (x.hasAttribute("data-scon") && B.scd) {
       B.scd.on = x.checked;
-      try { const r = await run(() => api("PUT", "/api/blog/sched", { on: B.scd.on, kinds: B.scd.kinds }), null); B.sc = r; B.scd = scDraft(r); toast(r.on ? "발행 시간표를 켰어요" : "발행 시간표를 껐어요"); }
+      try { const was = scTotal(B.scd); const r = await run(() => api("PUT", "/api/blog/sched", { on: B.scd.on, kinds: B.scd.kinds }), null); B.sc = r; B.scd = scDraft(r); toast(r.on ? (!was && r.total ? r.msg : "발행 시간표를 켰어요") : "발행 시간표를 껐어요"); }
       catch (err) { B.scd.on = !x.checked; throw err; }
       finally { draw(); }
       return;
@@ -1604,9 +1630,16 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (x.hasAttribute("data-on")) { await act(() => api("PUT", "/api/blog/on", { on: x.checked }), x.checked ? "매일 자동으로 모아요" : "자동 수집을 껐어요"); }
   }
   async function onSubmit(e) {
-    if (!["blCfg", "blAuto", "blOwn"].includes(e.target.id)) return;
+    if (!["blCfg", "blAuto", "blOwn", "blScSet"].includes(e.target.id)) return;
     e.preventDefault();
     const f = e.target, n = (k) => Number(f.elements[k].value);
+    if (f.id === "blScSet") {                     // 발행 시간표 › 세부 설정: 상한·간격은 블로그 설정으로, 기다리는 시간·직접 누른 글은 시간표 설정으로 한 번에
+      const r = await run(() => api("PUT", "/api/blog/sched", { grace: n("grace"), hand_now: f.elements.hand_now.checked,
+        cfg: { naver_cap: n("naver_cap"), naver_gap_min: n("naver_gap_min"), blog_after_min: n("blog_after_min"), publish_cap: n("publish_cap"), gap_min: n("gap_min") } }), null);
+      const keep = scDirty() ? B.scd : null;
+      B.sc = r; B.scd = keep || scDraft(r); toast("세부 설정을 저장했어요");
+      return void draw();
+    }
     if (f.id === "blOwn") {
       return void await act(() => api("PUT", "/api/blog/config", { own_day: n("own_day"), own_score: n("own_score") }), "저장했어요", true).catch(() => {});
     }

@@ -1595,3 +1595,61 @@ def test_publish_timetable_by_kind(env):
     sc.save({"on": False})
     assert sc.pick(rows(), at(21, 50))[0][0]["id"] == i3 and sc.count("trend") == 0 and b.trend_left() <= B.TREND_DAY
     assert SC.kind_key("신청방법", "https://x", "뉴스", None) == "info" and SC.NAMES["explain"] == "흐름·증권"
+
+
+def test_timetable_fills_current_basis_and_detail_settings(env):
+    """발행 시간표를 켤 때 지금 발행 기준으로 채우기 + 세부 설정(v7.62, 사용자: "켰을 때 기본적으로 현재 발행 기준 숫자 채워 줘, 하루 발행 한도·발행 간격 등 세부 설정도"):
+    비어 있는 시간표를 켜면 지난 며칠 실제로 올라간 종류별 하루 평균·시각으로 채운다(새벽 글은 시각에 안 씀, 요즘 이야기는 한 편).
+    상한·간격·기다리는 시간을 같은 화면에서 고치되 네이버 간격은 30분 아래로 못 내리고, 시간표 합계는 상한을 넘지 못한다."""
+    from datetime import datetime, time as T, timedelta
+    from moa import blog as B
+    from moa import blog_sched as SC
+    rt, _ = env
+    b, sc = rt.blog, rt.blog.sched
+    b.save_cfg({"naver_cap": 20})
+    day = B._now().date()
+    n = [0]
+
+    def posted(d, h, m, link="https://example.com/x", angle="신청방법"):
+        n[0] += 1
+        at = datetime.combine(day - timedelta(days=d), T(h, m))
+        iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,angle) VALUES(?,?,?,?,?,?,?)", ("뉴스", f"이슈 {n[0]}", link, f"h{n[0]}", "drafted", at.isoformat(), angle))
+        rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                (iid, f"글 {n[0]}", "published", "pass", json.dumps({"posted": at.isoformat()}), "{}", at.isoformat(), at.isoformat()))
+
+    g = sc.suggest()
+    assert g["base"] == "write" and g["kinds"]["trend"] == [{"t": SC.TREND_AT, "n": 1}]          # 올린 기록이 없으면 쓰는 양으로 어림
+    for d in (1, 2):                                  # 이틀 동안: 정보 글 하루 3편(13시대 2편·19시 1편), 가게 비교 하루 1편, 새벽 글 1편
+        posted(d, 13, 10); posted(d, 13, 40); posted(d, 19, 5)
+        posted(d, 17, 20, link="team:compare:가")
+    posted(1, 1, 30)
+    g = sc.suggest()
+    assert g["base"] == "hist" and g["days"] == 2
+    assert sum(s["n"] for s in g["kinds"]["info"]) == 4 and all(s["t"] >= "06:00" for s in g["kinds"]["info"])      # 7편 ÷ 2일 → 4편(반올림), 새벽 시각은 안 씀
+    assert g["kinds"]["food"] == [{"t": "17:30", "n": 1}] and g["kinds"]["trend"] == [{"t": SC.TREND_AT, "n": 1}] and g["total"] == 6
+    v = sc.save({"on": True})                         # 비어 있는 채로 켜면 그 숫자로 채워진다
+    assert v["on"] and v["total"] == 6 and "지금 발행 기준" in v["msg"] and v["suggest"]["total"] == 6
+    assert "저장했어요" in sc.save({"on": True, "kinds": {"info": [{"t": "08:00", "n": 1}]}})["msg"]              # 이미 넣은 시각이 있으면 건드리지 않는다
+    # 세부 설정
+    v = sc.save({"grace": 120, "hand_now": False, "cfg": {"naver_cap": 12, "naver_gap_min": 45, "blog_after_min": 60, "publish_cap": 10, "gap_min": 30, "min_score": 1}})
+    c = b.cfg()
+    assert (c["naver_cap"], c["naver_gap_min"], c["blog_after_min"], c["publish_cap"], c["gap_min"]) == (12, 45, 60, 10, 30) and c["min_score"] != 1
+    assert v["grace"] == 120 and v["hand_now"] is False and v["cfg"]["naver_cap"] == 12 and v["caps"]["naver_gap_min"][0] == 30
+    with pytest.raises(ValueError, match="30분 아래"):
+        sc.save({"cfg": {"naver_gap_min": 20}})
+    with pytest.raises(ValueError, match="30~240"):
+        sc.save({"grace": 10})
+    with pytest.raises(ValueError, match="상한"):
+        sc.save({"cfg": {"naver_cap": 2}})            # 시간표 합계(3편)보다 낮은 상한은 받지 않는다
+    assert b.cfg()["naver_cap"] == 12
+    # 칸이 열려 있는 시간과 '직접 누른 글'이 실제 줄에 반영된다
+    at = lambda h, m=0: datetime.combine(day, T(h, m))
+    iid = rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,angle) VALUES(?,?,?,?,?,?,?)", ("뉴스", "기다리는 글", "https://example.com/w", "w1", "drafted", at(6).isoformat(), "신청방법"))
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (iid, "기다리는 글", "approved", "pass", json.dumps({"want": at(6).isoformat(), "now": True}), "{}", at(6).isoformat(), at(6).isoformat()))
+    rows = [(r, json.loads(r["naver"])) for r in rt.db.q("SELECT * FROM bl_posts WHERE id=?", (pid,))]
+    assert sc.pick(rows, at(9, 50))[0][0]["id"] == pid                       # 08:00 칸이 120분 열려 있다
+    got, why = sc.pick(rows, at(10, 10))
+    assert got is None and "내일 08:00" in why                                # 직접 누른 글도 기다린다(hand_now 꺼짐), 칸은 닫힘
+    sc.save({"hand_now": True})
+    assert sc.pick(rows, at(10, 10))[0][0]["id"] == pid

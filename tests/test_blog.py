@@ -260,7 +260,7 @@ def test_tick_collects_once_a_day_and_notifies(env, monkeypatch):
     rt, _ = env
     sent = []
     monkeypatch.setattr(rt, "notify", lambda *a, **k: sent.append((a, k)))
-    rt.blog.save_cfg({"daily_time": "00:00"})
+    rt.blog.save_cfg({"daily_time": "00:00", "auto_on": False})      # 자동 글쓰기가 켜져 있으면 예약 작업이 선별하므로 '붙여 넣어 주세요' 알림을 보내지 않는다(v7.50)
     rt.blog.tick()
     assert rt.db.q("SELECT id FROM bl_issues") and sent and sent[0][0][1] == "blog"
     n = len(rt.db.q("SELECT id FROM bl_issues"))
@@ -440,14 +440,30 @@ def test_number_check_accepts_source_pages_and_simple_sums(env):
     nvj = {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
            "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청", "근거 없는 숫자 98,765원"]}], "faq": [{"q": "언제부터?", "a": "15일부터"}], "tags": ["신청"]}
     pid = flow(rt, naver=nvj)[0]
-    assert "네이버는 못 올렸어요" in b.approve(pid)["msg"]
+    msg = b.approve(pid)["msg"]
     nv = json.loads(b.post_row(pid)["naver"])
     assert nv["warn"] == ["98765"]
+    # v7.50: 숫자 확인이 남아 네이버에 못 올린 글은 블로그스팟도 네이버를 기다린다(네이버 먼저). 사람이 볼 목록에 뜬다
+    assert "숫자 확인" in msg and nv.get("hold") and b.post_row(pid)["status"] == "approved" and b.naver_need(b.post_row(pid)) == "숫자 확인"
+    st = b.naver_stuck()
+    assert [x["id"] for x in st] == [pid] and st[0]["kind"] == "need" and "98765" in st[0]["why"] and st[0]["blog"] is False
+    assert b.view()["naver_stuck"][0]["id"] == pid
     b.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
     with pytest.raises(ValueError):
         b.naver_want(pid)                                   # 그냥은 안 올라간다
     assert "msg" in b.naver_want(pid, ack=True)            # 사람이 숫자를 확인했다고 하면 줄을 선다
-    assert json.loads(b.post_row(pid)["naver"]).get("want")
+    assert json.loads(b.post_row(pid)["naver"]).get("want") and not json.loads(b.post_row(pid)["naver"]).get("hold") and b.naver_stuck() == []
+    # 확인 없이 48시간이 지나면 블로그스팟만 나간다(끝없이 붙잡지 않는다)
+    nv2 = json.loads(b.post_row(pid)["naver"]); nv2.pop("want", None); nv2["hold"] = {"at": "x", "why": "숫자 확인"}
+    b.db.x("UPDATE bl_posts SET naver=?, approved=? WHERE id=?", (json.dumps(nv2, ensure_ascii=False), B._iso(B._now() - timedelta(hours=b.NAVER_WAIT_H + 1)), pid))
+    assert b._hold_for_naver(b.post_row(pid)) is False
+    # 조회수 읽기는 겹쳐 돌지 않는다
+    b._stat_busy = True
+    assert "이미" in b.stats_pull_bg()["msg"]
+    b._stat_busy = False
+    # 요청문: 분량을 어떻게 세는지 알려 주고, 보강 요청에는 지금 분량을 적는다
+    from moa import blog_prompts as PR
+    assert "sections 의 lines 글자만" in PR.ARTICLE and "sections 의 lines 글자만" in PR.NAVER and PR.ARTICLE.count("- tags:") == 1
 
 
 def test_voice_goes_into_prompts_and_tone_is_flagged(env):

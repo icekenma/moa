@@ -246,6 +246,8 @@ class Team:
         except Exception:
             return set()
 
+    ADOPT_WHY = "기본 글쓰기에서 온 글"          # adopt()가 받은 글의 표시(tm_work.why). 조사팀 하루 몫에서 뺀다
+
     def adopt(self):
         """검수가 켜진 뒤 기본 글쓰기에서 새로 올라온 글을 검수팀 몫으로 받는다(v7.19). 사람이 이미 손댄 글(승인·반려)은 받지 않는다."""
         since = self.db.get_setting("team_adopt_since")
@@ -256,7 +258,7 @@ class Team:
         for p in self.db.q("""SELECT id, issue_id, title FROM bl_posts WHERE status='pending' AND COALESCE(origin,'solo')<>'team' AND created >= ?
                               AND id NOT IN (SELECT post_id FROM tm_work WHERE post_id IS NOT NULL) ORDER BY id""", (since,)):
             self.db.x("INSERT INTO tm_work(issue_id,src,post_id,stage,round,title,why,created,updated) VALUES(?,?,?,?,?,?,?,?,?)",
-                      (p["issue_id"] or 0, p["issue_id"], p["id"], "review", 1, p["title"], "기본 글쓰기에서 온 글", _iso(), _iso()))
+                      (p["issue_id"] or 0, p["issue_id"], p["id"], "review", 1, p["title"], self.ADOPT_WHY, _iso(), _iso()))
             self.log("A", "draft", "1차 원고 올림(기본 글쓰기)", post=p["id"])
             n += 1
         return n
@@ -644,7 +646,8 @@ class Team:
     # ---------- 조사팀: 주제 고르기 ----------
     def _today_works(self):
         """오늘 작성팀에 맡긴 글 수. 같은 주제의 글이 이미 있어 맡기지도 않고 넘긴 줄(요청·원고가 없는 버림)은 세지 않는다(v7.03: 그 줄이 하루 몫을 먹었다)."""
-        return self.db.one("SELECT COUNT(*) AS n FROM tm_work WHERE created LIKE ? AND NOT (stage='dropped' AND ask_id IS NULL AND post_id IS NULL)", (_now().strftime("%Y-%m-%d") + "%",))["n"]
+        return self.db.one("""SELECT COUNT(*) AS n FROM tm_work WHERE created LIKE ? AND NOT (stage='dropped' AND ask_id IS NULL AND post_id IS NULL)
+                              AND COALESCE(why,'') <> ?""", (_now().strftime("%Y-%m-%d") + "%", self.ADOPT_WHY))["n"]      # v7.50: 검수만 맡은 글(adopt)이 조사팀 하루 몫을 먹고 '오늘 11편'으로 보였다
 
     def _extra(self):
         d = self.db.get_setting("team_extra") or {}
@@ -1488,8 +1491,6 @@ class Team:
     def _art_need(self, p):
         """이 팀 글에 삽화가 아직 필요한가: 삽화 설명이 있고, 아직 한 장도 없고, 내 사진이 들어가는 글이 아니고, 오늘 삽화 한도(기존 블로그와 같이 씀)가 남았다.
         가게 비교 정리 글은 다르다(v6.97): 총무의 삽화 스위치·삽화 설명·한도와 상관없이 그림이 올 때까지 필요하다고 본다(대표 그림이 꼭 있어야 하는 글)."""
-        if dict(p).get("origin") != "team":
-            return ""
         if self.blog.art_files(p["id"]) or (self.blog.own.meta(p["issue_id"]) or {}).get("photos"):
             return ""
         if self.blog.cover_art_must(p):
@@ -1528,18 +1529,24 @@ class Team:
         return {"state": "must" if food else "wait",
                 "msg": "작성팀이 대표 삽화를 만드는 중이에요(20분마다 확인). " + ("가게 비교 글은 그림이 들어와야 승인·발행돼요." if food else "들어오기 전에는 글자 대표 그림으로 보여요.")}
 
+    SOLO_ART_MIN = 15           # 기본 글쓰기에서 온 글은 올라온 지 이만큼 지나도 그림이 없을 때 작성팀이 그린다(v7.50)
+
     def art_todo(self):
         """작성팀(예약 작업)이 만들 삽화 목록: [{"post", "title", "prompt"}]. 한 글은 ART_TRIES번까지만 내준다(가게 비교 글은 ART_TRIES_FOOD번).
-        아직 승인 전인 글만(승인된 글은 곧 나가거나 이미 나가서, 그림을 만들어도 못 쓰고 크레딧만 든다)."""
+        아직 승인 전인 글만(승인된 글은 곧 나가거나 이미 나가서, 그림을 만들어도 못 쓰고 크레딧만 든다).
+        v7.50: 기본 글쓰기에서 온 글도 내준다(2026-12-11 실제: 사람이 대화창으로 쓴 글 #47·#48은 그려 줄 작업이 없어 글자 대표 그림으로 나갈 뻔했다)."""
         c = self.cfg()
         if not c["open"]:
             return {"open": False, "art": []}
         tries, out = dict(self.db.get_setting("team_art_try") or {}), []
         cut = _iso(_now() - timedelta(days=1))
         full = self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0)      # 오늘 삽화 한도를 채웠으면 내주지 않는다(받는 쪽이 어차피 막는다)
-        for p in self.db.q("SELECT * FROM bl_posts WHERE origin='team' AND status='pending' AND created >= ? ORDER BY id", (cut,)):
+        solo_cut = _iso(_now() - timedelta(minutes=self.SOLO_ART_MIN))
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status='pending' AND created >= ? ORDER BY id", (cut,)):
             if len(out) >= self.ART_MAX or full:
                 break
+            if dict(p).get("origin") != "team" and p["created"] > solo_cut:      # 기본 글쓰기 글은 쓴 작업이 먼저 그릴 시간을 준다(두 번 그리지 않게)
+                continue
             want, food = self._art_need(p), bool(self.blog.cover_art_must(p))
             n = int(tries.get(str(p["id"]), 0))
             if not want:

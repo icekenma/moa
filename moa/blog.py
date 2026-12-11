@@ -48,6 +48,10 @@ NEWS = (("구글뉴스 주요", "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR
         ("구글뉴스 경제", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"))
 NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간")
 HT = "{https://trends.google.com/trending/rss}"
+# "강남구, …"처럼 자치구가 주어인 제목(v7.50). 낱말이 겹치지 않게 이름을 적어 둔다(친구·연구·한국군 같은 말을 잡지 않게). 시·도·군은 남긴다
+_GU = ("강남 강동 강북 강서 관악 광진 구로 금천 노원 도봉 동대문 동작 마포 서대문 서초 성동 성북 송파 양천 영등포 용산 은평 종로 중랑 "
+       "해운대 수영 사상 사하 연제 부산진 동래 금정 수성 달서 미추홀 연수 남동 부평 계양 광산 유성 대덕 분당 수지 기흥 처인 일산동 일산서 덕양 팔달 영통 장안 권선")
+LOCAL_HEAD = re.compile(r"^\s*[\[(]?(" + "|".join(_GU.split()) + r")구(청|의회)?[\])]?\s*[,·:…]")
 BLOCKED = ("사망", "숨져", "살해", "살인", "성폭행", "성범죄", "자살", "투신", "열애", "결별", "이혼", "불륜", "폭로", "루머",
            "찌라시", "음주운전", "마약", "실종", "학폭", "부고", "별세")
 OFFICIAL = ("go.kr", "or.kr", "re.kr", "korea.kr", "fss.or.kr", "nts.go.kr", "bok.or.kr", "kostat.go.kr")
@@ -411,12 +415,20 @@ class Blog:
         return True
 
     def stats_pull_bg(self):
-        """조회수 읽기를 뒤에서 돌린다(Ego Lite를 쓸 수 있어 화면이 기다리지 않게)."""
+        """조회수 읽기를 뒤에서 돌린다(Ego Lite를 쓸 수 있어 화면이 기다리지 않게). 이미 읽는 중이면 또 시작하지 않는다
+        (v7.50, 2026-12-11 실제: Ego Lite가 네이버 발행으로 바쁜 동안 1분마다 읽기가 하나씩 더 쌓여 같은 읽기가 세 번 돌았다)."""
+        if getattr(self, "_stat_busy", False):
+            return {"msg": "이미 조회수를 읽는 중이에요"}
+        self._stat_busy = True
+        self.db.set_setting("blog_nstat_last", dict(self.db.get_setting("blog_nstat_last") or {}, tried=_iso()))      # 시작을 바로 적어 둔다(다음 순환이 또 시작하지 않게)
+
         def work():
             try:
                 self.stats.pull()
             except Exception as e:
                 self.db.log("system", "error", f"블로그 조회수 읽기 실패: {e}", _iso())
+            finally:
+                self._stat_busy = False
         self.ego.job(work)
         return {"msg": "조회수를 읽는 중이에요. 잠시 뒤 새로 보여요"}
 
@@ -637,10 +649,12 @@ class Blog:
             if len(k) < 2 or k in keys or any(similar(it["title"], x) >= 0.86 for x in titles[-400:]):
                 continue
             hit = next((b for b in BLOCKED if b in it["title"] or b in (it.get("summary") or "")), None)
+            if not hit and LOCAL_HEAD.match(it["title"]):      # v7.50: 자치구 단위 소식은 선별에서 늘 '지역 한정'으로 버려졌다(하루 100건 가운데 수십 건) → 선별 요청에 싣지 않는다
+                hit = "자치구 지역 소식"
             self.db.x("INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,pub_at,fetched,status,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                       (it["source"], it["title"], it.get("link", ""), it.get("summary", ""), it.get("traffic", ""),
                        json.dumps(it.get("related", []), ensure_ascii=False), k, it.get("pub"), _iso(), "rejected" if hit else "new",
-                       f"차단 단어 '{hit}'" if hit else None))
+                       (hit if hit.startswith("자치구") else f"차단 단어 '{hit}'") if hit else None))
             keys.add(k)
             titles.append(it["title"])
             added += 1
@@ -1096,6 +1110,10 @@ class Blog:
         prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()) + self.lab.learn_block(), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]),
                                  original=json.dumps(cur, ensure_ascii=False))
         tips = [x for x in [feedback.strip(), *[f["msg"] for f in chk.get("flags", [])]] if x]
+        if nv and nv.get("chars"):                    # v7.50: 고쳐 쓰다 글이 짧아져 기준 아래로 내려간 일이 잦았다(2,131자·2,191자) → 지금 분량과 지킬 분량을 알려 준다
+            n0 = int(nv["chars"])
+            tips.append(f"지금 글은 구역(sections) 글자 수가 공백 빼고 {n0:,}자입니다. 고친 뒤에도 2,500자 이상이어야 합니다(내용을 뺐으면 그만큼 사실 목록 범위 안에서 계산 예시·예외·순서로 채웁니다)."
+                        if n0 >= 2200 else f"지금 글은 구역(sections) 글자 수가 공백 빼고 {n0:,}자로 모자랍니다. 2,500자 이상으로 채웁니다.")
         if tips:
             prompt += "\n\n■ 고칠 점(꼭 반영)\n" + "\n".join(f"- {x}" for x in dict.fromkeys(tips))
         if res.get("unknowns"):
@@ -1460,6 +1478,7 @@ class Blog:
             self._naver_run(pid, dry=True)
             return {"msg": "발행 직전까지만 해 보는 중이에요(1~2분). 끝나면 '채운 화면 보기'로 확인해요"}
         nv["want"] = _iso()
+        nv.pop("hold", None)
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
         why = self.naver_due()
         return {"msg": "네이버에 올리는 중이에요(1~2분). 끝나면 알림이 와요" if why is True else f"승인했어요. {why}"}
@@ -1950,11 +1969,13 @@ class Blog:
         return f if key and st.get("key") == key and os.path.isfile(f) else None
 
     def sheet_todo(self, n=2):
-        """작성 작업이 fish.audio 로 그릴 한장요약: 아직 네이버에 안 올라간 최근 글 가운데 그림이 없거나 글이 바뀐 것."""
+        """작성 작업이 fish.audio 로 그릴 한장요약: 아직 네이버에 안 올라간 최근 글 가운데 그림이 없거나 글이 바뀐 것.
+        차례(v7.50): 승인된 글 → 한장요약만 남은 글(오래된 순) → 그 밖. 검수 중·다시 쓰는 중인 글은 글이 또 바뀌면 그림을 버리게 되므로
+        다른 글이 없을 때만 내준다(2026-12-11 실제: 최신 글부터 내줘서 준비 끝난 #38이 3시간 넘게 한장요약만 기다림)."""
         from . import blog_sheet as BS
-        allst, out = self._sheet_ai(), []
+        allst, cand = self._sheet_ai(), []
         since = _iso(_now() - timedelta(days=3))
-        for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('pending','approved') AND created >= ? ORDER BY (status='approved') DESC, id DESC", (since,)):
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('pending','approved') AND created >= ? ORDER BY id", (since,)):
             nv = json.loads(p["naver"] or "null") or {}
             if not nv or nv.get("posted"):
                 continue
@@ -1962,10 +1983,12 @@ class Blog:
             st = allst.get(str(p["id"])) or {}
             if not data or st.get("off") or (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY)):
                 continue
-            out.append({"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or "", BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
-                        "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"})
-            if len(out) >= n:
-                break
+            moving = p["status"] == "pending" and (bool((self.rv(p["id"]) or {}).get("busy"))
+                                                    or bool(self.db.one("SELECT 1 AS x FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],))))
+            rank = 0 if p["status"] == "approved" else 2 if moving else 1
+            cand.append((rank, p["id"], p, data))
+        out = [{"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or "", BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
+                "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"} for _, _, p, data in sorted(cand, key=lambda x: (x[0], x[1]))[:n]]
         return {"sheets": out}
 
     def sheet_ai_set(self, pid, url=None, fail=None):
@@ -2588,6 +2611,13 @@ class Blog:
                 self.publish_due()
                 return {"msg": f"{m} · 블로그스팟은 네이버에 올라간 뒤 {self._mins(c['blog_after_min'])} 지나서 나가요"}
             except ValueError as e:
+                need = self.naver_need(self.post_row(pid))
+                if need:                              # v7.50: 사람이 확인하면 풀리는 이유(숫자·내 사진)면 블로그스팟도 네이버를 기다린다(같은 글이라 먼저 나간 쪽이 원본으로 잡힌다)
+                    nv1 = json.loads(self.post_row(pid)["naver"] or "null") or {}
+                    nv1["hold"] = {"at": _iso(), "why": need}
+                    self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv1, ensure_ascii=False), _iso(), int(pid)))
+                    self.publish_due()
+                    return {"msg": f"승인했어요. 네이버에 올리려면 {need}이 남았어요(글 화면에서 확인). 블로그스팟은 네이버 뒤에 나가고, {self.NAVER_WAIT_H}시간 안에 확인이 없으면 블로그스팟만 나가요"}
                 self.publish_due()
                 return {"msg": f"승인했어요. 네이버는 못 올렸어요: {e} · 블로그스팟은 순서대로 나가요"}
         self.publish_due()
@@ -2639,9 +2669,39 @@ class Blog:
         if nv.get("posted"):
             t = datetime.fromisoformat(nv["posted"]) + timedelta(minutes=int(c["blog_after_min"]))
             return t if t > _now() else False
-        if nv.get("want") and p["approved"] and datetime.fromisoformat(p["approved"]) + timedelta(hours=self.NAVER_WAIT_H) > _now():
-            return True
+        if (nv.get("want") or nv.get("hold")) and p["approved"] and datetime.fromisoformat(p["approved"]) + timedelta(hours=self.NAVER_WAIT_H) > _now():
+            return True                               # hold(v7.50): 숫자·내 사진 확인이 남아 네이버에 아직 못 올린 글
         return False
+
+    def naver_need(self, p):
+        """네이버에 올리기 전에 사람이 확인할 것(없으면 빈 글): 근거를 못 찾은 숫자, 내 사진."""
+        nv = json.loads(dict(p).get("naver") or "null") or {}
+        if not nv or nv.get("posted"):
+            return ""
+        om = self.own.meta(dict(p).get("issue_id")) or {}
+        if om.get("photos") and not nv.get("own_ok"):
+            return "내 사진 확인"
+        return "숫자 확인" if nv.get("warn") else ""
+
+    def naver_stuck(self, days=7):
+        """승인했는데 네이버에 올라가지 않았고 줄에도 없는 글(v7.50): 사람이 봐야 풀린다. [{id, title, why, kind}]
+        kind: need(숫자·내 사진 확인) · fail(올리다 실패·끊김) · idle(네이버 발행을 누른 적 없음)."""
+        out, since = [], _iso(_now() - timedelta(days=days))
+        for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('approved','published') AND approved >= ? ORDER BY approved DESC", (since,)):
+            nv = json.loads(p["naver"] or "null") or {}
+            if not nv or nv.get("posted") or nv.get("want"):
+                continue
+            ego, need = nv.get("ego") or {}, self.naver_need(p)
+            if ego.get("state") == "running":
+                continue
+            if need:
+                kind, why = "need", need + (f"({', '.join(map(str, nv['warn']))[:60]})" if need == "숫자 확인" and isinstance(nv.get("warn"), list) else "") + "이 남아 네이버에 못 올렸어요"
+            elif ego.get("state") == "fail":
+                kind, why = "fail", str(ego.get("msg") or "네이버에 올리지 못했어요")[:140]
+            else:
+                kind, why = "idle", "네이버 발행을 아직 누르지 않았어요"
+            out.append({"id": p["id"], "title": p["title"], "why": why, "kind": kind, "blog": p["status"] == "published", "at": p["approved"]})
+        return out
 
     def publish_due(self):
         c, done = self.cfg(), 0
@@ -2950,7 +3010,7 @@ class Blog:
         last = (self.db.get_setting("blog_last") or {}).get("at", "")[:10]
         if n.strftime("%H:%M") >= c["daily_time"] and last != n.strftime("%Y-%m-%d") and (self.db.get_setting("blog_on") is not False or self._team_open()):      # 블로그(팀)이 일하는 중이면 글감은 모은다
             r = self.collect()
-            if r["ask"]:
+            if r["ask"] and not (c["auto_on"] and self.solo_on()):      # 자동 글쓰기가 켜져 있으면 예약 작업이 선별하므로 알리지 않는다(v7.50: 날마다 '붙여 넣어 주세요'가 울렸다)
                 self.notify(f"{r['msg']}. 선별 요청을 대화창에 붙여 넣어 주세요", "블로그 · 오늘 이슈", key="blog:day:" + n.strftime("%Y-%m-%d"))
         if n.strftime("%H:%M") >= c["daily_time"] and self.db.get_setting("blog_own_day") != n.strftime("%Y-%m-%d"):
             self.db.set_setting("blog_own_day", n.strftime("%Y-%m-%d"))      # 하루 한 번, 실패해도 그날 다시 하지 않는다
@@ -3111,9 +3171,14 @@ class Blog:
         for p in posts["done"]:
             p["views"] = (nviews.get(p["id"]) or {}).get("views")
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
+        try:
+            stuck = self.naver_stuck()
+        except Exception as e:      # noqa: BLE001
+            self.db.log("system", "error", f"네이버에 안 올라간 글 찾기 실패: {e}", _iso())
+            stuck = []
         th = self.keys().get("threads") or {}
         return {"helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "naver_stuck": stuck, "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},

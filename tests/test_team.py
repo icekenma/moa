@@ -1797,3 +1797,41 @@ def test_cover_and_sheet_templates(tmp_path):
     ps = [BS.fish_prompt(data, "연차", s) for s in range(5)]
     assert len(set(ps)) == 5 and all("한 글자도 바꾸지 말고" in p and "실존 인물·상표·가게 간판·국기" in p for p in ps)
     assert len(BS.SHEET_STYLES) == 5 and BS.sheet_style(1) != BS.sheet_style(2)
+
+
+def test_flow_fixes_sheet_order_quota_and_solo_art(env, tmp_path):
+    """v7.50 흐름 점검에서 고친 것: ① 한장요약은 준비가 끝난 글부터(오래된 순), 고쳐 쓰는 중인 글은 맨 뒤 ② 검수만 맡은 글(기본 글쓰기)은 조사팀 하루 몫에서 뺀다
+    ③ 기본 글쓰기 글도 15분 지나도록 대표 그림이 없으면 작성팀이 그린다(방금 올라온 글은 쓴 작업에 맡긴다)."""
+    rt, _ = env
+    b, t = rt.blog, rt.team
+    t.helpers_set(research=True, review=True)
+    nv = {"title": "연차 수당 계산", "intro": ["a"], "thumb": {"top": "연차", "big": "최대 25일", "sub": "수당 계산"}, "art": ["서류와 계산기"],
+          "compare": {"head": ["구분", "가", "나"], "rows": [["시간", "1", "2"], ["요일", "월", "화"]]}, "checklist": ["하나", "둘"],
+          "key3": [{"title": "핵심", "points": ["가나다"]}], "one_line": "한 줄", "sections": [{"heading": "x", "lines": ["y"]}]}
+    from datetime import timedelta
+    from moa.blog import _iso as iso, _now as nowf
+    ids = []
+    for i, mins in enumerate((120, 60, 5)):
+        at = iso(nowf() - timedelta(minutes=mins))
+        ids.append(rt.db.x("INSERT INTO bl_posts(issue_id,title,keyword,status,naver,content,chk,level,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (0, f"글 {i}", f"키워드{i} 수당", "pending", json.dumps(dict(nv, title=f"글 {i}"), ensure_ascii=False), "{}", "{}", "pass", at, at)))
+    old, mid, new = ids
+    assert [x["post"] for x in b.sheet_todo(3)["sheets"]] == [old, mid, new]                       # 오래된 글부터
+    rt.db.x("INSERT INTO bl_asks(kind,ref,prompt,status,created) VALUES('naver',?,?,'open',?)", (old, "고쳐", iso()))
+    assert [x["post"] for x in b.sheet_todo(3)["sheets"]] == [mid, new, old]                       # 고쳐 쓰는 중인 글은 글이 바뀔 수 있어 맨 뒤
+    rt.db.x("UPDATE bl_posts SET status='approved', approved=? WHERE id=?", (iso(), new))
+    assert b.sheet_todo(1)["sheets"][0]["post"] == new                                             # 승인된 글이 가장 먼저
+    rt.db.x("UPDATE bl_posts SET status='pending' WHERE id=?", (new,))
+    # 조사팀 하루 몫
+    n0 = t._today_works()
+    rt.db.x("INSERT INTO tm_work(issue_id,src,post_id,stage,round,title,why,created,updated) VALUES(0,0,?,?,1,?,?,?,?)", (mid, "review", "글 1", t.ADOPT_WHY, iso(), iso()))
+    assert t._today_works() == n0 and b.view()["helpers"]["picked_today"] == n0
+    # 기본 글쓰기 글의 대표 그림
+    t.save_cfg({"art": True})
+    assert t.cfg()["open"]
+    got = [x["post"] for x in t.art_todo()["art"]]
+    assert old in got and mid in got and new not in got                                            # 5분 전에 올라온 글은 아직 내주지 않는다(쓴 작업이 먼저 그린다)
+    # 자치구가 주어인 지역 소식은 선별 요청에 싣지 않는다(이름으로만 잡는다: 친구·연구·한국군 같은 말은 그대로)
+    from moa.blog import LOCAL_HEAD
+    assert LOCAL_HEAD.match("강남구, 겨울방학 영어캠프 40명 모집") and LOCAL_HEAD.match("강북구청, 학습 지원")
+    assert not any(LOCAL_HEAD.match(x) for x in ("서울시, 청년월세 지원 확대", "친구, 가족과 함께", "한국군, 훈련 시작", "연구, 새 결과", "부여군, 군비 부담"))

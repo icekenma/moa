@@ -161,7 +161,10 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if (!B.picks) B.picks = new Set(cands.slice(0, c.pick).map((x) => x.id));
     const rows = flowRows(v), goal = Math.max(1, A.posts || 1), nvToday = F.naver_today || 0;
     const next = F.next_auto ? whenLeft(F.next_auto).split(" · ")[0].replace("오늘 ", "") : "";
+    const meN = (v.rvg || []).filter((p) => needMe(p).length).length, waitN = (v.rvg || []).length - meN;
+    const onNv = (p) => !!(p.naver && p.naver.posted), qNv = P.queue.filter(onNv), qRest = P.queue.filter((p) => !onNv(p));
     const head = pend.length ? [`승인할 글 ${pend.length}편이 있어요`, "읽어 보고 승인하면 네이버까지 차례대로 올라가요"]
+      : meN ? [`확인할 글 ${meN}편이 있어요`, "숫자·사진 같은 확인이 끝나야 네이버에 올라가요"]
       : !A.on ? ["자동 글쓰기가 꺼져 있어요", asks.length ? "요청문을 직접 대화창에 붙여 넣어 처리해요" : "채널 탭에서 켜면 알아서 써요"]
       : nq.length ? ["네이버 발행을 기다리는 중", `다음 글이 ${whenLeft(nq[0].eta.naver).split(" · ")[1] || "곧"} 올라가요`]
       : A.work ? ["알아서 돌아가는 중", `${next} 자동 글쓰기가 ${asks.length ? `요청 ${asks.length}건을` : `글 ${A.now.posts}편을`} 처리해요`]
@@ -178,6 +181,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <div class="bl-goal-bar"><span style="width:${pct}%"></span></div>
         </div>
       </section>
+      ${stuckCard(v)}
       ${helpCard(v)}
       ${c.target !== "blogger" ? `<p class="bl-warnline">원본 블로그가 아직 연결되지 않았어요. <a href="#blog/chan">채널에서 연결</a></p>` : ""}
       <section class="bl-run" aria-label="자동 흐름">
@@ -194,8 +198,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${pend.length ? `<section class="bl-sec" id="bl-s-pend"><h2>내 차례 · 승인 <small>${c.expire_h}시간 지나면 닫혀요${c.auto_approve ? " · 점검 통과 글은 10분 뒤 자동 승인" : ""}</small></h2>
         ${pend.filter((p) => p.level === "pass" && !p.rv).length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>점검 통과 ${pend.filter((p) => p.level === "pass" && !p.rv).length}편 한 번에 승인</button>` : ""}
         ${pend.map(postCard).join("")}</section>` : ""}
-      ${(v.rvg || []).length ? `<details class="bl-fold" id="bl-s-prep"${opened("prep", false)} data-det="prep"><summary><b>준비 중 ${v.rvg.length}편</b><small>삽화·한장요약·검수가 끝나면 내 차례로 와요</small></summary>
-        ${v.rvg.map(prepCard).join("")}</details>` : ""}
+      ${(v.rvg || []).length ? `<details class="bl-fold" id="bl-s-prep"${opened("prep", false)} data-det="prep"><summary><b>${meN ? `내 확인 필요 ${meN}편${waitN ? ` · 준비 중 ${waitN}편` : ""}` : `준비 중 ${v.rvg.length}편`}</b><small>${meN ? "확인이 필요한 글은 기다려도 넘어오지 않아요" : "삽화·한장요약·검수가 끝나면 내 차례로 와요"}</small></summary>
+        ${[...v.rvg].sort((a, b) => needMe(b).length - needMe(a).length).map(prepCard).join("")}</details>` : ""}
       ${asks.length ? `<details class="bl-fold" id="bl-s-asks"${opened("asks", !A.on)} data-det="asks"><summary><b>대화창 요청 ${asks.length}건</b><small>${A.on ? `${next} 자동 글쓰기가 처리해요 · 급하면 직접` : "직접 처리"}</small></summary>
         ${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</details>` : ""}
       ${cands.length ? `<details class="bl-fold" id="bl-s-cands"${opened("cands", false)} data-det="cands"><summary><b>글감 후보 ${cands.length}개</b><small>점수 높은 순 · 자동 글쓰기가 위에서부터 써요</small></summary>
@@ -204,7 +208,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <small>${x.relaxed ? '<span class="bl-tag lo">기준 낮춤</span> ' : ""}${esc(x.angle || "")}${x.traffic ? ` · 검색 ${esc(x.traffic)}` : ""} · ${esc(x.source)}</small></span></label>
           <button type="button" class="bl-x" data-skip="${x.id}" aria-label="이 이슈 빼기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 15)}</button></li>`).join("")}</ul>
         <button type="button" class="bl-btn wide" data-articles>고른 ${B.picks.size}개 지금 글 요청 만들기</button></details>` : ""}
-      ${nq.length || P.queue.length ? `<details class="bl-fold" id="bl-s-nq"${opened("nq", false)} data-det="nq"><summary><b>발행 예정 ${nq.length + P.queue.length}편</b><small>네이버 간격 ${c.naver_gap_min}분 · 하루 ${c.naver_cap}편까지</small></summary>
+      ${nq.length || P.queue.length ? `<details class="bl-fold" id="bl-s-nq"${opened("nq", false)} data-det="nq"><summary><b>${nq.length || qRest.length ? `발행 예정 ${Math.max(nq.length, qRest.length)}편` : `블로그스팟 대기 ${qNv.length}편`}</b><small>${nq.length || qRest.length ? `네이버 간격 ${c.naver_gap_min}분 · 하루 ${c.naver_cap}편까지${qNv.length ? ` · 블로그스팟만 남은 글 ${qNv.length}편` : ""}` : "네이버에는 이미 올라갔고, 블로그스팟에는 시간을 두고 나가요"}</small></summary>
         ${nq.length ? `<ol class="bl-tl">${nq.map((p) => `<li><time>${esc(whenLeft(p.eta.naver).split(" · ")[0])}<small>${esc(whenLeft(p.eta.naver).split(" · ")[1] || "")}</small></time><a href="#blog/post?id=${p.id}">${esc(p.title)}</a></li>`).join("")}</ol>
         ${nq[0].eta.hold ? `<p class="bl-warnline">${esc(nq[0].eta.hold)}</p>` : ""}` : ""}
         ${P.queue.length ? `<div class="bl-qlist">${P.queue.map(postCard).join("")}</div>` : ""}</details>` : ""}
@@ -228,9 +232,21 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   }
 
   // v7.42: '준비 중' 글 — 기다리지 않고 내가 직접(대화창에 고쳐 쓰기 요청, fish.audio에 한장요약·삽화 요청)
+  // 준비 중인 이유 가운데 사람이 해야 풀리는 것(v7.50: 기다리면 되는 것과 섞여 있어 숫자 확인 글이 닫힐 때까지 묻혀 있었다)
+  const NEED_ME = /숫자 확인|지도에 없는|내 사진 확인|검수 결재/;
+  const needMe = (p) => (p.prep || []).filter((x) => NEED_ME.test(x));
   function prepCard(p) {
-    const can = (p.prep || []).some((x) => /다시 쓰는 중|보강 중|한장요약|삽화/.test(x));
-    return `<div class="bl-prep">${postCard(p)}${can ? `<button type="button" class="bl-btn bl-prep-go" data-prephand="${p.id}">내가 직접 하기</button>` : ""}</div>`;
+    const can = (p.prep || []).some((x) => /다시 쓰는 중|보강 중|한장요약|삽화/.test(x)), me = needMe(p);
+    return `<div class="bl-prep${me.length ? " me" : ""}">${me.length ? `<p class="bl-prep-me"><b>내 확인이 필요해요</b> ${esc(me.join(" · "))}<a href="#blog/post?id=${p.id}">글 화면에서 확인</a></p>` : ""}${postCard(p)}${can ? `<button type="button" class="bl-btn bl-prep-go" data-prephand="${p.id}">내가 직접 하기</button>` : ""}</div>`;
+  }
+  // 승인했는데 네이버에 올라가지 않은 글(v7.50)
+  function stuckCard(v) {
+    const S = v.naver_stuck || [];
+    if (!S.length) return "";
+    const K = { need: ["확인 필요", "wait"], fail: ["올리다 멈춤", "bad"], idle: ["안 누름", "off"] };
+    return `<section class="bl-card bl-stuck"><h2>네이버에 안 올라간 글 <small>${S.length}편 · 글 화면에서 확인하고 올려요</small></h2>
+      <ul>${S.slice(0, 6).map((x) => `<li><a href="#blog/post?id=${x.id}"><span><b>${esc(x.title)}</b><small>${esc(x.why)}${x.blog ? " · 블로그스팟에는 나감" : " · 블로그스팟도 기다리는 중"}</small></span><em class="bl-pill ${K[x.kind][1]}">${K[x.kind][0]}</em></a></li>`).join("")}</ul>
+      ${S.length > 6 ? `<p class="bl-sub">외 ${S.length - 6}편은 글 › 발행됨 › '네이버 안 올림'에서 봐요.</p>` : ""}</section>`;
   }
 
   function prepSheet(h) {
@@ -280,7 +296,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const tabs = [["pending", "대기"], ...((v.rvg || []).length ? [["review", "준비 중"]] : []), ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
     // 네이버에 이미 올라간 글은 블로그스팟을 기다리는 중이어도 '발행됨'에 둔다(v6.46: 네이버가 먼저라 '발행 예정'에 있으면 안 올라간 것처럼 보였다)
     const onNv = (p) => !!(p.naver && p.naver.posted), at = (p) => (onNv(p) ? p.naver.posted : p.published) || p.published || "";
-    const P = { ...v.posts, review: v.rvg || [], queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
+    const P = { ...v.posts, review: [...(v.rvg || [])].sort((a, b) => needMe(b).length - needMe(a).length), queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
     if (!B.tabSet && !(P[B.tab] || []).length) B.tab = (tabs.find(([k]) => P[k].length) || ["pending"])[0];      // 처음 들어오면 글이 있는 탭부터
     const q = (B.pq || "").trim().toLowerCase(), nf = B.pnv || "all";
     let list = P[B.tab] || [];

@@ -838,11 +838,12 @@ class Blog:
         return self.cover_prompt(p)
 
     def sheet_cover(self, p, nv=None):
-        """이 글의 대표 이미지를 한장요약 제목 띠로 만드는가(v7.60): 설정이 켜져 있고, 내 사진·이미 받은 대표 삽화가 없고,
-        한장요약을 그릴 내용이 있으며 아직 포기(실패 SHEET_AI_TRY번·사람이 끔)하지 않았다. 참이면 대표 삽화를 따로 요청하지 않는다."""
+        """이 글의 대표 이미지를 한장요약 제목 띠로 만드는가(v7.60): 설정이 켜져 있고, 내 사진이 들어가는 글이 아니고,
+        한장요약을 그릴 내용이 있으며 아직 포기(실패 SHEET_AI_TRY번·사람이 끔)하지 않았다. 참이면 대표 삽화를 따로 요청하지 않는다.
+        v7.61: 예전 방식으로 대표 삽화를 이미 받은 글도 한장요약이 있으면 제목 띠를 대표 이미지로 쓴다(사용자가 그런 글 #49를 보여 주며 요청했다)."""
         p = dict(p)
         try:
-            if not self.cfg().get("sheet_cover") or self.art_files(p["id"]) or (self.own.meta(p.get("issue_id")) or {}).get("photos"):
+            if not self.cfg().get("sheet_cover") or (self.own.meta(p.get("issue_id")) or {}).get("photos"):
                 return False
             nv = nv if nv is not None else (json.loads(p.get("naver") or "null") or {})
             return bool(nv) and bool(self._sheet_open(p, nv) or self._sheet_ai_file(p, nv))
@@ -1904,12 +1905,12 @@ class Blog:
         if mine:
             arts = []                             # 내 사진이 있으면 그것이 대표 그림
         banner = False
-        if not mine and not arts and self.cfg().get("sheet_cover"):       # v7.60: 대표 이미지 = fish.audio 한장요약의 제목 띠(+ 앱이 그린 아이콘 줄). 삽화를 따로 요청하지 않는다
+        if not mine and self.cfg().get("sheet_cover"):       # v7.60: 대표 이미지 = fish.audio 한장요약의 제목 띠(+ 앱이 그린 아이콘 줄). 삽화를 따로 요청하지 않는다
             sf = self._sheet_ai_file(p, nv)
             if sf:
                 from .blog_art import thumb_of
                 from .blog_sheet import head_cover
-                hd = (self._sheet_ai().get(str(p["id"])) or {}).get("head")
+                hd = self._sheet_head_of(p["id"], sf)
                 cover = safe("대표(한장요약 띠)", lambda: head_cover(pre + "-thumb.jpg", sf, hd, thumb_of(nv, p["keyword"] or ""), int(pid)))
                 banner = bool(cover)
         base = None if banner else arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진
@@ -2208,6 +2209,23 @@ class Blog:
         allst[str(p["id"])] = st
         self.db.set_setting("blog_sheet_ai", allst)
         return {"ok": True, "sheet_ai": self.sheet_ai_view(pid)}
+
+    def _sheet_head_of(self, pid, f):
+        """이 글 한장요약의 제목 띠 높이. v7.60 전에 받은 그림처럼 적어 둔 값이 없으면 한 번 찾아 적어 둔다."""
+        allst = self._sheet_ai()
+        st = allst.get(str(int(pid))) or {}
+        if st.get("head"):
+            return st["head"]
+        try:
+            from PIL import Image
+            from . import blog_sheet as BS
+            hd, found = BS.head_cut(Image.open(f))
+            st.update({"head": round(hd, 4), "head_how": "auto" if found else "default"})
+            allst[str(int(pid))] = st
+            self.db.set_setting("blog_sheet_ai", allst)
+            return st["head"]
+        except Exception:      # noqa: BLE001
+            return None
 
     def sheet_head(self, pid, head=None, d=None):
         """대표 이미지로 자를 높이를 사람이 고친다(v7.60): head = 비율, 또는 d = 지금 값에서 더하고 뺄 만큼(±0.01 = 조금)."""

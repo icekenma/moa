@@ -1893,6 +1893,15 @@ def test_cover_from_sheet_header_one_fish_image(env, tmp_path):
     blocks = b.naver_blocks(pid, nv, row(), "", "맛집")                              # 실제 글 조각: 대표 이미지가 제목 띠로 만들어진다
     first = next(x["img"] for x in blocks if isinstance(x, dict) and x.get("img"))
     assert first.endswith(f"p{pid}-thumb.jpg") and Image.open(first).size[0] == 1200 and Image.open(first).size[1] < 700
+    # v7.61: 예전 방식으로 대표 삽화를 이미 받은 글도 한장요약이 있으면 제목 띠가 대표 이미지다. 적어 둔 높이가 없으면 한 번 찾아 적는다
+    art = str(tmp_path / "otter.jpg")
+    Image.new("RGB", (1024, 1024), (90, 60, 40)).save(art)
+    b.art_files = lambda _pid: [art]
+    st = b._sheet_ai(); st[str(pid)].pop("head"); rt.db.set_setting("blog_sheet_ai", st)
+    blocks = b.naver_blocks(pid, nv, row(), "", "맛집")
+    first = next(x["img"] for x in blocks if isinstance(x, dict) and x.get("img"))
+    assert first.endswith(f"p{pid}-thumb.jpg") and Image.open(first).size[1] < 700 and b.sheet_ai_view(pid)["head_how"] == "auto" and b.sheet_ai_view(pid)["cover"]
+    del b.art_files
     # 글이 다시 쓰이면 예전 한장요약은 못 쓴다 → 다시 그릴 차례, 여전히 삽화는 요청하지 않는다
     nv["one_line"] = "바뀐 결론"
     rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))

@@ -189,8 +189,8 @@ class Lab:
             body = len(re.sub(r"\s+", "", " ".join(map(str, list(nv.get("intro") or []) + [x for sec in nv.get("sections") or [] for x in (sec.get("lines") or [])]
                                                          + [str(q.get("a") or "") for q in nv.get("faq") or [] if isinstance(q, dict)]))))
             sh = sheets.get(str(p["id"])) if isinstance(sheets, dict) else None
-            # 대표 이미지를 한장요약 제목 띠로 만든 글(v7.60): 자를 높이(head)가 적혀 있고 따로 받은 대표 삽화가 없다 → 컨셉·글자 틀 대신 이 이름으로 견준다
-            banner = bool(sh and sh.get("file") and not sh.get("off") and sh.get("head") and not self.b.art_files(p["id"]))
+            # 대표 이미지를 한장요약 제목 띠로 만든 글(v7.60): 자를 높이(head)가 적혀 있다(v7.60 뒤에 그림을 받았거나 글을 만든 글) → 컨셉·글자 틀 대신 이 이름으로 견준다
+            banner = bool(sh and sh.get("file") and not sh.get("off") and sh.get("head"))
             ck = cmap.get(str(p["id"]))
             now = rows[-1][1] if rows else None
             wk = (today - timedelta(days=7)).isoformat()

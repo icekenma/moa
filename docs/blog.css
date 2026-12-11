@@ -640,3 +640,5 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-vb-g figure{margin:0;position:relative;display:flex;flex-direction:column;gap:4px}
 .bl-vb-g img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:var(--line)}
 .bl-vb-g .bl-in{font-size:12.5px;padding:7px 9px}
+.bl-shop-btns{display:flex;gap:6px;flex:none}
+.bl-shop-map{flex:none;padding:7px 12px;font-size:12.5px;text-decoration:none;color:#03A94D;border-color:#BFE6CF}

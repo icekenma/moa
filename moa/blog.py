@@ -1796,7 +1796,9 @@ class Blog:
         if not self._is_cmp(p) or not nv:
             return None
         ph = self.shop_photos(pid)
-        return {"shops": [{"name": n, "photos": [x["file"] for x in ph if x["shop"] == n]} for n in self.shop_names(p, nv)],
+        addr = {x["name"]: x["addr"] for x in self.places(nv, p)}
+        return {"shops": [{"name": n, "photos": [x["file"] for x in ph if x["shop"] == n],      # map: 네이버 지도 검색어(가게 이름 + 시·구, v7.28)
+                           "map": " ".join([n] + (addr.get(n) or "").split()[:2])} for n in self.shop_names(p, nv)],
                 "can": p["status"] in ("pending", "approved") and not nv.get("posted"), "max": self.SHOP_MAX}
 
     def shop_photo_add(self, pid, shop, data, mine=False):

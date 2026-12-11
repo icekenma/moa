@@ -443,9 +443,9 @@ def thumb(path, art, t, seed=0, chip=""):
         im.paste(Image.new("RGB", (S, S), (255, 190, 0)), (0, 0), gl.filter(ImageFilter.GaussianBlur(12)))
         ImageDraw.Draw(im).polygon(poly, fill=(255, 212, 50))
 
-    fb = _fit_font(d, safe(t["big"], font("black", 170)), "black", 168 if len(t["big"]) <= 7 else 150, S - 110, 84)   # v7.45: 글자를 줄여 그림(수달)이 덜 가려지게
+    fb = _fit_font(d, safe(t["big"], font("black", 170)), "black", 128 if len(t["big"]) <= 7 else 114, S - 140, 76)   # v7.45: 글자를 줄여 그림(수달)이 덜 가려지게. v7.52: 큰 줄이 과하고 머리말이 작다고 해서 다시 맞춤
     big = safe(t["big"], fb)
-    ft = _fit_font(d, safe(t["top"], font("black", 72)), "black", 72, S - 140, 44) if t.get("top") else None
+    ft = _fit_font(d, safe(t["top"], font("black", 80)), "black", 80, S - 140, 48) if t.get("top") else None
     fs = _fit_font(d, safe(t["sub"], font("black", 66)), "black", 66, S - 140, 42) if t.get("sub") else None
     hb = fb.size
     total = (ft.size + 18 if ft else 0) + hb + 58 + (fs.size if fs else 0)

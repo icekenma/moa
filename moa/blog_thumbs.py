@@ -89,9 +89,9 @@ def draw(kind, path, art, t, seed=0, chip=""):
     if kind == 1:                                                   # 흰 카드
         im = cover_crop(S, S)
         d = ImageDraw.Draw(im)
-        ft = fit(d, t["top"], "black", 42, S - 260, 30) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 136 if len(t["big"]) <= 7 else 120, S - 180, 76)
-        fs = fit(d, t["sub"], "black", 50, S - 200, 34) if t.get("sub") else None
+        ft = fit(d, t["top"], "black", 62, S - 220, 40) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 106 if len(t["big"]) <= 7 else 96, S - 200, 70)
+        fs = fit(d, t["sub"], "black", 54, S - 200, 36) if t.get("sub") else None
         h = 40 + (ft.size + 26 + 18 if ft else 0) + fb.size + 14 + (fs.size + 22 if fs else 0) + IC_H + 26
         top_y = S - 44 - h
         box = [44, top_y, S - 44, S - 44]
@@ -118,9 +118,9 @@ def draw(kind, path, art, t, seed=0, chip=""):
     elif kind == 2:                                                 # 색 띠
         im = cover_crop(S, S)
         d = ImageDraw.Draw(im)
-        ft = fit(d, t["top"], "black", 50, S - 200, 34) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 144 if len(t["big"]) <= 7 else 128, S - 140, 76)
-        fs = fit(d, t["sub"], "black", 44, S - 300, 30) if t.get("sub") else None
+        ft = fit(d, t["top"], "black", 64, S - 180, 40) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 110 if len(t["big"]) <= 7 else 100, S - 160, 70)
+        fs = fit(d, t["sub"], "black", 50, S - 280, 34) if t.get("sub") else None
         h = 58 + (ft.size + 12 if ft else 0) + fb.size + 16 + (fs.size + 22 + 22 if fs else 0) + IC_H + 22
         cut = S - h
         m = Image.new("L", (S, S), 0)
@@ -153,9 +153,9 @@ def draw(kind, path, art, t, seed=0, chip=""):
         im = Image.composite(Image.new("RGB", (S, S), (10, 12, 20)), im, low)
         d = ImageDraw.Draw(im)
         x = 80
-        ft = fit(d, t["top"], "black", 52, S - 260, 34) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 148 if len(t["big"]) <= 7 else 132, S - 2 * x - 20, 76)
-        fs = fit(d, t["sub"], "black", 52, S - 2 * x, 34) if t.get("sub") else None
+        ft = fit(d, t["top"], "black", 66, S - 240, 40) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 114 if len(t["big"]) <= 7 else 102, S - 2 * x - 20, 70)
+        fs = fit(d, t["sub"], "black", 54, S - 2 * x, 36) if t.get("sub") else None
         h = (ft.size + 30 if ft else 0) + fb.size + 28 + (fs.size if fs else 0)
         y = S - (IC_H + 56 if icons else 96) - h
         if ft:
@@ -175,9 +175,9 @@ def draw(kind, path, art, t, seed=0, chip=""):
         im = Image.new("RGB", (S, S), A)
         pad = 46
         d = ImageDraw.Draw(im)
-        ft = fit(d, t["top"], "black", 50, S - 300, 34) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 122 if len(t["big"]) <= 7 else 108, S - 2 * pad - 80, 70)
-        fs = fit(d, t["sub"], "black", 44, S - 2 * pad - 80, 30) if t.get("sub") else None
+        ft = fit(d, t["top"], "black", 58, S - 280, 38) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 100 if len(t["big"]) <= 7 else 90, S - 2 * pad - 80, 64)
+        fs = fit(d, t["sub"], "black", 48, S - 2 * pad - 80, 32) if t.get("sub") else None
         bh = 54 + fb.size + 36 + (fs.size + 16 if fs else 0) + IC_H + 14
         ph_h = S - 2 * pad - 22 - bh
         photo = cover_crop(S - 2 * pad, ph_h)

@@ -363,8 +363,9 @@ def fish_prompt(data, subject="", style=0):
     lines = [f"세로형 한국어 인포그래픽 한 장(블로그용 '한장요약' 카드). {st['look']}. "
              "글자는 아래 따옴표 안의 한국어를 한 글자도 바꾸지 말고 정확히 그대로 쓰고(맞춤법을 고치거나 줄이지 않는다), 그 밖의 글자·숫자·로고·워터마크는 넣지 않는다. "
              f"제목은 {st['title']}, 본문은 깔끔하고 읽기 쉬운 고딕(프리텐다드 느낌), 금액·시간·숫자는 굵게 강조. 실존 인물·상표·가게 간판·국기는 그리지 않는다.",
-             f"[맨 위] {st['label']} {q(data['chip'])}, 그 아래 아주 큰 제목 {q(data['big'])}, 그 아래 부제 {q(data['sub'])}."
-             + (f" 제목 옆에 주제({subject})를 보여 주는 그림 하나(글자 없음, 템플릿 분위기에 맞게)." if subject else "")]
+             f"[맨 위 제목 띠] 그림 높이의 맨 위 약 {round(HEAD * 100)}%를 가로 끝에서 끝까지 쓰는 제목 띠 한 덩어리. 왼쪽에 {st['label']} {q(data['chip'])}, 그 아래 아주 큰 제목 {q(data['big'])}, 그 아래 부제 {q(data['sub'])}."
+             + (f" 오른쪽에 주제({subject})를 보여 주는 크고 먹음직스럽거나 또렷한 그림 하나(글자 없음, 템플릿 분위기에 맞게)." if subject else " 오른쪽에 주제를 보여 주는 또렷한 그림 하나(글자 없음).")
+             + " 이 제목 띠만 따로 잘라 블로그 대표 이미지로 쓴다: 띠 안의 글자와 그림이 띠 밖으로 넘치거나 잘리지 않게 하고, 띠 아래에는 빈 줄을 조금 둔 뒤 첫 카드를 시작해 띠가 끝나는 곳이 또렷이 보이게 한다."]
     for i, p in enumerate(data["panels"]):
         no = "①②③④⑤⑥"[i]
         head = f"[{i + 1}번 카드: {st['panels'][i % 6]} {st['head']} {q(no + ' ' + p['title'])}]"
@@ -381,6 +382,79 @@ def fish_prompt(data, subject="", style=0):
         lines.append(f"[맨 아래] {st['foot']} {q(data['foot'])}")
     lines.append("카드가 둘씩 나란히 놓일 수 있으면 나란히, 표가 넓으면 한 줄 전체를 쓴다.")
     return "\n".join(lines)
+
+
+# ---------- 제목 띠를 잘라 대표 이미지로(v7.60, 2026-12-12 사용자: "글 하나에 이미지 두 개를 fish.audio에 요청하지 말고 한장요약 하나만 요청해서,
+# 대표 이미지는 한장요약 상단 타이틀 이미지를 활용해서 구성") ----------
+HEAD = 0.28                  # 요청문에 적는 제목 띠 높이, 끝나는 곳을 못 찾았을 때의 자리
+HEAD_LO, HEAD_HI = 0.12, 0.6  # 받는 범위
+
+
+def head_cut(im):
+    """한장요약 그림에서 제목 띠가 끝나는 높이(그림 높이에 대한 비율)와 찾았는지. 첫 카드의 윗변처럼 가로로 길게 이어진 경계를 찾는다.
+    실제 그림 10장으로 맞춰 봤을 때 7장쯤 맞았다 — 그리는 쪽이 눈으로 잰 값(head)을 주면 그 값을 쓰고, 이것은 그 값이 없을 때만 쓴다."""
+    from PIL import ImageChops
+    g = im.convert("L").resize((400, max(80, round(im.height * 400 / im.width))))
+    w, h = g.size
+    px = g.tobytes()
+    dv = ImageChops.difference(g.crop((0, 0, w, h - 1)), g.crop((0, 1, w, h))).tobytes()
+    frac = [sum(1 for x in dv[y * w:(y + 1) * w] if x > 22) / w for y in range(h - 1)]
+    hit = next((y for y in range(int(h * 0.2), int(h * 0.36)) if frac[y] >= 0.5), None)
+    if hit is None:
+        return HEAD - 0.02, False
+
+    def calm(y):                              # 줄 안의 밝기가 고르면 빈 바탕(띠와 카드 사이)
+        row = px[y * w:(y + 1) * w]
+        m = sum(row) / w
+        return (sum((x - m) ** 2 for x in row) / w) ** 0.5 < 14
+
+    top = hit
+    while top > hit - int(h * 0.035) and top > 0 and calm(top - 1):
+        top -= 1
+    return round(((top + hit) / 2 if top < hit else hit - 1) / h, 4), True
+
+
+def head_cover(path, sheet, head, t=None, seed=0):
+    """대표 이미지: 한장요약의 제목 띠(위에서 head 비율까지)를 폭 1200으로 맞추고, 아이콘 줄(있으면)을 앱이 그려 아래에 붙인다. 실패하면 None."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageStat
+    from . import blog_art as BA
+    from . import blog_icons as BI
+    src = Image.open(sheet).convert("RGB")
+    head = max(HEAD_LO, min(HEAD_HI, float(head or HEAD)))
+    band = src.crop((0, 0, src.width, max(40, round(src.height * head))))
+    S = 1200
+    if band.width != S:
+        band = band.resize((S, round(band.height * S / band.width)), Image.LANCZOS)
+        if src.width < S:                     # 1K 그림을 키웠으면 살짝 또렷하게
+            band = band.filter(ImageFilter.UnsharpMask(radius=1.4, percent=60, threshold=2))
+    icons = (t or {}).get("icons") or []
+    if not icons or not BA.font("black", 40):
+        band.save(path, "JPEG", quality=92)
+        return path
+    edge = tuple(int(v) for v in ImageStat.Stat(band.crop((0, band.height - 14, S, band.height))).mean)      # 띠 아랫변의 색에 맞춘다
+    dark = (edge[0] * 299 + edge[1] * 587 + edge[2] * 114) / 1000 < 140
+    bg = tuple(max(0, int(c * 0.82)) for c in edge) if dark else (255, 255, 255)
+    ink, lab, soft, sep = ("#0E1018", (255, 255, 255), "#F2F4F8", tuple(min(255, c + 46) for c in bg)) if dark else ("#12141C", (34, 38, 46), "#EEF1F5", (226, 229, 234))
+    from .blog_thumbs import ACCENTS, NAMES
+    acc = ACCENTS[(int(seed) // len(NAMES)) % len(ACCENTS)][0]
+    IC_H = 196
+    im = Image.new("RGB", (S, band.height + IC_H), bg)
+    im.paste(band, (0, 0))
+    d = ImageDraw.Draw(im)
+    x0, x1, y0 = 70, S - 70, band.height + 14
+    cw = (x1 - x0) / len(icons)
+    for i, it in enumerate(icons):
+        cx = x0 + cw * i + cw / 2
+        ic = BI.render(it["icon"], 46, ink, acc, soft)
+        im.paste(ic, (int(cx - ic.width / 2), int(y0 + 56 - ic.height / 2)), ic)
+        name = BA.safe_text(it["label"], BA.font("black", 40)) or it["label"]
+        f2 = BA._fit_font(d, name, "black", 40, cw - 14, 28)
+        d = ImageDraw.Draw(im)
+        d.text((cx, y0 + 122), name, font=f2, fill=lab, anchor="mt")
+        if i:
+            d.line([(x0 + cw * i, y0 + 22), (x0 + cw * i, y0 + 156)], fill=sep, width=2)
+    im.save(path, "JPEG", quality=92)
+    return path
 
 
 def data_key(data):

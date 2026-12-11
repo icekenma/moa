@@ -1347,7 +1347,7 @@ class Team:
             return None
         if self._art_waiting(p):                    # 작성팀이 대표 삽화를 넣을 때까지 잠깐 기다린다(통과하면 곧바로 나가므로)
             return None
-        if dict(p).get("origin") != "team" and (self.blog._art_wait(p) or (self.blog.cover_art_must(p) and not self.blog.art_files(p["id"]))):
+        if dict(p).get("origin") != "team" and (self.blog._art_wait(p) or self.blog.cover_missing(p)):
             return None                             # 기본 글쓰기 글: 그 작업이 삽화를 넣을 때까지(가게 비교 글은 그림이 꼭 있어야 한다)
         chk, res = json.loads(p["chk"] or "{}"), json.loads(p["research"] or "{}")
         facts = self._fact_lines(res)
@@ -1518,6 +1518,8 @@ class Team:
         가게 비교 정리 글은 다르다(v6.97): 총무의 삽화 스위치·삽화 설명·한도와 상관없이 그림이 올 때까지 필요하다고 본다(대표 그림이 꼭 있어야 하는 글)."""
         if self.blog.art_files(p["id"]) or (self.blog.own.meta(p["issue_id"]) or {}).get("photos"):
             return ""
+        if self.blog.sheet_cover(p):                # v7.60: 대표 이미지는 한장요약 제목 띠로 만든다 → 삽화를 따로 그리지 않는다(글 하나에 fish.audio 그림 한 장)
+            return ""
         if self.blog.cover_art_must(p):
             return self.blog.cover_prompt(p)
         if not self.cfg()["art"]:
@@ -1534,6 +1536,8 @@ class Team:
     def _art_waiting(self, p):
         """검수를 미룰까: 삽화가 필요하고, 아직 내줄 횟수가 남았고, 글이 올라온 지 ART_WAIT_MIN이 안 됐다.
         가게 비교 정리 글은 그림이 들어올 때까지 계속 미룬다(그림 없이는 나가지 못하는 글이라 검수 비용만 든다)."""
+        if self.blog.sheet_cover(p):                # 한장요약이 대표 이미지인 글: 한장요약이 들어올 때까지 잠깐(가게 비교 글은 들어올 때까지)
+            return self.blog.cover_missing(p) or self.blog._art_wait(p)
         if not self._art_need(p):
             return False
         if self.blog.cover_art_must(p):

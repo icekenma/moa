@@ -115,6 +115,7 @@ DEFAULTS = {
     "focus": [],                   # 다루는 주제(이슈 갈래). 비어 있으면 전부. 적혀 있으면 그 밖의 이슈는 점수가 높아도 채택하지 않는다(v6.43)
     "grade_gate": True,            # 채점이 믿을 만해지면(글 20편·상관 0.4) 기준 아래 글을 한 번에·자동 승인에서 빼고 보강을 요청한다. 그 전에는 아무 영향 없음
     "grade_min": 60,               # 그 기준 점수
+    "sheet_cover": True,           # 대표 이미지를 fish.audio 한장요약의 제목 띠로 만든다(v7.60: 글 하나에 그림 한 장만 요청). 끄면 예전처럼 대표 삽화를 따로 그린다
     "trend_auto": False,           # '요즘 이야기' 글도 자동 승인에 넣는다(v7.58, 기본 꺼짐: 통계 해석이 섞이는 글이라 사람이 읽고 승인하는 것이 기본)
     "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
@@ -482,7 +483,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "trend_auto", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_vibe", "own_compare", "own_usage"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "trend_auto", "sheet_cover", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_vibe", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -836,12 +837,37 @@ class Blog:
         """가게 비교 정리 글의 대표 그림 설명(v7.45부터 수달 주인공, cover_prompt 와 같음)."""
         return self.cover_prompt(p)
 
+    def sheet_cover(self, p, nv=None):
+        """이 글의 대표 이미지를 한장요약 제목 띠로 만드는가(v7.60): 설정이 켜져 있고, 내 사진·이미 받은 대표 삽화가 없고,
+        한장요약을 그릴 내용이 있으며 아직 포기(실패 SHEET_AI_TRY번·사람이 끔)하지 않았다. 참이면 대표 삽화를 따로 요청하지 않는다."""
+        p = dict(p)
+        try:
+            if not self.cfg().get("sheet_cover") or self.art_files(p["id"]) or (self.own.meta(p.get("issue_id")) or {}).get("photos"):
+                return False
+            nv = nv if nv is not None else (json.loads(p.get("naver") or "null") or {})
+            return bool(nv) and bool(self._sheet_open(p, nv) or self._sheet_ai_file(p, nv))
+        except Exception:      # noqa: BLE001
+            return False
+
+    def cover_missing(self, p):
+        """가게 비교 글인데 fish.audio 그림(대표 삽화, 또는 대표 이미지로 쓸 한장요약)이 아직 없다 → 승인·발행하지 않는다(v6.97 관문, v7.60부터 한장요약도 인정)."""
+        p = dict(p)
+        if not self.cover_art_must(p) or self.art_files(p["id"]):
+            return False
+        try:
+            nv = json.loads(p.get("naver") or "null") or {}
+            return not (self.cfg().get("sheet_cover") and nv and self._sheet_ai_file(p, nv))
+        except Exception:      # noqa: BLE001
+            return True
+
     def _art_wait(self, p):
         """삽화를 기다릴 글인가: 글에 삽화 설명이 있는데 아직 한 장도 없고, 오늘 삽화 한도가 남았고, 글이 올라온 지 ART_WAIT_MIN분이 안 됐다."""
         try:
             nv = json.loads(p["naver"] or "null") or {}
         except ValueError:
             return False
+        if self.sheet_cover(p, nv):                # 대표 이미지가 한장요약에서 나오는 글(v7.60): 삽화가 아니라 한장요약을 기다린다
+            return self._sheet_open(p, nv) and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.ART_WAIT_MIN * 60
         if not nv.get("art") or self.art_files(p["id"]):
             return False
         if self._art_today() >= int(self.cfg().get("auto_art") or 0):
@@ -853,6 +879,12 @@ class Blog:
         보여 주기만 한다(승인·발행 관문은 approve·_art_wait 그대로)."""
         p = dict(p)
         if p.get("status") != "pending" or self.art_files(p["id"]):
+            return None
+        if self.sheet_cover(p):                    # v7.60: 대표 이미지는 한장요약 제목 띠 — 삽화가 아니라 한장요약이 들어오면 된다
+            if self.cover_missing(p):
+                return {"state": "must", "sheet": True, "msg": "한장요약(fish.audio)을 기다리는 중이에요. 대표 이미지는 그 위쪽 제목 띠로 만들어요. 가게 비교 글은 이 그림이 들어와야 승인할 수 있어요."}
+            if self._art_wait(p):
+                return {"state": "wait", "sheet": True, "msg": "한장요약(fish.audio)을 만드는 중이에요. 대표 이미지는 그 위쪽 제목 띠로 만들어요."}
             return None
         for h in self.art_src:
             r = h(p)
@@ -1669,10 +1701,10 @@ class Blog:
                 out.append("보강 중")
             a = self.art_state(p)
             if a and a.get("state") in ("wait", "must"):
-                out.append("대표 삽화 기다림")
+                out.append("한장요약 기다림" if a.get("sheet") else "대표 삽화 기다림")
             nv = json.loads(p.get("naver") or "null") or {}
             if nv and not nv.get("posted"):
-                if self._sheet_open(p, nv) and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.PREP_MAX_H * 3600:
+                if "한장요약 기다림" not in out and self._sheet_open(p, nv) and (_now() - datetime.fromisoformat(p["created"])).total_seconds() < self.PREP_MAX_H * 3600:
                     out.append("한장요약 기다림")
                 if nv.get("warn"):
                     out.append("숫자 확인 필요")
@@ -1700,10 +1732,10 @@ class Blog:
         if nv and not nv.get("posted") and self._sheet_open(p, nv):
             from . import blog_sheet as BS
             data, _ = self._sheet_job(p, nv)
-            out["sheet"] = {"prompt": BS.fish_prompt(data, p["keyword"] or "", BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
+            out["sheet"] = {"prompt": BS.fish_prompt(data, self._sheet_subject(p), BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
                             "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"}
         st = self.art_state(p)
-        if st and st.get("state") in ("wait", "must"):
+        if st and st.get("state") in ("wait", "must") and not st.get("sheet"):
             want = self.art_need(p) if dict(p).get("origin") == "team" else ""
             if not want:
                 art = [x for x in (nv.get("art") or []) if str(x).strip()]
@@ -1728,7 +1760,8 @@ class Blog:
         if h.get("sheet"):
             todo.append(f"- 한장요약: (고쳐 쓰기가 있었으면 그 뒤 prep_hand 를 다시 불러 새 sheet 로) fish.audio 이미지 탭에서 sheet.prompt 그대로, sheet.settings(GPT Image 2·3:4·1K·중간·1장)로 만든다. "
                         "확대해서 sheet.check 의 글자가 한 글자도 다르지 않은지 맞춰 보고, 다르면 한 번만 다시 만든다. 맞으면 src 의 thumbnail.jpg 를 0.png 로 바꿔 "
-                        f"`await api('POST','/api/blog/post/{pid}/sheet_ai',{{url: 주소}})`(404면 0.jpg), 두 번 다 틀리면 `{{fail:'무엇이 틀렸는지'}}`로 알린다.")
+                        "이 그림의 맨 위 제목 띠를 잘라 글의 대표 이미지로 쓰므로, 제목 띠(머리말·큰 제목·부제와 주제 그림)가 끝나고 첫 카드가 시작되기 바로 위의 높이를 그림 전체 높이에 대한 비율(보통 0.22~0.32)로 재서 head 로 함께 보낸다: "
+                        f"`await api('POST','/api/blog/post/{pid}/sheet_ai',{{url: 주소, head: 0.27}})`(404면 0.jpg), 두 번 다 틀리면 `{{fail:'무엇이 틀렸는지'}}`로 알린다.")
         if not todo:
             return ""
         return "\n".join([
@@ -1870,7 +1903,16 @@ class Blog:
                                                                                          text=f"{p['keyword'] or ''} {nv.get('title', '')}", queries=nv.get("photo_q")))) or []
         if mine:
             arts = []                             # 내 사진이 있으면 그것이 대표 그림
-        base = arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진
+        banner = False
+        if not mine and not arts and self.cfg().get("sheet_cover"):       # v7.60: 대표 이미지 = fish.audio 한장요약의 제목 띠(+ 앱이 그린 아이콘 줄). 삽화를 따로 요청하지 않는다
+            sf = self._sheet_ai_file(p, nv)
+            if sf:
+                from .blog_art import thumb_of
+                from .blog_sheet import head_cover
+                hd = (self._sheet_ai().get(str(p["id"])) or {}).get("head")
+                cover = safe("대표(한장요약 띠)", lambda: head_cover(pre + "-thumb.jpg", sf, hd, thumb_of(nv, p["keyword"] or ""), int(pid)))
+                banner = bool(cover)
+        base = None if banner else arts[0] if arts else (photos[0] if photos else None)       # 대표 그림 바탕: AI 삽화가 있으면 그것, 없으면 주제 사진
         if base:
             words = (p["keyword"] or nv.get("title", "")).split()
             lines = nv.get("cover") or [" ".join(words[:max(1, len(words) // 2)])[:12], " ".join(words[max(1, len(words) // 2):])[:12]]
@@ -1888,7 +1930,7 @@ class Blog:
         team = self.TEAM_LOOK and dict(p).get("origin") == "team"    # v6.81 팀 글 빨간 표시 — v7.19 블로그를 하나로 합치며 끔(모든 글이 같은 모습)
         if team and cover:
             safe("팀 테두리", lambda: BC.frame(cover))
-        if mascot and cover:
+        if mascot and cover and not banner:        # 한장요약 띠는 그림과 글자가 꽉 차 있어 딱지를 얹지 않는다
             safe("캐릭터 딱지", lambda: BC.mascot_stamp(cover, mcat, team=team))
         kt = json.loads(p["content"] or "{}").get("key_table") or []
         rows = kt.get("rows") if isinstance(kt, dict) else kt
@@ -2084,12 +2126,15 @@ class Blog:
         f = os.path.join(self.ego.dir, "img", st["file"])
         return f if key and st.get("key") == key and os.path.isfile(f) else None
 
-    def sheet_todo(self, n=2):
+    SHEET_LEASE_MIN = 12      # 예약 작업에 내준 한장요약은 이만큼 동안 다른 작업에 다시 내주지 않는다(v7.60: 두 작업이 같은 글을 두 번 그려 크레딧을 쓰지 않게)
+
+    def sheet_todo(self, n=2, take=False):
         """작성 작업이 fish.audio 로 그릴 한장요약: 아직 네이버에 안 올라간 최근 글 가운데 그림이 없거나 글이 바뀐 것.
         차례(v7.50): 승인된 글 → 한장요약만 남은 글(오래된 순) → 그 밖. 검수 중·다시 쓰는 중인 글은 글이 또 바뀌면 그림을 버리게 되므로
         다른 글이 없을 때만 내준다(2026-12-11 실제: 최신 글부터 내줘서 준비 끝난 #38이 3시간 넘게 한장요약만 기다림)."""
         from . import blog_sheet as BS
         allst, cand = self._sheet_ai(), []
+        lease = dict(self.db.get_setting("blog_sheet_lease") or {}) if take else {}
         since = _iso(_now() - timedelta(days=3))
         for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('pending','approved') AND created >= ? ORDER BY id", (since,)):
             nv = json.loads(p["naver"] or "null") or {}
@@ -2099,15 +2144,31 @@ class Blog:
             st = allst.get(str(p["id"])) or {}
             if not data or st.get("off") or (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY)):
                 continue
+            if take and str(lease.get(str(p["id"])) or "") > _iso(_now() - timedelta(minutes=self.SHEET_LEASE_MIN)):
+                continue
             moving = p["status"] == "pending" and (bool((self.rv(p["id"]) or {}).get("busy"))
                                                     or bool(self.db.one("SELECT 1 AS x FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=?", (p["id"],))))
             rank = 0 if p["status"] == "approved" else 2 if moving else 1
             cand.append((rank, p["id"], p, data))
-        out = [{"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or "", BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
-                "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"} for _, _, p, data in sorted(cand, key=lambda x: (x[0], x[1]))[:n]]
+        out = [{"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, self._sheet_subject(p), BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
+                "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장", "cover": self.sheet_cover(p), "head": self.SHEET_HEAD_HOW}
+               for _, _, p, data in sorted(cand, key=lambda x: (x[0], x[1]))[:n]]
+        if take and out:
+            cut = _iso(_now() - timedelta(hours=6))
+            lease = {k: v for k, v in lease.items() if str(v) > cut}
+            lease.update({str(x["post"]): _iso() for x in out})
+            self.db.set_setting("blog_sheet_lease", lease)
         return {"sheets": out}
 
-    def sheet_ai_set(self, pid, url=None, fail=None):
+    SHEET_HEAD_HOW = ("이 그림의 맨 위 제목 띠(머리말·큰 제목·부제와 주제 그림)를 잘라 글의 대표 이미지로 쓴다. 글자를 맞춰 볼 때 제목 띠가 끝나는 높이를 "
+                      "그림 전체 높이에 대한 비율(예: 0.27)로 재서 sheet_ai 에 head 로 함께 보낸다(첫 카드가 시작되기 바로 위, 부제 글자가 잘리지 않는 곳). "
+                      "제목 띠의 글자가 틀렸거나 띠와 첫 카드가 겹쳐 자를 수 없으면 다시 그린다.")
+
+    def _sheet_subject(self, p):
+        """한장요약 제목 띠에 그릴 주제: 가게 비교 글은 그 음식, 그 밖에는 글의 키워드."""
+        return self.cover_art_must(p) or (dict(p).get("keyword") or "")
+
+    def sheet_ai_set(self, pid, url=None, fail=None, head=None):
         p = self.post_row(pid)
         nv = json.loads(p["naver"] or "null") or {}
         if nv.get("posted"):
@@ -2137,8 +2198,30 @@ class Blog:
             d = os.path.join(self.ego.dir, "img")
             os.makedirs(d, exist_ok=True)
             im.save(os.path.join(d, f), "JPEG", quality=90)
-            st.update({"file": f, "at": _iso(), "off": False})
+            from . import blog_sheet as BS
+            try:                                               # 제목 띠가 끝나는 높이(v7.60): 그린 쪽이 눈으로 잰 값이 먼저, 없으면 앱이 찾는다
+                hd, how = max(BS.HEAD_LO, min(BS.HEAD_HI, float(head))), "given"
+            except (TypeError, ValueError):
+                hd, found = BS.head_cut(im)
+                how = "auto" if found else "default"
+            st.update({"file": f, "at": _iso(), "off": False, "head": round(hd, 4), "head_how": how})
         allst[str(p["id"])] = st
+        self.db.set_setting("blog_sheet_ai", allst)
+        return {"ok": True, "sheet_ai": self.sheet_ai_view(pid)}
+
+    def sheet_head(self, pid, head=None, d=None):
+        """대표 이미지로 자를 높이를 사람이 고친다(v7.60): head = 비율, 또는 d = 지금 값에서 더하고 뺄 만큼(±0.01 = 조금)."""
+        from . import blog_sheet as BS
+        allst = self._sheet_ai()
+        st = allst.get(str(int(pid))) or {}
+        if not st.get("file"):
+            raise ValueError("fish.audio 한장요약이 아직 없는 글이에요")
+        try:
+            v = float(head) if head is not None else float(st.get("head") or BS.HEAD) + float(d or 0)
+        except (TypeError, ValueError):
+            raise ValueError("자를 높이를 숫자로 적어 주세요")
+        st.update({"head": round(max(BS.HEAD_LO, min(BS.HEAD_HI, v)), 4), "head_how": "hand"})
+        allst[str(int(pid))] = st
         self.db.set_setting("blog_sheet_ai", allst)
         return {"ok": True, "sheet_ai": self.sheet_ai_view(pid)}
 
@@ -2156,7 +2239,9 @@ class Blog:
         st = self._sheet_ai().get(str(int(pid))) or {}
         if not nv:
             return None
-        return {"on": bool(self._sheet_ai_file(p, nv)), "file": st.get("file"), "off": bool(st.get("off")), "fail": int(st.get("fail") or 0), "why": st.get("why") or ""}
+        on = bool(self._sheet_ai_file(p, nv))
+        return {"on": on, "file": st.get("file"), "off": bool(st.get("off")), "fail": int(st.get("fail") or 0), "why": st.get("why") or "",
+                "cover": on and self.sheet_cover(p, nv), "head": st.get("head"), "head_how": st.get("head_how") or ""}
 
     # ---------- 가게 비교 글에 내가 찍은 가게 사진(v7.21, 2026-12-10 사용자: "맛집 비교 글 작성 시 내가 해당 음식점 관련 사진을 첨부하면 적절한 위치에 반영") ----------
     # 사람이 '직접 찍은 사진'이라고 확인한 것만 받는다(남의 사진·지도 앱 캡처는 넣지 않는다). 촬영 정보(위치 등)는 지우고 1600px로 줄여 둔다.
@@ -2719,8 +2804,9 @@ class Blog:
         p = self.post_row(pid)
         if p["status"] not in ("pending", "rejected", "expired", "failed"):
             raise ValueError("이미 처리한 글이에요")
-        if self.cover_art_must(p) and not self.art_files(p["id"]):      # 가게 비교 글은 fish.audio 대표 그림이 있어야 나간다(v6.97)
-            raise ValueError("맛집 비교 글은 fish.audio 대표 그림이 들어온 뒤에 승인할 수 있어요. 아직 그림이 없어요")
+        if self.cover_missing(p):                   # 가게 비교 글은 fish.audio 그림이 있어야 나간다(v6.97. v7.60부터 대표 이미지는 한장요약 제목 띠)
+            raise ValueError("맛집 비교 글은 fish.audio 한장요약(대표 이미지로 씀)이 들어온 뒤에 승인할 수 있어요. 아직 그림이 없어요" if self.sheet_cover(p)
+                             else "맛집 비교 글은 fish.audio 대표 그림이 들어온 뒤에 승인할 수 있어요. 아직 그림이 없어요")
         miss = self.place_missing(p) if self._is_cmp(p) else []
         if miss:                                    # 네이버 지도에 없는 가게가 남아 있으면 내보내지 않는다(v7.31)
             raise ValueError(f"네이버 지도에 없는 가게가 글에 남아 있어요: {', '.join(miss)}. '다시 쓰기 요청'으로 빼 주세요")
@@ -3353,8 +3439,11 @@ class Blog:
         out["pending_ids"] = [r["id"] for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' ORDER BY score DESC, id DESC") if not (self.rv(r["id"]) or {}).get("busy")]
         out["rv"] = self.rv(pid)
         try:                                       # v7.45: 대표 삽화를 그릴 때 쓸 설명(수달 주인공)과 설정 — 자동 글쓰기 예약 작업이 읽는다
-            out["cover"] = {"prompt": self.cover_prompt(self.post_row(pid)), "settings": self.COVER_SET, "ref": self.COVER_REF,
-                            "concept": BK.CONCEPTS[self.concept.of(pid)]["name"]}
+            if self.sheet_cover(self.post_row(pid)):          # v7.60: 대표 삽화를 따로 그리지 않는다(한장요약 한 장만 그리고 그 제목 띠를 대표 이미지로)
+                out["cover"] = {"need": False, "from": "sheet", "prompt": "", "note": "대표 삽화는 그리지 않는다. 이 글은 한장요약(GET /api/blog/sheet_todo)만 그리면 앱이 그 위쪽 제목 띠를 잘라 대표 이미지로 쓴다."}
+            else:
+                out["cover"] = {"need": True, "from": "art", "prompt": self.cover_prompt(self.post_row(pid)), "settings": self.COVER_SET, "ref": self.COVER_REF,
+                                "concept": BK.CONCEPTS[self.concept.of(pid)]["name"]}
         except Exception:      # noqa: BLE001
             out["cover"] = None
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),

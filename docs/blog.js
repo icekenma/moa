@@ -466,7 +466,9 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   function sheetAi(p) {           // 한장요약을 fish.audio 가 통째로 그렸나(v7.27)
     const S = p.sheet_ai;
     if (!S || p.naver_full.posted) return "";
-    if (S.on) return `<p class="bl-sub bl-sai">한장요약: fish.audio가 그린 그림을 써요. 그림 속 가게 이름·숫자를 한 번 봐 주세요. <button type="button" class="bl-link" data-saioff="1">앱이 그린 걸로</button></p>`;
+    if (S.on) return `<p class="bl-sub bl-sai">한장요약: fish.audio가 그린 그림을 써요. 그림 속 가게 이름·숫자를 한 번 봐 주세요. <button type="button" class="bl-link" data-saioff="1">앱이 그린 걸로</button></p>
+      ${S.cover ? `<div class="bl-saih"><p class="bl-sub">대표 이미지: 한장요약 위쪽 제목 띠를 잘라 만들었어요(${Math.round((S.head || 0.28) * 100)}% 높이${S.head_how === "given" ? "" : S.head_how === "hand" ? ", 직접 맞춤" : ", 앱이 어림"}). 글자가 잘렸거나 아래 칸이 보이면 맞춰 주세요.</p>
+        <div><button type="button" class="bl-btn soft" data-saihead="-0.01">${svg('<path d="M6 15l6-6 6 6"/>', 16, 2.4)}위에서 자르기</button><button type="button" class="bl-btn soft" data-saihead="0.01">${svg('<path d="M6 9l6 6 6-6"/>', 16, 2.4)}아래까지 넣기</button></div></div>` : ""}`;
     if (S.off && S.file) return `<p class="bl-sub bl-sai">한장요약: 앱이 그린 그림을 써요. <button type="button" class="bl-link" data-saioff="0">fish.audio 그림으로</button></p>`;
     return `<p class="bl-sub bl-sai">한장요약: ${S.fail >= 2 ? "fish.audio 그림의 글자가 맞지 않아 앱이 그린 그림을 써요" : "fish.audio 그림을 기다리는 동안 앱이 그린 그림이 들어가 있어요"}.</p>`;
   }
@@ -1315,6 +1317,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       b.disabled = false;
       if (ok) { try { B.ph = await api("POST", `/api/blog/post/${H.post}/prep_hand`, {}); openSheet("내가 직접 하기", prepSheet(B.ph)); } catch (e) { /* 글이 준비 끝 */ } }
       return;
+    }
+    if ((b = t("[data-saihead]"))) {            // 대표 이미지로 자를 높이 맞추기(v7.60): 받아 둔 미리보기 그림을 버리고 다시 받는다
+      await run(() => api("POST", `/api/blog/post/${B.post.id}/sheet_head`, { d: Number(b.dataset.saihead) }), null);
+      for (const k of Object.keys(B.nimg || {})) if (k.startsWith(`${B.post.id}/`)) { URL.revokeObjectURL(B.nimg[k]); delete B.nimg[k]; }
+      return void await reload();
     }
     if ((b = t("[data-saioff]"))) {
       return void await act(() => api("POST", `/api/blog/post/${B.post.id}/sheet_ai_off`, { off: b.dataset.saioff === "1" }), "바꿨어요").catch(() => {});

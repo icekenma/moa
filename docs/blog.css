@@ -823,3 +823,8 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-btn.bl-sc-save:disabled{background:rgba(255,255,255,.12);border-color:transparent;color:rgba(255,255,255,.5);opacity:1}
 @media (prefers-reduced-motion:reduce){.bl-sc-on i,.bl-sc-on i::after{transition:none}}
 @media (max-width:400px){.bl-sc-slots li{grid-template-columns:minmax(0,1fr) auto 36px;gap:6px}.bl-sc-step{grid-template-columns:38px minmax(36px,auto) 38px}.bl-sc-slots input[type=time]{padding-left:8px;padding-right:6px}}
+
+/* 대표 이미지로 자를 높이 맞추기(v7.60) */
+.bl-saih{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:12px;background:var(--bl-paper)}
+.bl-saih>div{display:flex;gap:8px;flex-wrap:wrap}
+.bl-saih .bl-btn{flex:1 1 130px;min-height:44px}

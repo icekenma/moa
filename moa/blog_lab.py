@@ -51,6 +51,7 @@ Q_MIN = 2              # 그 사이 이만큼은 들어온 말만(한 번 들어
 Q_COVER = 0.6          # 검색어 낱말의 이만큼을 제목·키워드가 담고 있으면 '이미 다룬 글 있음'으로 본다
 SOURCE = "내 통계"      # 개선 현황에서 사람이 올린 글감(bl_issues.source). 오래됐다고 후보에서 빼지 않는다(blog_supply.stale)
 KEY = "blog_lab"
+BANNER = "한장요약 띠"            # 대표 이미지를 한장요약 제목 띠로 만든 글의 컨셉·글자 틀 이름(v7.60)
 SLOT = ("오전(~12시)", "낮(12~18시)", "저녁(18시~)")
 TMPL = ("밤하늘 금색", "흰 카드", "색 띠", "왼쪽 정렬", "포스터 테두리")
 
@@ -188,6 +189,8 @@ class Lab:
             body = len(re.sub(r"\s+", "", " ".join(map(str, list(nv.get("intro") or []) + [x for sec in nv.get("sections") or [] for x in (sec.get("lines") or [])]
                                                          + [str(q.get("a") or "") for q in nv.get("faq") or [] if isinstance(q, dict)]))))
             sh = sheets.get(str(p["id"])) if isinstance(sheets, dict) else None
+            # 대표 이미지를 한장요약 제목 띠로 만든 글(v7.60): 자를 높이(head)가 적혀 있고 따로 받은 대표 삽화가 없다 → 컨셉·글자 틀 대신 이 이름으로 견준다
+            banner = bool(sh and sh.get("file") and not sh.get("off") and sh.get("head") and not self.b.art_files(p["id"]))
             ck = cmap.get(str(p["id"]))
             now = rows[-1][1] if rows else None
             wk = (today - timedelta(days=7)).isoformat()
@@ -201,8 +204,8 @@ class Lab:
                       "tlen": "30자까지" if len(title) <= 30 else "31자 이상",
                       "tyear": "연도 있음" if re.search(r"20\d\d", title) else "연도 없음",
                       "body": ("3,000자 이상" if body >= 3000 else "3,000자 미만") if body else None,
-                      "concept": (CONCEPTS.get(ck) or {}).get("name"),
-                      "tmpl": TMPL[BT.pick(p["id"])] if BT.pick(p["id"]) < len(TMPL) else None,
+                      "concept": BANNER if banner else (CONCEPTS.get(ck) or {}).get("name"),
+                      "tmpl": BANNER if banner else TMPL[BT.pick(p["id"])] if BT.pick(p["id"]) < len(TMPL) else None,
                       "sheet": "fish.audio 그림" if sh and sh.get("file") and not sh.get("off") else "앱이 그린 것",
                       "cat": (rows[-1][2] if rows else "") or None,
                       "kind": kind,

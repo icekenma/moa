@@ -1829,9 +1829,78 @@ def test_flow_fixes_sheet_order_quota_and_solo_art(env, tmp_path):
     # 기본 글쓰기 글의 대표 그림
     t.save_cfg({"art": True})
     assert t.cfg()["open"]
+    assert t.art_todo()["art"] == []                                                               # v7.60: 한장요약이 대표 이미지가 되는 글은 삽화를 따로 그리지 않는다
+    b.save_cfg({"sheet_cover": False})                                                             # 그 설정을 끄면 예전처럼
     got = [x["post"] for x in t.art_todo()["art"]]
     assert old in got and mid in got and new not in got                                            # 5분 전에 올라온 글은 아직 내주지 않는다(쓴 작업이 먼저 그린다)
     # 자치구가 주어인 지역 소식은 선별 요청에 싣지 않는다(이름으로만 잡는다: 친구·연구·한국군 같은 말은 그대로)
     from moa.blog import LOCAL_HEAD
     assert LOCAL_HEAD.match("강남구, 겨울방학 영어캠프 40명 모집") and LOCAL_HEAD.match("강북구청, 학습 지원")
     assert not any(LOCAL_HEAD.match(x) for x in ("서울시, 청년월세 지원 확대", "친구, 가족과 함께", "한국군, 훈련 시작", "연구, 새 결과", "부여군, 군비 부담"))
+
+
+def test_cover_from_sheet_header_one_fish_image(env, tmp_path):
+    """글 하나에 fish.audio 그림 한 장(v7.60, 사용자: "이미지 두 개 요청하지 말고 한장요약 하나만 요청해서, 대표 이미지는 한장요약 상단 타이틀 이미지를 활용"):
+    한장요약을 그릴 수 있는 글은 대표 삽화를 요청하지 않고(작성팀·글 상세 모두), 받은 한장요약의 제목 띠를 잘라 대표 이미지로 쓴다.
+    자를 높이는 그린 쪽이 준 값 → 앱이 찾은 값 → 사람이 맞춘 값. 한장요약을 포기한 글(두 번 실패)은 예전처럼 대표 삽화를 요청한다."""
+    from PIL import Image, ImageDraw
+    from moa import blog_sheet as BS
+    rt, _ = env
+    b, t = rt.blog, rt.team
+    t.helpers_set(research=True, review=False) if hasattr(t, "helpers_set") else None
+    nv = {"title": "역삼 한우 3곳 가격 비교", "intro": ["a"], "art": ["접시에 담긴 한우"],
+          "thumb": {"top": "역삼역 한우 특수부위", "big": "3곳 가격 비교", "sub": "룸·발렛·휴무 확인",
+                    "icons": [{"label": "가격", "icon": "won"}, {"label": "시간", "icon": "clock"}, {"label": "주차", "icon": "car"}]},
+          "compare": {"head": ["구분", "가 식당", "나 식당", "다 식당"], "rows": [["영업시간", "11:00~22:00", "11:30~22:00", "확인 필요"], ["쉬는 날", "확인 필요", "일요일", "확인 필요"]]},
+          "checklist": ["상차림비 여부", "콜키지 가능 여부"], "key3": [{"title": "가격 표기", "points": ["안창살 100g 23,900원"]}],
+          "one_line": "예약 전 가격·룸·휴무부터 확인", "sections": [{"heading": "x", "lines": ["y"]}]}
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,keyword,status,level,origin,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (0, nv["title"], "역삼 한우", "pending", "pass", "team", json.dumps(nv, ensure_ascii=False), "{}", now, now))
+    row = lambda: rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
+    assert b.cfg()["sheet_cover"] is True and b.sheet_cover(row())
+    assert t._art_need(row()) == ""                                              # 대표 삽화는 요청하지 않는다
+    job = next(x for x in b.sheet_todo()["sheets"] if x["post"] == pid)
+    assert job["cover"] is True and "head" in job["head"] and "제목 띠만 따로 잘라 블로그 대표 이미지로" in job["prompt"]
+    assert [x["post"] for x in b.sheet_todo(take=True)["sheets"]] == [pid] and b.sheet_todo(take=True)["sheets"] == []      # 내준 글은 잠깐 다시 내주지 않는다
+    d = b.detail(pid)["cover"]
+    assert d["need"] is False and d["from"] == "sheet" and d["prompt"] == ""
+    assert b.art_state(row())["sheet"] is True and "한장요약 기다림" in b.prep_why(row()) and "대표 삽화 기다림" not in b.prep_why(row())
+    # 가짜 fish 그림: 위 27%는 제목 띠(밝은 바탕에 글자 덩어리), 그 아래 카드(가로로 길게 이어진 윗변)
+    im = Image.new("RGB", (768, 1024), (250, 250, 252))
+    dr = ImageDraw.Draw(im)
+    dr.rectangle([40, 60, 420, 110], fill=(20, 40, 120)); dr.rectangle([40, 130, 380, 200], fill=(10, 10, 20)); dr.ellipse([470, 30, 740, 250], fill=(200, 120, 60))
+    dr.rectangle([24, 277, 744, 330], fill=(20, 60, 160)); dr.rectangle([24, 330, 744, 600], outline=(20, 60, 160), width=3)
+    src = tmp_path / "g.png"
+    im.save(src)
+    cut, found = BS.head_cut(im)
+    assert found and 0.25 <= cut <= 0.275
+    assert BS.head_cut(Image.new("RGB", (768, 1024), (240, 240, 250))) == (BS.HEAD - 0.02, False)      # 못 찾으면 기본 자리
+    b.fish_fetch = lambda urls: {"dir": str(tmp_path), "files": [{"ok": True, "name": "g.png"}]}
+    url = "https://platform.r2.fish.audio/tasks/2026-12-12/" + "a" * 32 + "/0.png"
+    v = b.sheet_ai_set(pid, url=url)["sheet_ai"]
+    assert v["on"] and v["cover"] and v["head_how"] == "auto" and 0.25 <= v["head"] <= 0.275
+    v = b.sheet_ai_set(pid, url=url, head=0.3)["sheet_ai"]
+    assert v["head"] == 0.3 and v["head_how"] == "given"                         # 그린 쪽이 눈으로 잰 값이 먼저
+    v = b.sheet_head(pid, d=-0.02)["sheet_ai"]
+    assert v["head"] == 0.28 and v["head_how"] == "hand" and b.sheet_head(pid, head=0.99)["sheet_ai"]["head"] == BS.HEAD_HI
+    b.sheet_head(pid, head=0.27)
+    assert b.art_state(row()) is None and "한장요약 기다림" not in b.prep_why(row()) and not b.cover_missing(row())
+    out = BS.head_cover(str(tmp_path / "c.jpg"), os.path.join(b.ego.dir, "img", f"p{pid}-sheetai.jpg"), 0.27, nv["thumb"], pid)
+    w, h = Image.open(out).size
+    assert w == 1200 and abs(h - (round(1024 * 0.27 * 1200 / 768) + 196)) <= 2    # 제목 띠 + 아이콘 줄
+    assert Image.open(BS.head_cover(str(tmp_path / "c2.jpg"), os.path.join(b.ego.dir, "img", f"p{pid}-sheetai.jpg"), 0.27, {}, pid)).size[1] in (431, 432, 433)
+    blocks = b.naver_blocks(pid, nv, row(), "", "맛집")                              # 실제 글 조각: 대표 이미지가 제목 띠로 만들어진다
+    first = next(x["img"] for x in blocks if isinstance(x, dict) and x.get("img"))
+    assert first.endswith(f"p{pid}-thumb.jpg") and Image.open(first).size[0] == 1200 and Image.open(first).size[1] < 700
+    # 글이 다시 쓰이면 예전 한장요약은 못 쓴다 → 다시 그릴 차례, 여전히 삽화는 요청하지 않는다
+    nv["one_line"] = "바뀐 결론"
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    assert b.sheet_cover(row()) and t._art_need(row()) == "" and b.sheet_ai_view(pid)["cover"] is False
+    # 한장요약을 두 번 못 맞추면 포기 → 예전처럼 대표 삽화를 요청한다
+    b.sheet_ai_set(pid, fail="x"); b.sheet_ai_set(pid, fail="y")
+    assert not b.sheet_cover(row()) and "수달" in t._art_need(row()) and b.detail(pid)["cover"]["need"] is True
+    # 설정을 끄면 예전 방식
+    b.save_cfg({"sheet_cover": False})
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(dict(nv, one_line="또 바뀜"), ensure_ascii=False), pid))
+    assert not b.sheet_cover(row()) and t._art_need(row())

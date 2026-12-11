@@ -1995,7 +1995,7 @@ def create_app(rt, updater=None):
                 "naver_publish": lambda: rt.blog.naver_want(pid, ack=bool(d.get("ack")), now=True), "own_photos": lambda: rt.blog.own.confirm(pid, d.get("keep") or []), "naver_dry": lambda: rt.blog.naver_want(pid, dry=True), "naver_cancel": lambda: rt.blog.naver_cancel(pid),
                 "shop_photo": lambda: rt.blog.shop_photo_add(pid, d.get("shop"), d.get("data"), bool(d.get("mine"))), "shop_photo_del": lambda: rt.blog.shop_photo_del(pid, d.get("name")),
                 "place_check": lambda: {"chk": rt.blog.place_check(pid, True)}, "prep_hand": lambda: rt.blog.prep_hand(pid, d.get("take")),
-                "sheet_ai": lambda: rt.blog.sheet_ai_set(pid, d.get("url"), d.get("fail")), "sheet_ai_off": lambda: rt.blog.sheet_ai_off(pid, d.get("off", True)),
+                "sheet_ai": lambda: rt.blog.sheet_ai_set(pid, d.get("url"), d.get("fail"), d.get("head")), "sheet_head": lambda: rt.blog.sheet_head(pid, d.get("head"), d.get("d")), "sheet_ai_off": lambda: rt.blog.sheet_ai_off(pid, d.get("off", True)),
                 "recheck": lambda: {"ok": bool(rt.blog.ego_recheck(pid))}, "mark": lambda: rt.blog.mark_channel(pid, d.get("ch"), d.get("done", True))}
         if act not in acts:
             return jsonify(error="없는 주소예요"), 404
@@ -2062,7 +2062,7 @@ def create_app(rt, updater=None):
 
     @app.get("/api/blog/sheet_todo")
     def blog_sheet_todo():
-        return _blog(rt.blog.sheet_todo)
+        return _blog(rt.blog.sheet_todo, 2, True)          # 예약 작업이 받아 가는 길: 내준 글은 잠깐 다시 내주지 않는다
 
     @app.post("/api/blog/fish")
     def blog_fish():

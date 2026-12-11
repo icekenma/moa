@@ -123,8 +123,8 @@ class Concepts:
         from .blog import _now
         return _now().strftime("%Y-%m-%d")
 
-    def review(self):
-        """2주 점검: 컨셉별 7일 조회수로 비중을 고친다. 고친 내용을 알림으로 알린다."""
+    def review(self, quiet=False):
+        """2주 점검: 컨셉별 7일 조회수로 비중을 고친다. 고친 내용을 알림으로 알린다(quiet면 알림 없이 — 개선 현황의 정기 점검이 한 번에 알린다)."""
         t = self.table()
         ok = {r["key"]: r for r in t["concepts"] if r["n"] >= MIN_N}
         old = self.plan()["weights"]
@@ -149,7 +149,8 @@ class Concepts:
         note = (f"1등 {CONCEPTS[best]['name']}(7일 평균 {ok[best]['avg']}회) 비중 {round(old[best] * 100)}% → {round(w[best] * 100)}%. "
                 f"가장 낮은 {CONCEPTS[lo]['name']} {round(w[lo] * 100)}%.")
         self._save(w, {"at": self._today(), "note": note, "rows": t["concepts"]})
-        self.b.notify(f"대표 그림 컨셉 2주 점검: {note}", "블로그 대표 그림 점검", key="cover-review", link="#blog/stats")
+        if not quiet:
+            self.b.notify(f"대표 그림 컨셉 2주 점검: {note}", "블로그 대표 그림 점검", key="cover-review", link="#blog/lab")
         return self.view()
 
     def _save(self, w, rep):

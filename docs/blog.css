@@ -658,3 +658,93 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-ph textarea,.bl-ph input{width:100%;box-sizing:border-box}
 .bl-ph-more summary{cursor:pointer;font-weight:600;font-size:.92rem}
 .bl-ph-more[open]{gap:10px}
+
+/* ===== 개선 현황(v7.48): 단계 줄이 주인공, 나머지는 조용한 목록 ===== */
+.bl-lab-hero{background:var(--ink);color:#fff;border-radius:22px;padding:20px 18px 18px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.bl-lab-k{font-size:12.5px;font-weight:700;color:var(--bl-lime)}
+.bl-lab-hero h1{font-size:25px;line-height:1.2;font-weight:800;letter-spacing:-.035em;text-wrap:balance}
+.bl-lab-s{font-size:13px;line-height:1.55;color:rgba(255,255,255,.78);max-width:34em}
+.bl-lab-track{list-style:none;margin:16px 0 2px;padding:0;display:grid;grid-template-columns:repeat(5,1fr);position:relative}
+.bl-lab-track li{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;position:relative;min-width:0}
+.bl-lab-track li::before{content:"";position:absolute;top:13px;right:50%;width:100%;height:2px;background:rgba(255,255,255,.18)}
+.bl-lab-track li:first-child::before{display:none}
+.bl-lab-track li.done::before,.bl-lab-track li.now::before{background:var(--bl-lime)}
+.bl-lab-track i{position:relative;z-index:1;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;
+  font-variant-numeric:tabular-nums;background:#1B4A54;color:rgba(255,255,255,.6);border:2px solid var(--ink)}
+.bl-lab-track li.done i{background:var(--bl-lime);color:var(--ink)}
+.bl-lab-track li.now i{background:var(--ink);color:var(--bl-lime);border-color:var(--bl-lime);box-shadow:0 0 0 5px rgba(212,242,92,.16)}
+.bl-lab-track b{font-size:11.5px;font-weight:700;letter-spacing:-.02em;color:rgba(255,255,255,.62);white-space:nowrap}
+.bl-lab-track li.now b,.bl-lab-track li.done b{color:#fff}
+.bl-lab-track small{font-size:10.5px;color:rgba(255,255,255,.5);font-variant-numeric:tabular-nums;min-height:14px}
+.bl-lab-track li.now small{color:var(--bl-lime);font-weight:700}
+.bl-lab-meter{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.bl-lab-meter div{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;color:rgba(255,255,255,.82)}
+.bl-lab-meter b{font-size:13px;font-variant-numeric:tabular-nums;color:#fff}
+.bl-lab-meter p{height:8px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden}
+.bl-lab-meter p i{display:block;height:100%;min-width:3px;border-radius:4px;background:var(--bl-lime)}
+.bl-lab-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0 0;padding-top:13px;border-top:1px solid rgba(255,255,255,.16)}
+.bl-lab-nums div{min-width:0}
+.bl-lab-nums dt{font-size:11px;line-height:1.3;color:rgba(255,255,255,.62);display:flex;flex-direction:column;min-height:29px}
+.bl-lab-nums dt span{font-size:10px;color:rgba(255,255,255,.42)}
+.bl-lab-nums dd{margin:1px 0 0;font-size:20px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bl-lab-nums dd small{font-size:10.5px;font-weight:600;color:rgba(255,255,255,.62);margin-left:2px;letter-spacing:0}
+
+.bl-lab-plan{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.bl-lab-plan li{display:grid;grid-template-columns:58px 1fr;gap:12px;padding:10px 0;border-top:1px solid var(--line);align-items:start}
+.bl-lab-plan li:first-child{border-top:0;padding-top:2px}
+.bl-lab-plan time{display:flex;flex-direction:column;line-height:1.25}
+.bl-lab-plan time b{font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--bl-teal)}
+.bl-lab-plan time small{font-size:11px;color:var(--ink2)}
+.bl-lab-plan p{font-size:13px;line-height:1.5}
+
+.bl-lab-tally{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;font-weight:700}
+.bl-lab-tally span{padding:3px 9px;border-radius:8px;background:var(--bl-paper);color:var(--ink2);font-variant-numeric:tabular-nums}
+.bl-lab-tally .firm{background:var(--bl-teal);color:#fff}
+.bl-lab-tally .hint{background:var(--bl-warn-s);color:var(--bl-warn)}
+.bl-lab-fs{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.bl-lab-f{border-top:1px solid var(--line)}
+.bl-lab-f:first-child{border-top:0}
+.bl-lab-f summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px;cursor:pointer;min-height:48px}
+.bl-lab-f summary::-webkit-details-marker{display:none}
+.bl-lab-f summary span{display:flex;flex-direction:column;min-width:0;line-height:1.35}
+.bl-lab-f summary b{font-size:13.5px;font-weight:700}
+.bl-lab-f summary small{font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl-lab-f summary em{font-style:normal;flex:none}
+.bl-lab-f.wait summary b{color:var(--ink2)}
+.bl-lab-f.firm{background:linear-gradient(90deg,var(--bl-teal-s),transparent 70%)}
+.bl-lab-f[open] summary{border-bottom:1px dashed var(--line)}
+.bl-lab-fb{padding:11px 12px 13px;display:flex;flex-direction:column;gap:10px;background:var(--bl-paper)}
+.bl-lab-lever{font-size:12px;font-weight:700;color:var(--ink2);padding-left:10px;border-left:3px solid var(--line)}
+.bl-lab-lever.hint,.bl-lab-lever.weight,.bl-lab-lever.pick{color:var(--bl-teal);border-color:var(--bl-teal)}
+
+.bl-lab-ap{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
+.bl-lab-ap:first-of-type{border-top:0;padding-top:0}
+.bl-lab-ap h3{font-size:13px;font-weight:800;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.bl-lab-ap h3 small{font-size:11.5px;font-weight:600;color:var(--ink2)}
+.bl-lab-hints,.bl-lab-todo,.bl-lab-always{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.bl-lab-hints li,.bl-lab-todo li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.bl-lab-hints p,.bl-lab-todo p{display:flex;flex-direction:column;min-width:0;line-height:1.4}
+.bl-lab-hints b,.bl-lab-todo b{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+.bl-lab-hints small,.bl-lab-todo small{font-size:11.5px;color:var(--ink2);overflow-wrap:anywhere}
+.bl-lab-hints .bl-btn,.bl-lab-todo .bl-btn{flex:none;min-height:38px;padding:0 12px;font-size:12.5px}
+.bl-lab-hints li{background:var(--bl-teal-s);border-radius:12px;padding:10px 12px}
+.bl-lab-always li{font-size:13px;padding-left:16px;position:relative}
+.bl-lab-always li::before{content:"";position:absolute;left:2px;top:.55em;width:7px;height:7px;border-radius:50%;background:var(--bl-teal)}
+.bl-lab-link{background:none;border:0;padding:0;font-size:12.5px;font-weight:700;color:var(--bl-teal);text-decoration:underline;text-underline-offset:3px}
+
+.bl-lab-hist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.bl-lab-hist li{display:grid;grid-template-columns:44px 1fr;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.bl-lab-hist li:first-child{border-top:0;padding-top:2px}
+.bl-lab-hist time{font-size:12.5px;font-weight:800;color:var(--ink2);font-variant-numeric:tabular-nums;padding-top:2px}
+.bl-lab-hist div{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
+.bl-lab-hist p{display:flex;flex-direction:column;gap:2px;line-height:1.45}
+.bl-lab-hist b{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+.bl-lab-hist small{font-size:11.5px;color:var(--ink2);overflow-wrap:anywhere}
+.bl-lab-rules summary{font-size:13px;font-weight:700;cursor:pointer;padding:4px 0}
+.bl-lab-rules ul{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12.5px;line-height:1.5;color:var(--ink2)}
+.bl-lab-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 14px;text-decoration:none;color:var(--ink)}
+.bl-lab-row span{display:flex;flex-direction:column;min-width:0;line-height:1.4}
+.bl-lab-row b{font-size:13.5px;font-weight:800}
+.bl-lab-row small{font-size:12px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl-lab-row svg{flex:none;color:var(--ink2)}
+@media (max-width:360px){.bl-lab-nums{grid-template-columns:repeat(2,1fr);row-gap:12px}.bl-lab-track b{font-size:10.5px}}

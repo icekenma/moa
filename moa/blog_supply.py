@@ -133,8 +133,9 @@ class Supply:
         n = self._now()
         news = (n - timedelta(hours=STALE_H)).isoformat(timespec="seconds")
         season = (n - timedelta(days=STALE_SEASON_D)).isoformat(timespec="seconds")
-        rows = self.b.db.q("""SELECT id FROM bl_issues WHERE status='accepted' AND source != ?
-                              AND ((source = '시즌' AND fetched < ?) OR (source != '시즌' AND fetched < ?))""", (SOURCE, season, news))
+        from .blog_lab import SOURCE as LAB            # 개선 현황에서 사람이 올린 글감도 빼지 않는다(v7.48)
+        rows = self.b.db.q("""SELECT id FROM bl_issues WHERE status='accepted' AND source != ? AND source != ?
+                              AND ((source = '시즌' AND fetched < ?) OR (source != '시즌' AND fetched < ?))""", (SOURCE, LAB, season, news))
         for r in rows:
             self.b.db.x("UPDATE bl_issues SET status='skipped', reason='오래돼 후보에서 뺐어요' WHERE id=?", (r["id"],))
         return len(rows)

@@ -31,7 +31,8 @@ import requests
 from . import blog_prompts as PR
 from . import naverapi as NAPI
 from . import blog_art as BA
-from . import blog_concept as BC
+from . import blog_concept as BK
+from .blog_lab import Lab
 from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
@@ -368,7 +369,8 @@ class Blog:
         _BC.MASCOT_EXTRA = os.path.join(data_dir or ".", "mascot")      # 나중에 받은 갈래별 캐릭터(v6.60)
         self._grades = {}                   # 글 번호 → 채점 점수(글을 열어 본 뒤부터 목록에 보인다)                      # 내 자료 연동(v6.06)
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
-        self.concept = BC.Concepts(self)          # 대표 그림 컨셉 돌려 쓰기·2주 점검(v7.46)
+        self.concept = BK.Concepts(self)          # 대표 그림 컨셉 돌려 쓰기·2주 점검(v7.46)
+        self.lab = Lab(self)                      # 개선 현황: 발행 글 통계 → 판정 → 반영 → 기록(v7.48)
         self.goal = Goal(self)                    # 월 100만 원 로드맵(v7.20)
         self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
         self.supply = Supply(self)                # 글감 지키기: 모자라면 다시 모으고 기준을 단계적으로 낮춘다(v6.36)
@@ -769,7 +771,7 @@ class Blog:
         else:
             scene = f"장면: 수달이 이 글의 주제 사물을 품에 안거나 곁에 두고 있다. 주제 사물: {desc or (dict(p).get('keyword') or '서류와 계산기')}."
         pid = dict(p).get("id")
-        style = self.concept.style(pid)[1]["style"] if pid else BC.CONCEPTS["figure"]["style"]
+        style = self.concept.style(pid)[1]["style"] if pid else BK.CONCEPTS["figure"]["style"]
         return self.OTTER + style + " " + scene + self.OTTER_LAYOUT
 
     def food_art_prompt(self, p):
@@ -818,13 +820,14 @@ class Blog:
                 continue
             rel = json.loads(iss["related"] or "[]")
             ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
-            p = PR.ARTICLE.format(voice=PR.voice_block(self.voice()), issue_id=iss["id"], now=_now().strftime("%Y-%m-%d %H:%M"), keyword=iss["keyword"] or iss["title"],
+            p = PR.ARTICLE.format(voice=PR.voice_block(self.voice()) + self.lab.learn_block(), issue_id=iss["id"], now=_now().strftime("%Y-%m-%d %H:%M"), keyword=iss["keyword"] or iss["title"],
                                   angle_type=iss["angle"] or "", title=iss["title_s"] or iss["title"], context=ctx)
             om = self.own.meta(iss["id"])
             if om:
                 p += PR.own_block(om["kind"], om["material"], len(om["photos"]))
             elif iss["angle"] == PR.EXPLAIN_ANGLE:      # 경제 흐름 뉴스: 쉽게 풀어 주는 글 틀(v7.25)
                 p += PR.explain_block()
+            p += self.lab.topic_block(iss)              # 개선 현황에서 올린 글감(유입 검색어·새 기준으로 다시 쓰기, v7.48)
             self.db.x("UPDATE bl_issues SET status='drafting' WHERE id=?", (iss["id"],))
             made.append(self._ask("article", p, iss["id"]))
         if not made:
@@ -1090,7 +1093,7 @@ class Blog:
         res, chk = json.loads(p["research"]), json.loads(p["chk"] or "{}")
         nv = json.loads(p["naver"] or "null")
         cur = {k: nv.get(k) for k in ("title", "intro", "sections", "checklist_title", "checklist", "faq", "outro")} if nv else json.loads(p["content"])
-        prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]),
+        prompt = PR.NAVER.format(voice=PR.voice_block(self.voice()) + self.lab.learn_block(), post_id=p["id"], keyword=p["keyword"] or p["title"], facts=facts_block(res["facts"]),
                                  original=json.dumps(cur, ensure_ascii=False))
         tips = [x for x in [feedback.strip(), *[f["msg"] for f in chk.get("flags", [])]] if x]
         if tips:
@@ -2786,9 +2789,13 @@ class Blog:
         """선별 요청문에 넣을 성과 한 단락. 자료가 모자라면 빈 글자."""
         cats = (self.db.get_setting("blog_perf") or {}).get("cats") or {}
         rows = sorted(((k, v) for k, v in cats.items() if v["posts"] >= 2 and v["impr"] >= 20), key=lambda x: -x[1]["clicks"] / x[1]["posts"])
+        try:
+            nv = self.lab.pick_block()            # 네이버 조회 기준 갈래 성과(v7.48)
+        except Exception:
+            nv = ""
         if len(rows) < 2:
-            return ""
-        return ("\n[내 블로그 최근 28일 구글 검색 성과] 갈래(category)별 글 한 편당 클릭·노출입니다. 점수가 비슷하면 성과가 좋은 갈래를 고르세요.\n"
+            return nv
+        return nv + ("\n[내 블로그 최근 28일 구글 검색 성과] 갈래(category)별 글 한 편당 클릭·노출입니다. 점수가 비슷하면 성과가 좋은 갈래를 고르세요.\n"
                 + "\n".join(f"- {k}: 글 {v['posts']}편, 편당 클릭 {v['clicks'] / v['posts']:.1f}, 편당 노출 {v['impr'] / v['posts']:.0f}" for k, v in rows) + "\n")
 
     def _perf_weekly(self):
@@ -2973,11 +2980,11 @@ class Blog:
                 self.stats_pull_bg()
         except Exception as e:
             self.db.log("system", "error", f"블로그 조회수 읽기 실패: {e}", _iso())
-        try:                                          # 대표 그림 컨셉 2주 점검(v7.46)
-            if self.concept.due():
-                self.concept.review()
+        try:                                          # 2주 정기 점검(v7.48): 대표 그림 컨셉 비중 + 통계에서 배운 점. 컨셉 점검은 이 안에서 같이 돈다
+            if self.lab.due():
+                self.lab.review(auto=True)
         except Exception as e:
-            self.db.log("system", "error", f"대표 그림 컨셉 점검 실패: {e}", _iso())
+            self.db.log("system", "error", f"블로그 정기 점검 실패: {e}", _iso())
         self.expire()
         self.publish_due()
         try:
@@ -3055,6 +3062,13 @@ class Blog:
                 "created": p["created"], "approved": p["approved"], "published": p["published"], "url": p["url"], "target": p["target"],
                 "error": p["error"], "grade": self._grades.get(int(p["id"])), "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn"))}), "chan": json.loads(p["chan"] or "{}")}
 
+    def _lab_brief(self):
+        try:
+            return self.lab.brief()
+        except Exception as e:
+            self.db.log("system", "error", f"개선 현황 한 줄 실패: {e}", _iso())
+            return None
+
     def view(self):
         c = self.cfg()
         asks = self.asks()
@@ -3099,7 +3113,7 @@ class Blog:
         naver_next = next((p for p in posts["done"] if not p["naver"] or not p["naver"].get("posted")), None)
         th = self.keys().get("threads") or {}
         return {"helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
-                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
+                "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],
                                                                               "subs": sorted(((self.db.get_setting("blog_naver") or {}).get("subs") or {}).keys())},
@@ -3150,7 +3164,7 @@ class Blog:
         out["rv"] = self.rv(pid)
         try:                                       # v7.45: 대표 삽화를 그릴 때 쓸 설명(수달 주인공)과 설정 — 자동 글쓰기 예약 작업이 읽는다
             out["cover"] = {"prompt": self.cover_prompt(self.post_row(pid)), "settings": self.COVER_SET, "ref": self.COVER_REF,
-                            "concept": BC.CONCEPTS[self.concept.of(pid)]["name"]}
+                            "concept": BK.CONCEPTS[self.concept.of(pid)]["name"]}
         except Exception:      # noqa: BLE001
             out["cover"] = None
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),

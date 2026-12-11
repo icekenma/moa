@@ -9,13 +9,14 @@
     guide: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 8h6"/>',
     stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     log: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1.2"/><circle cx="4" cy="12" r="1.2"/><circle cx="4" cy="18" r="1.2"/>',
+    lab: '<path d="M3 17l5-5 4 3 8-9"/><path d="M15 6h5v5"/><circle cx="8" cy="12" r="1.3"/><circle cx="12" cy="15" r="1.3"/>',
   };
   const svg = (p, s = 18, w = 2) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 
   addApp({
     id: "blog", name: "블로그", desc: "이슈 글 쓰기·발행", home: "#blog", secs: ["blog"],
     icon: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
-    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/log", "로그", IC.log], ["blog/stats", "통계", IC.stats]],
+    tabs: [["blog/today", "오늘", IC.today], ["blog/posts", "글", IC.posts], ["blog/chan", "채널", IC.chan], ["blog/log", "로그", IC.log], ["blog/stats", "통계", IC.stats], ["blog/lab", "개선", IC.lab]],
     skin: { meta: "#0B2B30", vars: { "--deep": "#0B2B30", "--deep2": "#12404A", "--bg": "#E9EFEB", "--hl": "#D4F25C", "--solid": "#0B2B30",
       "--on-deep": "#E6F0EC", "--on-deep2": "#9DB8B4", "--on-deep-strong": "#FFFFFF", "--sub-bg": "rgba(255,255,255,.08)" } },
     tile: { bg: "linear-gradient(155deg,#12404A 0%,#0B2B30 70%)", ink: "#FFFFFF", sub: "#BFD6D1", accent: "#D4F25C" },
@@ -207,6 +208,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${nq.length ? `<ol class="bl-tl">${nq.map((p) => `<li><time>${esc(whenLeft(p.eta.naver).split(" · ")[0])}<small>${esc(whenLeft(p.eta.naver).split(" · ")[1] || "")}</small></time><a href="#blog/post?id=${p.id}">${esc(p.title)}</a></li>`).join("")}</ol>
         ${nq[0].eta.hold ? `<p class="bl-warnline">${esc(nq[0].eta.hold)}</p>` : ""}` : ""}
         ${P.queue.length ? `<div class="bl-qlist">${P.queue.map(postCard).join("")}</div>` : ""}</details>` : ""}
+      ${v.lab ? `<a class="bl-lab-row" href="#blog/lab"><span><b>개선 현황 · ${esc(v.lab.stage)}</b><small>${esc(v.lab.note)} · 다음 점검 ${md(v.lab.next)}${v.lab.todo ? ` · 누를 일 ${v.lab.todo}건` : ""}</small></span>${svg('<path d="M9 6l6 6-6 6"/>', 16)}</a>` : ""}
       <div class="bl-tools"><button type="button" class="bl-btn soft" data-collect>${v.on ? "지금 이슈 모으기" : "지금 이슈 모으기(자동 모으기 꺼짐)"}</button>
         <a class="bl-btn soft" href="#blog/issues">모은 이슈 전체</a></div>`;
   }
@@ -776,6 +778,97 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${L.more ? `<button type="button" class="bl-btn wide" data-lgmore="${L.rows[L.rows.length - 1].id}">더 보기</button>` : ""}
       <p class="bl-sub">줄을 누르면 세부가 열려요. 예약 작업이 도는 동안(최대 45분) 화면에서 직접 누른 것도 '예약 작업'으로 적힐 수 있어요. 기록은 60일 동안 둬요.${L.task_on ? " 지금 예약 작업이 도는 중이에요." : ""}</p>`;
   }
+
+  // ===== 개선 현황(v7.48): 발행 글 통계 → 판정 → 반영 → 기록. 서버는 moa/blog_lab.py(/api/blog/lab) =====
+  const LAB_HEAD = {
+    data: (L) => ["자료를 모으는 중이에요", `올린 지 7일 지난 글이 ${L.stages[0].note.split("/")[1] || "20편"} 모이면 특징별 비교를 믿을 수 있어요. 그때까지는 아무것도 바꾸지 않아요.`],
+    first: () => ["곧 첫 비교가 나와요", "7일 조회가 쌓인 글이 조금 더 모이면 특징별로 견준 결과가 아래에 채워져요."],
+    auto: () => ["견주는 중이에요", "차이가 뚜렷한 것이 나오면 글 요청문과 대표 그림 컨셉에 알아서 반영해요. 지금은 참고 수준이에요."],
+    grade: () => ["통계가 글쓰기에 반영되고 있어요", "2주마다 점검해서 계속 맞는 것은 두고, 뒤집힌 것은 빼요."],
+    loop: () => ["2주마다 점검하며 고쳐 가요", "점검 → 반영 → 지켜보기 → 뒤집히면 되돌림을 되풀이해요."],
+  };
+  const LAB_SHORT = { data: "자료 쌓기", first: "첫 비교", auto: "자동 반영", grade: "채점 신뢰", loop: "되풀이" };
+  const LAB_PILL = { wait: "off", flat: "", hint: "wait", firm: "done" };
+  function lab() {
+    const L = B.lab;
+    if (!L) return `<section class="bl-card"><p class="bl-sub">읽는 중이에요…</p></section>`;
+    const nf = (x) => (x == null ? "–" : Number(x).toLocaleString("ko-KR"));
+    const dd = (n) => (n <= 0 ? "오늘" : n === 1 ? "내일" : `${n}일 뒤`);
+    const now = L.stages.find((x) => x.state === "now") || L.stages[L.stages.length - 1];
+    const [h1, h2] = (LAB_HEAD[now.key] || LAB_HEAD.loop)(L);
+    const s0 = L.stages[0], b = L.base, m = L.metric;
+    const trend = b.d7 != null && b.prev7 ? Math.round((b.d7 / b.prev7 - 1) * 100) : null;
+    const hero = `<section class="bl-lab-hero">
+        <p class="bl-lab-k">블로그 개선 현황</p>
+        <h1>${esc(h1)}</h1>
+        <p class="bl-lab-s">${esc(h2)}</p>
+        <ol class="bl-lab-track" aria-label="진행 단계">${L.stages.map((x, i) => `<li class="${x.state}"${x.state === "now" ? ' aria-current="step"' : ""}>
+          <i>${x.state === "done" ? svg('<path d="M5 12l5 5 9-10"/>', 13, 3) : i + 1}</i><b>${LAB_SHORT[x.key]}</b><small>${x.state === "done" ? "끝" : x.when ? `${md(x.when)}쯤` : esc(x.tag || "")}</small></li>`).join("")}</ol>
+        ${s0.state !== "done" ? `<div class="bl-lab-meter" role="img" aria-label="${esc(s0.note)}"><div><span>${esc(s0.note)}</span><b>${s0.pct}%</b></div><p><i style="width:${s0.pct}%"></i></p></div>` : ""}
+        <dl class="bl-lab-nums">
+          <div><dt>올린 글</dt><dd>${nf(b.posts)}<small>편</small></dd></div>
+          <div><dt>${m.key === "v3" ? "3일 조회" : "7일 조회"}<span>가운데 값</span></dt><dd>${b.median == null ? "–" : nf(b.median)}<small>${b.median == null ? "" : "회"}</small></dd></div>
+          <div><dt>검색 유입</dt><dd>${b.search == null ? "–" : b.search}<small>${b.search == null ? "" : "%"}</small></dd></div>
+          <div><dt>지난 7일</dt><dd>${nf(b.d7)}<small>${trend == null ? "회" : `회 ${trend >= 0 ? "+" : ""}${trend}%`}</small></dd></div>
+        </dl>
+      </section>`;
+    const plan = `<section class="bl-card"><h2>앞으로 <small>날짜는 어림이에요</small></h2>
+        <ol class="bl-lab-plan">${L.plan.map((x) => `<li><time datetime="${x.when}"><b>${md(x.when)}</b><small>${dd(x.in)}</small></time><p>${esc(x.text)}</p></li>`).join("")}</ol></section>`;
+    // 견주는 특징
+    const order = { firm: 0, hint: 1, flat: 2, wait: 3 };
+    const fs = [...L.factors].sort((a, c) => order[a.level] - order[c.level]);
+    const cnt = (k) => L.factors.filter((f) => f.level === k).length;
+    const B_open = B.labOpen || (B.labOpen = {});
+    const frow = (f) => {
+      const mx = Math.max(1, ...f.groups.map((g) => g.med || 0));
+      const one = f.level === "wait" ? (f.groups.length ? f.groups.map((g) => `${g.label} ${g.n}편`).join(" · ") : "아직 해당 글 없음") : f.level === "flat" ? "차이가 작아요" : `'${f.best}' 쪽이 ${f.ratio}배`;
+      return `<details class="bl-lab-f ${f.level}" ${B_open[f.key] ? "open" : ""}><summary data-labf="${f.key}"><span><b>${esc(f.name)}</b><small>${esc(one)}</small></span><em class="bl-pill ${LAB_PILL[f.level]}">${esc(f.level_text)}</em></summary>
+          <div class="bl-lab-fb"><p class="bl-sub">${esc(f.what)}. ${esc(f.text)}</p>
+          ${f.groups.length ? `<ul class="bl-st-rows">${f.groups.map((g) => `<li class="${g.label === f.best && f.level !== "flat" ? "s" : ""}"><span>${esc(g.label)}<small>${g.n}편${g.n < L.rules.min_g ? ` · ${L.rules.min_g}편 필요` : ""}</small></span><i style="--w:${Math.round((g.med || 0) / mx * 100)}%"></i><b>${nf(g.med)}</b></li>`).join("")}</ul>` : ""}
+          <p class="bl-lab-lever ${f.lever}">${esc(f.lever_text)}</p></div></details>`;
+    };
+    const facts = `<section class="bl-card"><h2>지금 견주는 것 <small>${m.key ? esc(m.name) + " 가운데 값" : "조회수 모으는 중"}</small></h2>
+        ${!m.key ? `<p class="bl-warnline">올린 지 3일 지난 글이 ${L.rules.min_base}편 모이면 견주기 시작해요. 지금 ${b.aged3}편이에요.</p>` : m.early ? `<p class="bl-warnline">7일 조회가 쌓인 글이 아직 ${b.aged7}편이라 3일 조회로 미리 보는 중이에요.</p>` : ""}
+        <p class="bl-lab-tally"><span class="${cnt("firm") ? "firm" : ""}">뚜렷 ${cnt("firm")}</span><span class="${cnt("hint") ? "hint" : ""}">참고 ${cnt("hint")}</span><span>차이 없음 ${cnt("flat")}</span><span>모으는 중 ${cnt("wait")}</span></p>
+        <div class="bl-lab-fs">${fs.map(frow).join("")}</div>
+        <p class="bl-sub">조회수는 무엇보다 글감이 좌우해요. 여기서는 같은 블로그 안에서 글 꼴만 견주고, 특징이 12개라 우연히 차이가 나 보이는 것도 섞일 수 있어 '뚜렷'만 반영해요.</p></section>`;
+    // 반영 중
+    const A = L.applied, wmx = Math.max(1, ...A.weights.map((w) => w.w));
+    const applied = `<section class="bl-card"><h2>반영 중인 것</h2>
+        <div class="bl-lab-ap"><h3>글 요청문 안내 <small>최대 ${L.rules.hint_max}줄</small></h3>
+          ${A.hints.length ? `<ul class="bl-lab-hints">${A.hints.map((h) => `<li><p><b>${esc(h.text)}</b><small>${md(h.since)}부터 · ${esc(h.basis)}</small></p><button type="button" class="bl-btn" data-labhint="${h.key}">끄기</button></li>`).join("")}</ul>`
+            : `<p class="bl-sub">아직 없어요. 뚜렷한 차이가 나오면 여기에 한 줄씩 생기고, 그 뒤 쓰는 글부터 적용돼요.</p>`}
+          ${A.off.length ? `<p class="bl-sub">꺼 둔 것: ${A.off.map((o) => `${esc(o.name)} <button type="button" class="bl-lab-link" data-labhint="${o.key}" data-on="1">다시 켜기</button>`).join(" · ")}</p>` : ""}</div>
+        <div class="bl-lab-ap"><h3>대표 그림 컨셉 비중</h3>
+          <ul class="bl-st-rows">${A.weights.map((w) => `<li class="s"><span>${esc(w.name)}</span><i style="--w:${Math.round(w.w / wmx * 100)}%"></i><b>${w.w}%</b></li>`).join("")}</ul></div>
+        <div class="bl-lab-ap"><h3>늘 하는 것</h3>
+          <ul class="bl-lab-always"><li>글 끝에 내가 올린 관련 글 2~3편을 이어요</li><li>${A.pick ? "글감을 고를 때 조회가 높은 갈래를 참고해요" : "갈래별 조회가 모이면 글감 고를 때 참고해요(두 갈래 이상, 갈래마다 " + L.rules.min_g + "편)"}</li></ul></div></section>`;
+    // 내가 누를 일
+    const T = L.todo;
+    const todo = `<section class="bl-card"><h2>내가 누르면 되는 일</h2>
+        <div class="bl-lab-ap"><h3>검색어에서 찾은 글감 <small>최근 30일 · 전용 글이 없는 말</small></h3>
+          ${T.queries.length ? `<ul class="bl-lab-todo">${T.queries.map((q) => `<li><p><b>${esc(q.q)}</b><small>${q.cv}회 들어옴${q.post ? ` · 지금은 '${esc(q.post.title.slice(0, 22))}…' 글이 받는 중` : ""}</small></p>
+              ${q.added ? `<em class="bl-pill go">올림</em>` : `<button type="button" class="bl-btn" data-labq="${esc(q.q)}">글감으로</button>`}</li>`).join("")}</ul>`
+            : `<p class="bl-sub">${T.qn ? `들어온 검색어 ${T.qn}개는 모두 이미 다룬 글이 있어요.` : "아직 검색어로 들어온 기록이 없어요."}</p>`}</div>
+        <div class="bl-lab-ap"><h3>새 기준으로 다시 쓰기 <small>올린 지 ${L.rules.refresh_d}일 지났고 지금도 읽히는 글</small></h3>
+          ${T.refresh.length ? `<ul class="bl-lab-todo">${T.refresh.map((r) => `<li><p><b>${esc(r.title)}</b><small>올린 지 ${r.age}일 · 최근 7일 ${nf(r.d7)}회${r.year ? " · 제목에 연도" : ""}</small></p>
+              ${r.added ? `<em class="bl-pill go">올림</em>` : `<button type="button" class="bl-btn" data-labrf="${r.pid}">다시 쓰기</button>`}</li>`).join("")}</ul>`
+            : `<p class="bl-sub">아직 없어요.${T.refresh_from && T.refresh_from > L.today ? ` ${md(T.refresh_from)}부터 후보가 나오기 시작해요.` : ""} 올라간 글은 고치지 않고, 새 글로 써서 관련 글로 이어요.</p>`}</div></section>`;
+    // 기록
+    const KIND = { review: ["점검", "go"], hint_on: ["자동 반영", "done"], hint_off: ["되돌림", "wait"], manual: ["요청 반영", ""] };
+    const hist = `<section class="bl-card"><h2>바꾼 기록</h2>
+        <ol class="bl-lab-hist">${L.hist.map((h) => `<li><time>${md(h.at)}</time><div><em class="bl-pill ${(KIND[h.kind] || ["", ""])[1]}">${(KIND[h.kind] || ["기록"])[0]}</em><p><b>${esc(h.text)}</b>${h.why ? `<small>${esc(h.why)}</small>` : ""}</p></div></li>`).join("")}</ol></section>`;
+    const R = L.rules;
+    const foot = `<section class="bl-card"><details class="bl-lab-rules"><summary>판정 기준과 손대지 않는 것</summary>
+          <ul><li>견주는 글: 최근 ${R.window}일 안에 네이버에 올린 글, 올린 지 7일째 조회수(가운데 값)</li>
+          <li>참고: 묶음마다 ${R.min_g}편 이상, ${R.ratio}배 이상 차이</li>
+          <li>뚜렷: 묶음마다 ${R.firm_g}편 이상, ${R.ratio}배 이상, 순위 검정 p ${R.p} 미만. 이때만 자동 반영</li>
+          <li>바뀌는 것: 글 요청문 안내(미리 정해 둔 문장만), 대표 그림 컨셉 비중, 글감 고를 때 참고</li>
+          <li>손대지 않는 것: 글 승인·발행, 하루 한도·간격, 검수, 숫자 확인, 글투, 사실 규칙. 이미 올라간 글</li></ul></details>
+        <div class="bl-st-foot"><p class="bl-sub">${L.at ? `${md(L.at)} 점검함. ` : ""}다음 정기 점검 ${md(L.next)}(${L.every}일마다).</p><button type="button" class="bl-btn" data-labrev>지금 점검</button></div></section>`;
+    return hero + plan + facts + applied + todo + hist + foot;
+  }
+
   // 대표 그림 컨셉 2주 점검(v7.46): 컨셉마다 쓰는 비중과, 네이버에 올린 지 7일 지난 글의 7일 조회수
   function coverCard(c) {
     if (!c) return "";
@@ -788,7 +881,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <p class="bl-sub">${c.last ? `${esc(md(c.last.at))} 점검: ${esc(c.last.note)}<br>` : ""}${c.next ? `다음 점검 ${esc(md(c.next))}. ` : ""}${c.every}일마다 컨셉마다 ${c.min}편 이상 모이면 1등 비중을 키우고, 나머지도 조금씩 계속 써서 견줘요.${c.young ? ` 아직 7일 안 된 글 ${c.young}편.` : ""} 조회수는 글감 영향이 훨씬 커서 편수가 쌓일수록 믿을 만해요.</p>
       <details class="bl-st-more"><summary>글자 틀(템플릿)별로 보기</summary>
         <ul class="bl-st-rows">${c.templates.map((r) => `<li><span>${esc(r.name)}<small>${r.n ? `${r.n}편` : "아직 없음"}</small></span><i style="--w:${Math.round((r.avg || 0) / ttop * 100)}%"></i><b>${r.avg == null ? "–" : nf(r.avg)}</b></li>`).join("")}</ul></details>
-      <div class="bl-st-foot"><span></span><button type="button" class="bl-btn" data-covrev>지금 점검</button></div></section>`;
+      <div class="bl-st-foot"><a class="bl-link" href="#blog/lab">개선 현황에서 모두 보기</a><button type="button" class="bl-btn" data-covrev>지금 점검</button></div></section>`;
   }
 
   function stats() {
@@ -957,7 +1050,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if (B.sub === "chan" && B.v.conn.ego && B.v.conn.ego.ready == null && (!B.sheet || B.sheet === "ego")) B.pollT = setTimeout(() => { if ($("#blApp") === host) reload().catch(() => {}); }, 5000);
     if (B.sub === "issues") { host.innerHTML = await issues(); return; }
-    host.innerHTML = ({ today, posts, chan, guide, stats, log: logs }[B.sub] || today)(B.v);
+    host.innerHTML = ({ today, posts, chan, guide, stats, lab, log: logs }[B.sub] || today)(B.v);
     nvImgs();
     if (B.sheet) { if (B.sub === "chan") showSheet(); else closeSheet(); }
   }
@@ -1000,6 +1093,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if (full) B.picks = null;
     if (B.sub === "post" && B.post) B.post = await GET(`/api/blog/post/${B.post.id}`);
+    if (B.sub === "lab") B.lab = await GET("/api/blog/lab");
     if (B.sub === "stats") B.st = await GET("/api/blog/stats");
     if (B.sub === "stats" && B.stab === "goal") B.goal = await GET("/api/blog/goal");
     if (B.sub === "log") B.lg = await logGet();
@@ -1135,6 +1229,26 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     }
     if ((b = t("[data-stp]"))) { B.stp = Number(b.dataset.stp); return draw(); }
     if ((b = t("[data-stsort]"))) { B.stsort = b.dataset.stsort; return draw(); }
+    if ((b = t("[data-labf]"))) { (B.labOpen || (B.labOpen = {}))[b.dataset.labf] = !b.parentElement.open; return; }
+    if ((b = t("[data-labrev]"))) {
+      b.disabled = true; b.textContent = "점검 중…";
+      const r = await run(() => api("POST", "/api/blog/lab/review"), "점검했어요").catch(() => null);
+      if (r) B.lab = r;
+      return draw();
+    }
+    if ((b = t("[data-labq]")) || (b = t("[data-labrf]"))) {
+      const body = b.dataset.labq != null ? { kind: "q", q: b.dataset.labq } : { kind: "refresh", pid: Number(b.dataset.labrf) };
+      b.disabled = true;
+      const r = await run(() => api("POST", "/api/blog/lab/topic", body), null).catch(() => null);
+      if (r) toast(r.msg);
+      B.lab = await GET("/api/blog/lab?fresh=1");
+      return draw();
+    }
+    if ((b = t("[data-labhint]"))) {
+      const r = await run(() => api("POST", "/api/blog/lab/hint", { key: b.dataset.labhint, on: b.dataset.on === "1" }), b.dataset.on === "1" ? "다시 켰어요" : "껐어요").catch(() => null);
+      if (r) B.lab = r;
+      return draw();
+    }
     if ((b = t("[data-covrev]"))) {
       const r = await run(() => api("POST", "/api/blog/cover/review"), "점검했어요").catch(() => null);
       if (r && B.st) { B.st.cover = r; draw(); }
@@ -1337,7 +1451,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   pages.blog = {
     async mount(h) {
-      B.sub = ["today", "posts", "chan", "guide", "stats", "log", "post", "issues"].includes(h.sub) ? h.sub : "today";
+      B.sub = ["today", "posts", "chan", "guide", "stats", "lab", "log", "post", "issues"].includes(h.sub) ? h.sub : "today";
       const back = B.sub === "post" ? "#blog/posts" : B.sub === "issues" ? "#blog/posts" : null;
       setTop(B.sub === "post" ? "글 보기" : B.sub === "issues" ? "모은 이슈" : "블로그", back ? { back } : {});
       view.innerHTML = `<div class="bl-app" id="blApp"><p class="bl-sub">불러오는 중…</p></div>`;

@@ -1848,6 +1848,24 @@ def create_app(rt, updater=None):
     def blog_stats():
         return _blog(rt.blog.stats.view)
 
+    @app.get("/api/blog/lab")
+    def blog_lab():
+        return _blog(rt.blog.lab.view, request.args.get("fresh") == "1")
+
+    @app.post("/api/blog/lab/review")
+    def blog_lab_review():
+        return _blog(rt.blog.lab.review)
+
+    @app.post("/api/blog/lab/topic")
+    def blog_lab_topic():
+        d = body()
+        return _blog(rt.blog.lab.add_topic, d.get("kind"), d.get("q"), d.get("pid"))
+
+    @app.post("/api/blog/lab/hint")
+    def blog_lab_hint():
+        d = body()
+        return _blog(rt.blog.lab.hint_off, d.get("key"), bool(d.get("on")))
+
     @app.post("/api/blog/cover/review")
     def blog_cover_review():
         return _blog(rt.blog.concept.review)

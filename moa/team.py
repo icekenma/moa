@@ -883,7 +883,7 @@ class Team:
                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         ("팀", title, f"team:compare:{norm_key(kw)}", material, "", "[]", f"team:cmp:{norm_key(kw)}", None, _iso(), "drafting", "블로그(팀) 맛집 비교 글감", "food", "비교 정리",
                          kw, title, 70, json.dumps({"own": {"kind": "compare", "photos": []}}, ensure_ascii=False)))
-        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="비교 정리", title=title, context=title)
+        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()) + self.blog.lab.learn_block(), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="비교 정리", title=title, context=title)
         prompt += PR.own_block("compare", material, 0)
         prompt += self.FOOD_WRITE
         if self.cfg()["food_gather"]:
@@ -1020,7 +1020,7 @@ class Team:
                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         ("팀", title, f"team:stock:{it['rcept_no']}", head, "", "[]", f"team:stock:{it['rcept_no']}", None, _iso(), "drafting", "블로그(팀) 증권 공시 글감", "finance", "일정·적용일",
                          kw, title, 70, json.dumps({"stock": {"rcept_no": it["rcept_no"], "corp": it["corp"], "code": it["code"], "kind": it["kind"], "url": it["url"]}}, ensure_ascii=False)))
-        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="일정·적용일", title=title, context=head)
+        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()) + self.blog.lab.learn_block(), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type="일정·적용일", title=title, context=head)
         prompt += PR.explain_block(stock=True) + self._stock_block(it, doc)      # 쉽게 풀어 주는 틀(v7.25), 그 위에 공시 규칙이 먼저
         prompt += "\n\n■ 조사팀 메모(블로그(팀) 글)\n- 고른 이유: " + (pk["why"] or "없음") + "".join(f"\n- {p}" for p in pk["points"])
         b = self._brief("A")
@@ -1117,7 +1117,7 @@ class Team:
                          "drafting", "블로그(팀) 글감", pk["category"], pk["angle"], kw, pk["title"], iss["score"]))
         rel = json.loads(iss["related"] or "[]")
         ctx = iss["title"] + (" / 관련 기사: " + " | ".join(r.get("title", "") for r in rel[:3]) if rel else "")
-        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type=pk["angle"], title=pk["title"], context=ctx)
+        prompt = PR.ARTICLE.format(voice=PR.voice_block(self.blog.voice()) + self.blog.lab.learn_block(), issue_id=cid, now=_now().strftime("%Y-%m-%d %H:%M"), keyword=kw, angle_type=pk["angle"], title=pk["title"], context=ctx)
         if pk["angle"] == PR.EXPLAIN_ANGLE:
             prompt += PR.explain_block()
         refs = self.gather_refs(kw)

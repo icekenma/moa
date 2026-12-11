@@ -1219,3 +1219,112 @@ def test_cover_concepts_rotate_and_biweekly_review(env):
     assert row["react"]["n"] == 3 and row["react"]["avg"] == 90 and row["flat"]["avg"] == 10
     assert "리액션 클로즈업" in v["last"]["note"] and len(v["templates"]) == 5
     assert rt.blog.stats.view()["cover"]["concepts"]
+
+
+def _lab_seed(rt, n=40, days=40):
+    """개선 현황 시험 자료: 하루 한 편씩 n편. 제목에 숫자가 있는 글(짝수 번)의 조회가 두 배쯤 많다."""
+    from moa.blog import _now
+    today = _now().date()
+    rt.db.set_setting("blog_naver", {"blog": "myblog"})
+    for i in range(n):
+        pid, day = 500 + i, today - timedelta(days=days - i)
+        num = i % 2 == 0
+        title = f"자동차세 연납 할인 신청 방법 {i}편" if num else "자동차세 연납 할인 신청 방법 안내"
+        iid = rt.db.x("""INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,fetched,status,category,angle,keyword,title_s,score)
+                         VALUES('뉴스',?,?,?,?,?,?,?,?,?,?,?,?,?)""", (title, f"http://n/{pid}", "", "", "[]", f"k{pid}", day.isoformat(), "drafted", "tax" if i % 3 else "finance", "", "자동차세 연납", title, 80))
+        nv = {"title": title, "sections": [{"heading": "가", "lines": ["나" * 700] * 5}], "posted": datetime(day.year, day.month, day.day, 9 if i % 2 else 20).isoformat(), "url": f"https://blog.naver.com/myblog/{300000000000 + pid}"}
+        rt.db.x("INSERT INTO bl_posts(id, issue_id, keyword, title, content, status, created, updated, naver) VALUES(?,?,?,?,?,?,?,?,?)",
+                (pid, iid, "자동차세 연납", title, "{}", "published", day.isoformat(), day.isoformat(), json.dumps(nv, ensure_ascii=False)))
+        for age in range(0, days - i + 1):
+            d = day + timedelta(days=age)
+            v = int((2.0 if num else 1.0) * (1 + i % 3 * 0.1) * (5 * min(age, 7) + min(max(age - 7, 0), 40)))
+            rt.db.x("INSERT OR REPLACE INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)",
+                    (d.isoformat(), str(300000000000 + pid), title, "세금", day.isoformat(), v, 0, 0))
+    for k in range(5):
+        rt.db.x("INSERT OR REPLACE INTO bl_nday(day, data) VALUES(?,?)", ((today - timedelta(days=k)).isoformat(), json.dumps(
+            {"cv": 100, "q": [{"q": "자동차세 연납 할인", "cv": 4}, {"q": "종부세 분납 기한", "cv": 2}, {"q": "기타", "cv": 9}],
+             "ref": [{"name": "네이버 검색", "cv": 60, "search": True}, {"name": "블로그", "cv": 40, "search": False}]}, ensure_ascii=False)))
+
+
+def test_lab_judges_factors_and_applies_only_firm_hints(env):
+    """v7.48 개선 현황: 발행 글 통계 → 판정 → 반영 → 기록. 뚜렷한 차이(묶음마다 8편·1.3배·p<0.1)만 글 요청문에 한 줄로 들어가고,
+    사람이 끄면 다시 넣지 않고, 차이가 사라지면 뺀다. 글이 적을 때는 '모으는 중'이고 아무것도 바꾸지 않는다."""
+    from moa import blog_lab as BL
+    rt, _ = env
+    b = rt.blog
+    L = b.lab
+    v0 = L.view(fresh=True)                                   # 글이 없을 때: 모두 모으는 중, 반영 없음
+    assert v0["metric"]["key"] is None and all(f["level"] == "wait" for f in v0["factors"]) and v0["stages"][0]["state"] == "now"
+    assert L.learn_block() == "" and L.pick_block() == "" and L.due() is True
+    L.review(auto=True)                                       # 첫 점검은 기준선만(알림 없음)
+    assert L.due() is False and not rt.db.q("SELECT id FROM notifications WHERE msg LIKE '%2주 점검%'") if _has(rt, "notifications") else True
+    _lab_seed(rt)
+    v = L.review()
+    f = {x["key"]: x for x in v["factors"]}
+    assert v["metric"]["key"] == "v7" and f["tnum"]["level"] == "firm" and f["tnum"]["best"] == "숫자 있음" and f["tnum"]["ratio"] >= 1.3
+    assert f["wday"]["level"] in ("flat", "hint", "wait") and f["tyear"]["level"] == "wait"       # 한 묶음뿐인 특징은 견주지 않는다
+    hints = v["applied"]["hints"]
+    assert [h["key"] for h in hints] == ["tnum"] and "사실 목록에 있는 숫자만" in hints[0]["text"]
+    lb = L.learn_block()
+    assert "통계에서 배운 점" in lb and "사실·글투·금지 규칙이 먼저" in lb and hints[0]["text"] in lb
+    assert len(v["applied"]["hints"]) <= BL.HINT_MAX and v["stages"][0]["state"] == "done" and v["stages"][2]["state"] == "done"
+    assert any(h["kind"] == "hint_on" for h in v["hist"]) and any(h["kind"] == "manual" for h in v["hist"]) and v["plan"] and v["plan"][0]["in"] >= 0
+    # 글 요청문에 실린다(사실 규칙은 그대로 남아 있다)
+    iid = rt.db.x("""INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,fetched,status,category,angle,keyword,title_s,score)
+                     VALUES('뉴스','새 이슈','http://n/x','','','[]','kx',?,'accepted','tax','','청년 월세 지원','청년 월세 지원',80)""", (B._iso(),))
+    b.request_articles([iid])
+    pr = rt.db.one("SELECT prompt FROM bl_asks ORDER BY id DESC LIMIT 1")["prompt"]
+    assert hints[0]["text"] in pr and "숫자·금액·날짜·기간·대상·기관명은 사실 목록에 있는 것만" in pr
+    assert "[내 블로그 네이버 조회]" in b.perf_block() and "기준을 낮추는 이유는 아닙니다" in b.perf_block()      # 갈래 두 곳이 4편씩 넘음
+    # 사람이 끄면 빠지고, 점검이 다시 넣지 않는다
+    L.hint_off("tnum")
+    assert L.learn_block() == "" and L.review()["applied"]["hints"] == [] and L.review()["applied"]["off"][0]["key"] == "tnum"
+    L.hint_off("tnum", on=True)
+    assert [h["key"] for h in L.review()["applied"]["hints"]] == ["tnum"]
+    # 차이가 사라지면(숫자 없는 글 조회가 따라잡음) 다음 점검에서 뺀다
+    rt.db.x("UPDATE bl_nstat SET views = views * 2 WHERE title NOT LIKE '%편'")
+    v2 = L.review()
+    assert v2["applied"]["hints"] == [] and any(h["kind"] == "hint_off" and "뺌" in h["text"] for h in v2["hist"])
+    # 문턱: 승인·발행 쪽 설정은 건드리지 않는다
+    assert b.cfg()["auto_approve"] is False and BL.FIRM_G >= 8 and BL.RATIO >= 1.3 and BL.FIRM_P <= 0.1
+
+
+def _has(rt, table):
+    return bool(rt.db.one("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)))
+
+
+def test_lab_suggestions_become_topics_only_when_asked(env):
+    """v7.48: 유입 검색어 가운데 전용 글이 없는 말과, 30일 지났고 지금도 읽히는 글을 보여 주고, 사람이 누를 때만 글감(채택 후보)으로 올린다.
+    올린 글감은 오래됐다고 후보에서 빠지지 않고, 요청문에 '새 글로 쓴다'는 꼬리가 붙는다. 이미 올린 네이버 글은 건드리지 않는다."""
+    from moa import blog_lab as BL
+    rt, _ = env
+    b = rt.blog
+    L = b.lab
+    _lab_seed(rt)
+    v = L.view(fresh=True)
+    qs = {x["q"]: x for x in v["todo"]["queries"]}
+    assert "종부세 분납 기한" in qs and "자동차세 연납 할인" not in qs and "기타" not in qs and v["todo"]["covered"] == 1      # 이미 다룬 검색어는 제안하지 않는다
+    rf = v["todo"]["refresh"]
+    assert rf and all(x["age"] >= BL.REFRESH_D and x["d7"] >= BL.REFRESH_MIN for x in rf)
+    n0 = rt.db.one("SELECT COUNT(*) n FROM bl_issues WHERE source=?", (BL.SOURCE,))["n"]
+    assert n0 == 0                                                                                    # 보여 주기만으로는 글감이 생기지 않는다
+    with pytest.raises(ValueError):
+        L.add_topic("q", q="아무도 안 찾은 말")
+    rt.db.x("UPDATE bl_posts SET keyword='자동차세 연납 2026' WHERE id=?", (rf[0]["pid"],))            # 같은 키워드 글을 요 며칠 안에 또 썼으면 막힌다(_same_topic) — 그 관문은 그대로
+    r1 = L.add_topic("q", q="종부세 분납 기한")
+    r2 = L.add_topic("refresh", pid=rf[0]["pid"])
+    with pytest.raises(ValueError):
+        L.add_topic("refresh", pid=rf[0]["pid"])                                                      # 두 번 올리지 않는다
+    with pytest.raises(ValueError):
+        L.add_topic("refresh", pid=539)                                                               # 30일 안 된 글
+    rt.db.x("UPDATE bl_issues SET fetched='2026-01-01T00:00:00' WHERE source=?", (BL.SOURCE,))
+    b.supply.stale()
+    assert rt.db.one("SELECT COUNT(*) n FROM bl_issues WHERE source=? AND status='accepted'", (BL.SOURCE,))["n"] == 2
+    naver_before = rt.db.one("SELECT naver FROM bl_posts WHERE id=?", (rf[0]["pid"],))["naver"]
+    b.request_articles([r1["issue"], r2["issue"]])
+    ps = [x["prompt"] for x in rt.db.q("SELECT prompt FROM bl_asks WHERE kind='article' ORDER BY id DESC LIMIT 2")]
+    assert any("유입 검색어에서 나온 글감" in p for p in ps) and any("새 기준으로 다시 쓰는 글" in p and "이전 글을 고치는 것이 아니라 새 글" in p for p in ps)
+    assert rt.db.one("SELECT naver FROM bl_posts WHERE id=?", (rf[0]["pid"],))["naver"] == naver_before
+    v2 = L.view(fresh=True)
+    assert next(x for x in v2["todo"]["refresh"] if x["pid"] == rf[0]["pid"])["added"] is True
+    assert b.view()["lab"]["stage"] and BL.mannwhitney([1, 2, 3], [1, 2, 3]) > 0.5 and BL.mannwhitney(list(range(20, 30)), list(range(10))) < 0.01

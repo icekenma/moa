@@ -1861,6 +1861,11 @@ def create_app(rt, updater=None):
         d = body()
         return _blog(rt.blog.lab.add_topic, d.get("kind"), d.get("q"), d.get("pid"))
 
+    @app.post("/api/blog/lab/cat")
+    def blog_lab_cat():
+        d = body()
+        return _blog(rt.blog.lab.topic_off, d.get("name"), bool(d.get("on")))
+
     @app.post("/api/blog/lab/hint")
     def blog_lab_hint():
         d = body()

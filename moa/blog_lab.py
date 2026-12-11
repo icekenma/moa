@@ -12,6 +12,8 @@
    · weight 대표 그림 컨셉 비중(blog_concept)
    · pick   선별 요청문의 갈래 성과 단락(점수가 비슷할 때만 쓰는 참고)
    · manual 사람이 정할 일(올리는 시간대·글감 분야) — 화면에 보여 주기만 한다
+   · 카테고리(v7.56): 잘 되는 주제가 TOPIC_MIN편 이상 뭉치면 정기 점검이 그 주제의 하위 카테고리를 둔다(한 번에 TOPIC_NEW개, 모두 TOPIC_MAX개까지).
+     만들기만 한다 — 카테고리·글을 지우거나 이미 올린 글을 옮기지 않는다. 사람이 끄면 다시 만들지 않는다
    승인·발행 관문, 하루 한도·간격, 검수, 숫자 확인, 글투, 사실 규칙에는 손대지 않는다. 배운 점은 사실·글투 규칙보다 아래다.
 4. 기록 — REVIEW_D(14일)마다 정기 점검(review): 컨셉 비중과 배운 점을 고치고, 무엇을 왜 바꿨는지 이력(hist)에 남기고 한 번 알린다.
 
@@ -37,6 +39,11 @@ HINT_MAX = 3           # 요청문에 넣는 배운 점은 이만큼까지
 STAGE_N = 20           # '자료 쌓기' 단계: 올린 지 7일 지난 글
 REFRESH_D = 30         # 이만큼 지난 글부터 '새 기준으로 다시 쓰기' 후보
 REFRESH_MIN = 3        # 그리고 최근 7일에 이만큼은 읽힌 글
+TOPIC_MIN = 4          # 같은 주제어 글이 이만큼 모이고 그 묶음의 조회가 상위 카테고리 가운데 값 이상이면 주제 하위 카테고리 후보
+TOPIC_NEW = 1          # 정기 점검 한 번에 새로 만드는 주제 카테고리는 이만큼
+TOPIC_MAX = 8          # 주제 카테고리는 모두 합쳐 이만큼까지(잘게 쪼개 얇아지지 않게)
+TOPIC_STOP = {"비교", "가격", "계산", "계산법", "기준", "달라지는", "이유", "영향", "대처", "예방", "한도", "할인", "할인율", "납부", "기한", "출시", "요금", "요금제",
+              "지원", "제도", "정보", "유출", "개인정보", "방법", "발표", "강화", "확대", "인상", "인하", "국내", "전국", "수도권"}
 FOOD_MIN = 2           # 맛집 지역(시·도)은 글이 이만큼 있어야 견준다
 FOOD_TOP = 3           # 더 자주 고를 지역은 이만큼까지
 Q_DAYS = 30            # 유입 검색어는 최근 이만큼
@@ -134,7 +141,8 @@ class Lab:
 
     def _state(self):
         s = self.b.db.get_setting(KEY) or {}
-        return {"at": s.get("at") or "", "hints": dict(s.get("hints") or {}), "off": list(s.get("off") or []), "hist": list(s.get("hist") or [])}
+        return {"at": s.get("at") or "", "hints": dict(s.get("hints") or {}), "off": list(s.get("off") or []), "hist": list(s.get("hist") or []),
+                "topics": dict(s.get("topics") or {}), "topic_off": list(s.get("topic_off") or [])}
 
     def _save(self, s):
         s["hist"] = s["hist"][:60]
@@ -293,6 +301,65 @@ class Lab:
         return (f"\n[내 블로그 네이버 조회] 갈래(category)별 글 한 편의 {mk['name']} 가운데 값입니다. 점수가 비슷할 때만 참고해 조회가 높은 갈래를 고르세요(기준을 낮추는 이유는 아닙니다).\n"
                 + "\n".join(f"- {k}: 글 {len(v)}편, 가운데 값 {_med(v)}회" for k, v in ok) + "\n")
 
+    # ---------- 카테고리도 스스로 고친다(v7.56, 2026-12-11 사용자: "카테고리 분류도 블로그 활성화 목적에 부합하는 방향으로 지속 자체 개선") ----------
+    def topic_of(self, keyword, title=""):
+        """이 글이 들어갈 주제 하위 카테고리 이름(점검이 만들어 둔 것 가운데, 키워드·제목에 그 말이 있으면). 없으면 None."""
+        text = f"{keyword or ''} {title or ''}"
+        return next((t for t in self._state()["topics"] if t in text), None)
+
+    def topic_names(self):
+        return set(self._state()["topics"])
+
+    def cats(self, rows=None):
+        """카테고리별 성과와 주제 카테고리 후보. 후보 = 같은 주제어(키워드 낱말)의 글이 TOPIC_MIN편 이상이고 그 묶음의 가운데 조회가 같은 상위 카테고리 가운데 값 이상."""
+        from .blog import GENERIC, NAVER_MENU, NAVER_SUBS, SIDO
+        rows = self.samples() if rows is None else rows
+        mk = self.metric(rows)["key"]
+        tot7 = sum(r["d7"] or 0 for r in rows) or 0
+        g = {}
+        for r in rows:
+            g.setdefault(r["f"].get("cat") or "분류 없음", []).append(r)
+        table = sorted(({"name": k, "n": len(v), "med": _med([x[mk] for x in v if mk and x.get(mk) is not None]),
+                         "d7": sum(x["d7"] or 0 for x in v), "share": round(sum(x["d7"] or 0 for x in v) / tot7 * 100) if tot7 else None,
+                         "thin": len(v) <= 2 and min(x["age"] for x in v) >= 30} for k, v in g.items()), key=lambda x: (-(x["d7"] or 0), -x["n"]))
+        s = self._state()
+        top_of = lambda key: next((n for n, _, keys in NAVER_MENU if key in keys), NAVER_MENU[-1][0])      # noqa: E731
+        taken = {n for n, _, _ in NAVER_MENU} | set(NAVER_SUBS.values()) | set(s["topics"]) | set(s["topic_off"])
+        by_top, tok = {}, {}
+        for r in rows:
+            if r["f"].get("kind") == "가게 비교" or not r["catkey"]:
+                continue                                    # 맛집은 지역으로 나눈다
+            top = top_of(r["catkey"])
+            if mk and r.get(mk) is not None:
+                by_top.setdefault(top, []).append(r[mk])
+            for t in {w for w in re.split(r"[^0-9A-Za-z가-힣]+", r["keyword"]) if len(w) >= 2 and not re.search(r"\d", w)
+                      and w not in GENERIC and w not in TOPIC_STOP and w not in SIDO}:
+                tok.setdefault((top, t), []).append(r)
+        cand = []
+        for (top, t), rs in tok.items():
+            vals = [x[mk] for x in rs if mk and x.get(mk) is not None]
+            if len(rs) < TOPIC_MIN or t in taken or any(t in n or n in t for n in taken) or len(vals) < TOPIC_MIN or not by_top.get(top):
+                continue
+            if median(vals) >= median(by_top[top]):
+                cand.append({"name": t, "top": top, "n": len(rs), "med": _med(vals), "base": _med(by_top[top])})
+        cand.sort(key=lambda x: (-x["n"], -(x["med"] or 0)))
+        return {"table": table, "cand": cand, "topics": [dict(v, name=k) for k, v in s["topics"].items()], "off": s["topic_off"], "metric": mk}
+
+    def topic_off(self, name, on=False):
+        """사람이 주제 카테고리 하나를 끈다(그 뒤 글은 원래 카테고리로, 점검이 다시 만들지 않는다). 네이버에 이미 만든 카테고리는 지우지 않는다."""
+        s = self._state()
+        name = str(name or "")
+        if on:
+            s["topic_off"] = [x for x in s["topic_off"] if x != name]
+        elif name in s["topics"] or name:
+            t = s["topics"].pop(name, None)
+            if name not in s["topic_off"]:
+                s["topic_off"].append(name)
+            if t:
+                s["hist"].insert(0, {"at": self._today().isoformat(), "kind": "cat", "text": f"주제 카테고리 '{name}'을 껐어요(새 글은 원래 카테고리로)", "why": "사람이 끔"})
+        self._save(s)
+        return self.view(fresh=True)
+
     def food_plan(self, rows=None):
         """맛집 글의 지역별 조회: [{region, n, med}] (조회 자료가 있는 글만, 가운데 값 높은 순)와 더 자주 고를 지역.
         잘 되는 지역 = 글이 FOOD_MIN편 이상이고 가운데 값이 전체 맛집 글 가운데 값보다 높은 곳. 두 지역 이상 견줄 수 있을 때만 낸다."""
@@ -363,6 +430,19 @@ class Lab:
             s["hints"][f["key"]] = {"label": f["best"], "text": text, "since": today, "basis": f["text"]}
             s["hist"].insert(0, {"at": today, "kind": "hint_on", "text": f"요청문에 넣음: {text}", "why": f["text"]})
             changed += 1
+        try:                                               # 카테고리: 잘 되는 주제가 뭉쳐 있으면 그 주제의 하위 카테고리를 만든다(다음 그 주제 글이 올라갈 때 네이버에 생긴다)
+            self._save(s)
+            cs = self.cats(rows)
+            for c in cs["cand"][:TOPIC_NEW]:
+                if len(s["topics"]) >= TOPIC_MAX:
+                    break
+                why = f"'{c['name']}' 글 {c['n']}편, {m['name']} 가운데 값 {c['med']}회(같은 상위 카테고리 {c['base']}회)"
+                s["topics"][c["name"]] = {"top": c["top"], "since": today, "basis": why}
+                s["hist"].insert(0, {"at": today, "kind": "cat", "text": f"'{c['top']}' 아래 주제 카테고리 '{c['name']}'을 두기로 함(다음 그 주제 글부터)", "why": why})
+                notes.append(f"카테고리: '{c['name']}' 주제를 따로 나눔")
+                changed += 1
+        except Exception as e:      # noqa: BLE001
+            notes.append(f"카테고리 점검을 못 했어요({str(e)[:60]})")
         seen = sum(1 for f in fs if f["level"] != "wait")
         found = [f for f in fs if f["level"] in ("hint", "firm")]
         head = ("처음 기록(기준선)" if first else "정기 점검") + f": 올린 글 {len(rows)}편, 견준 특징 {seen}/{len(fs)}개"
@@ -530,7 +610,7 @@ class Lab:
         # 단계
         eta1 = (days[STAGE_N - 1] + timedelta(days=7)) if len(days) >= STAGE_N else None
         g = self.b.grade.model()
-        auto_done = any(h.get("kind") == "hint_on" or (h.get("kind") == "review" and h.get("changed")) for h in s["hist"])
+        auto_done = any(h.get("kind") in ("hint_on", "cat") or (h.get("kind") == "review" and h.get("changed")) for h in s["hist"])
         compared = any(h.get("kind") == "review" and h.get("metric") == "v7" and h.get("seen") for h in s["hist"])
         first_at = max(nxt, eta1) if eta1 else None
         stages = [
@@ -562,7 +642,7 @@ class Lab:
         w = self.b.concept.plan()["weights"]
         applied = {"hints": [dict(v, key=k) for k, v in s["hints"].items()], "off": [{"key": k, "name": next((n for kk, n, _, _ in FACTORS if kk == k), k)} for k in s["off"]],
                    "weights": [{"name": c["name"], "w": round(w.get(k, 0) * 100)} for k, c in CONCEPTS.items()],
-                   "pick": bool(self.pick_block()), "related": True, "food": self.food_plan(rows)}
+                   "pick": bool(self.pick_block()), "related": True, "food": self.food_plan(rows), "cats": self.cats(rows)}
         qs = self.queries(rows)
         rf = self.refresh(rows)
         hist = sorted(s["hist"] + [{"at": d, "kind": "manual", "text": t, "why": y} for d, t, y in MANUAL], key=lambda h: h.get("at") or "", reverse=True)[:30]
@@ -570,7 +650,7 @@ class Lab:
                "applied": applied, "todo": {"queries": [x for x in qs if not x["covered"]][:8], "covered": sum(1 for x in qs if x["covered"]), "qn": len(qs),
                                             "refresh": rf, "refresh_from": (days[0] + timedelta(days=REFRESH_D)).isoformat() if days else None},
                "hist": hist, "plan": plan,
-               "rules": {"min_g": MIN_G, "firm_g": FIRM_G, "ratio": RATIO, "p": FIRM_P, "window": WINDOW_D, "hint_max": HINT_MAX, "refresh_d": REFRESH_D, "min_base": MIN_BASE}}
+               "rules": {"min_g": MIN_G, "firm_g": FIRM_G, "ratio": RATIO, "p": FIRM_P, "window": WINDOW_D, "hint_max": HINT_MAX, "refresh_d": REFRESH_D, "min_base": MIN_BASE, "topic_min": TOPIC_MIN, "topic_max": TOPIC_MAX}}
         self._cache = (time.time(), out)
         return out
 

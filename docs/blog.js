@@ -859,6 +859,16 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <ul class="bl-st-rows">${A.weights.map((w) => `<li class="s"><span>${esc(w.name)}</span><i style="--w:${Math.round(w.w / wmx * 100)}%"></i><b>${w.w}%</b></li>`).join("")}</ul></div>
         <div class="bl-lab-ap"><h3>늘 하는 것</h3>
           <ul class="bl-lab-always"><li>글 끝에 내가 올린 관련 글 2~3편을 이어요</li><li>${A.food && A.food.top.length ? `맛집 글감은 조회가 높은 ${esc(A.food.top.join("·"))} 쪽을 더 자주 골라요(새 지역도 계속 시험)` : `맛집은 같은 시·도 글이 3편 모이면 '○○ 맛집' 카테고리로 나누고, 지역별 조회가 모이면 잘 되는 지역을 더 자주 골라요${A.food && Object.keys(A.food.count).length ? ` (지금 ${Object.entries(A.food.count).sort((a, c) => c[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}`).join(" · ")}편)` : ""}`}</li><li>${A.pick ? "글감을 고를 때 조회가 높은 갈래를 참고해요" : "갈래별 조회가 모이면 글감 고를 때 참고해요(두 갈래 이상, 갈래마다 " + L.rules.min_g + "편)"}</li></ul></div></section>`;
+    // 카테고리(v7.56): 카테고리별 성과와, 점검이 스스로 나눈 주제 카테고리
+    const C = A.cats || { table: [], cand: [], topics: [], off: [] }, cmx = Math.max(1, ...C.table.map((x) => x.d7 || 0));
+    const catCard = `<section class="bl-card"><h2>카테고리 <small>최근 7일 조회 · 2주 점검 때 스스로 고쳐요</small></h2>
+        ${C.table.length ? `<ul class="bl-st-rows">${C.table.map((x) => `<li class="s"><span>${esc(x.name)}<small>글 ${x.n}편${x.med != null ? ` · 글당 ${nf(x.med)}회` : ""}${x.share != null ? ` · 비중 ${x.share}%` : ""}${x.thin ? " · 글이 적어요" : ""}</small></span><i style="--w:${Math.round((x.d7 || 0) / cmx * 100)}%"></i><b>${nf(x.d7)}</b></li>`).join("")}</ul>` : `<p class="bl-sub">아직 네이버에 올린 글이 없어요.</p>`}
+        <div class="bl-lab-ap"><h3>스스로 나눈 주제 카테고리 <small>최대 ${L.rules.topic_max}개</small></h3>
+          ${C.topics.length ? `<ul class="bl-lab-hints">${C.topics.map((t) => `<li><p><b>${esc(t.top)} › ${esc(t.name)}</b><small>${md(t.since)}부터 · ${esc(t.basis)}</small></p><button type="button" class="bl-btn" data-labcat="${esc(t.name)}">끄기</button></li>`).join("")}</ul>`
+            : `<p class="bl-sub">아직 없어요. 같은 주제 글이 ${L.rules.topic_min}편 이상 모이고 그 글들의 조회가 같은 카테고리 평균 이상이면, 점검 때 그 주제를 따로 나눠요.</p>`}
+          ${C.cand.length ? `<p class="bl-sub">다음 점검 후보: ${C.cand.slice(0, 3).map((c) => `${esc(c.name)}(${c.n}편, 글당 ${nf(c.med)}회)`).join(" · ")}</p>` : ""}
+          ${C.off.length ? `<p class="bl-sub">꺼 둔 것: ${C.off.map((o) => `${esc(o)} <button type="button" class="bl-lab-link" data-labcat="${esc(o)}" data-on="1">다시 켜기</button>`).join(" · ")}</p>` : ""}</div>
+        <p class="bl-sub">갈래 하위 카테고리와 '○○ 맛집'은 글이 3편 모이면 생겨요. 만들기만 하고, 카테고리를 지우거나 올린 글을 옮기지는 않아요.</p></section>`;
     // 내가 누를 일
     const T = L.todo;
     const todo = `<section class="bl-card"><h2>내가 누르면 되는 일</h2>
@@ -871,7 +881,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
               ${r.added ? `<em class="bl-pill go">올림</em>` : `<button type="button" class="bl-btn" data-labrf="${r.pid}">다시 쓰기</button>`}</li>`).join("")}</ul>`
             : `<p class="bl-sub">아직 없어요.${T.refresh_from && T.refresh_from > L.today ? ` ${md(T.refresh_from)}부터 후보가 나오기 시작해요.` : ""} 올라간 글은 고치지 않고, 새 글로 써서 관련 글로 이어요.</p>`}</div></section>`;
     // 기록
-    const KIND = { review: ["점검", "go"], hint_on: ["자동 반영", "done"], hint_off: ["되돌림", "wait"], manual: ["요청 반영", ""] };
+    const KIND = { review: ["점검", "go"], hint_on: ["자동 반영", "done"], hint_off: ["되돌림", "wait"], cat: ["카테고리", "done"], manual: ["요청 반영", ""] };
     const hist = `<section class="bl-card"><h2>바꾼 기록</h2>
         <ol class="bl-lab-hist">${L.hist.map((h) => `<li><time>${md(h.at)}</time><div><em class="bl-pill ${(KIND[h.kind] || ["", ""])[1]}">${(KIND[h.kind] || ["기록"])[0]}</em><p><b>${esc(h.text)}</b>${h.why ? `<small>${esc(h.why)}</small>` : ""}</p></div></li>`).join("")}</ol></section>`;
     const R = L.rules;
@@ -882,7 +892,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <li>바뀌는 것: 글 요청문 안내(미리 정해 둔 문장만), 대표 그림 컨셉 비중, 글감 고를 때 참고</li>
           <li>손대지 않는 것: 글 승인·발행, 하루 한도·간격, 검수, 숫자 확인, 글투, 사실 규칙. 이미 올라간 글</li></ul></details>
         <div class="bl-st-foot"><p class="bl-sub">${L.at ? `${md(L.at)} 점검함. ` : ""}다음 정기 점검 ${md(L.next)}(${L.every}일마다).</p><button type="button" class="bl-btn" data-labrev>지금 점검</button></div></section>`;
-    return hero + plan + facts + applied + todo + hist + foot;
+    return hero + plan + facts + applied + catCard + todo + hist + foot;
   }
 
   // 대표 그림 컨셉 2주 점검(v7.46): 컨셉마다 쓰는 비중과, 네이버에 올린 지 7일 지난 글의 7일 조회수
@@ -1258,6 +1268,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       const r = await run(() => api("POST", "/api/blog/lab/topic", body), null).catch(() => null);
       if (r) toast(r.msg);
       B.lab = await GET("/api/blog/lab?fresh=1");
+      return draw();
+    }
+    if ((b = t("[data-labcat]"))) {
+      const r = await run(() => api("POST", "/api/blog/lab/cat", { name: b.dataset.labcat, on: b.dataset.on === "1" }), b.dataset.on === "1" ? "다시 켰어요" : "껐어요").catch(() => null);
+      if (r) B.lab = r;
       return draw();
     }
     if ((b = t("[data-labhint]"))) {

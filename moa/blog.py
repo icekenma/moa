@@ -1285,7 +1285,7 @@ class Blog:
         if r.get("nos"):                 # 글쓰기 때 카테고리를 고르려고 번호를 적어 둔다
             old = self.db.get_setting("blog_naver") or {}
             subs = dict(old.get("subs") or {}) if old.get("blog") == blog_id else {}      # 만들어 둔 하위 카테고리 번호는 지키고, 이번에 읽은 것으로 고친다
-            subs.update({x["name"]: x["no"] for x in r["nos"] if is_sub_name(x["name"])})
+            subs.update({x["name"]: x["no"] for x in r["nos"] if is_sub_name(x["name"]) or x["name"] in self.lab.topic_names()})
             self.db.set_setting("blog_naver", dict(old if old.get("blog") == blog_id else {}, blog=blog_id, cats={x["name"]: x["no"] for x in r["nos"]}, subs=subs))
         return r
 
@@ -1298,7 +1298,7 @@ class Blog:
         if old.get("blog") not in (None, "", blog_id):
             return False
         new = dict(old, blog=blog_id, cats={x["name"]: int(x["no"]) for x in rows}, seqs={x["name"]: int(x.get("seq") or 0) for x in rows},
-                   subs={**(old.get("subs") or {}), **{x["name"]: int(x["no"]) for x in rows if is_sub_name(x["name"])}})
+                   subs={**(old.get("subs") or {}), **{x["name"]: int(x["no"]) for x in rows if is_sub_name(x["name"]) or x["name"] in self.lab.topic_names()}})
         if new == old:
             return False
         self.db.set_setting("blog_naver", new)
@@ -1349,7 +1349,11 @@ class Blog:
         if key == "food":
             r = self.food_region(p)
             return FOOD_SUB.format(r) if r else None
-        return NAVER_SUBS.get(key)
+        try:                                          # 점검이 만들어 둔 주제 카테고리(v7.56)가 맞으면 그쪽이 먼저
+            t = self.lab.topic_of(dict(p).get("keyword"), dict(p).get("title"))
+        except Exception:      # noqa: BLE001
+            t = None
+        return t or NAVER_SUBS.get(key)
 
     def naver_cat(self, pid):
         """이 글이 들어갈 네이버 카테고리: (번호, 이름, 상위 이름). 하위 카테고리가 만들어져 있으면 그쪽. 번호를 모르면 (None, 이름, 상위)."""
@@ -1377,8 +1381,8 @@ class Blog:
         if not sub or not nb.get("blog") or (nb.get("subs") or {}).get(sub):
             return None
         n = sum(1 for r in self.db.q("SELECT p.*, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.naver IS NOT NULL")
-                if (r["category"] or "other") == key and (r["id"] == int(pid) or (json.loads(r["naver"] or "{}") or {}).get("posted"))
-                and (key != "food" or self._sub_name(r, key) == sub))          # 맛집은 같은 지역 글끼리 센다
+                if (r["id"] == int(pid) or (json.loads(r["naver"] or "{}") or {}).get("posted"))
+                and self._sub_name(r, r["category"] or "other") == sub)                           # 같은 하위 카테고리로 갈 글끼리 센다(맛집은 지역, 주제 카테고리는 그 주제)
         if n < SUB_MIN:
             return None
         top, seq = next(((nm, q) for nm, q, keys in NAVER_MENU if key in keys), (NAVER_MENU[-1][0], NAVER_MENU[-1][1]))

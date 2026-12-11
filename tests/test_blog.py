@@ -1402,3 +1402,30 @@ def test_food_posts_split_by_region_and_strong_regions_get_picked(env):
     assert blk in rt.team._food_regions()
     f = {x["key"]: x for x in b.lab.view(fresh=True)["factors"]}["region"]
     assert f["lever"] == "pick" and {g["label"] for g in f["groups"]} >= {"서울", "대구", "부산"} and BL.FOOD_MIN >= 2
+
+
+def test_categories_improve_themselves_from_views(env):
+    """v7.56(사용자: "카테고리 분류도 블로그 활성화 목적에 부합하는 방향으로 지속 자체 개선"): 정기 점검이 잘 되는 주제(같은 주제어 4편 이상, 조회가 같은 상위 카테고리
+    가운데 값 이상)를 찾아 그 주제의 하위 카테고리를 둔다. 한 번에 하나, 만들기만, 사람이 끄면 다시 안 만든다. 그 뒤 그 주제 글은 그 카테고리로 간다."""
+    from moa import blog_lab as BL
+    rt, _ = env
+    b = rt.blog
+    L = b.lab
+    _lab_seed(rt)                                           # 키워드가 모두 '자동차세 연납'인 글 40편(갈래 tax·finance → 상위 '지원금·세금'·'금융·생활비')
+    rt.db.set_setting("blog_naver", {"blog": "myblog", "cats": {"지원금·세금": 8, "금융·생활비": 16}, "subs": {}})
+    c = L.cats()
+    assert c["table"] and c["table"][0]["name"] == "세금" and {x["name"] for x in c["cand"]} >= {"자동차세"} and all(x["n"] >= BL.TOPIC_MIN for x in c["cand"])
+    v = L.review()
+    tp = v["applied"]["cats"]["topics"]
+    assert len(tp) == BL.TOPIC_NEW and any(h["kind"] == "cat" for h in v["hist"])              # 한 번에 하나만
+    name, top = tp[0]["name"], tp[0]["top"]
+    pid = next(r["id"] for r in rt.db.q("SELECT p.id FROM bl_posts p JOIN bl_issues i ON i.id=p.issue_id WHERE i.category=? ORDER BY p.id DESC", ("tax" if top == "지원금·세금" else "finance",)))
+    assert b._sub_name(b.post_row(pid)) == name and b.naver_sub_due(pid)[:2] == (top, name)     # 그 주제 글이 올라갈 때 네이버에 만든다
+    nb = rt.db.get_setting("blog_naver"); nb["subs"] = {name: 77}; rt.db.set_setting("blog_naver", nb)
+    assert b.naver_cat(pid) == (77, name, top)
+    assert b.naver_cats_apply("myblog", [{"name": name, "no": 77, "seq": 1}, {"name": "지원금·세금", "no": 8, "seq": 2}]) in (True, False)
+    assert rt.db.get_setting("blog_naver")["subs"].get(name) == 77                             # 네이버에서 읽은 목록에서도 하위 카테고리로 알아본다
+    L.topic_off(name)                                                                          # 사람이 끄면 새 글은 원래 하위 카테고리로, 점검이 다시 만들지 않는다
+    assert b._sub_name(b.post_row(pid)) != name and name in L.cats()["off"]
+    assert name not in {x["name"] for x in L.review()["applied"]["cats"]["topics"]}
+    assert BL.TOPIC_MIN >= 4 and BL.TOPIC_MAX <= 8 and "delete" not in "".join(n for n in dir(L) if "topic" in n or "cat" in n)

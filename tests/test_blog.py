@@ -1481,3 +1481,38 @@ def test_trend_story_type_stats_charts_and_daily_cap(env, tmp_path):
     assert b._auto_ok(rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))) is False       # 해석이 섞이는 글은 사람이 승인한다
     src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "team.py"), encoding="utf-8").read()
     assert "PR.trend_block()" in src and "설문·통계를 읽어 주는 짧은 글" in src
+
+
+def test_trend_story_gets_one_a_day(env):
+    """요즘 이야기 하루 한 편(v7.58, 사용자: "하루에 한 개씩 발행하게 해줘"): 다루는 주제 밖(주거)이어도, 생활정보 문턱(70) 아래여도 그 유형이면 받고,
+    선별 요청문이 오늘 몫이 비었는지 알려 주며, 글감 후보 맨 위에 올린다. 자동 승인은 설정(trend_auto, 기본 꺼짐)을 켰을 때만."""
+    import json as J
+    from moa import blog as B
+    from moa import blog_prompts as PR
+    rt, _ = env
+    b = rt.blog
+    assert B.DEFAULTS["trend_auto"] is False and B.TREND_SCORE < B.DEFAULTS["min_score"] and "housing" in B.TREND_CATS
+    b.save_cfg({"focus": ["tax"]})
+    assert "오늘 몫 1편이 아직 비어" in b.triage_rules()
+    now = B._now().strftime("%Y-%m-%dT%H:%M:%S")
+    mk = lambda t, k: rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched) VALUES(?,?,?,?,?,?)", ("뉴스", t, "https://example.com/" + k, k, "new", now))
+    i1, i2, i3 = mk("신혼부부 주거 인식 조사", "g1"), mk("전세 대출 한도 변경", "g2"), mk("여행 선호 조사", "g3")
+    aid = rt.db.x("INSERT INTO bl_asks(kind,prompt,meta,status,created) VALUES('triage','p',?,'open',?)", (J.dumps({"ids": [i1, i2, i3]}), now))
+    item = lambda i, cat, ang, d: {"id": i, "decision": "accept", "risk": "none", "demand": d, "commercial": 3, "urgency": 2, "evergreen": 3, "reach": 4,
+                                   "category": cat, "angle_type": ang, "keyword": f"글감 {i}", "title": f"제목 {i}", "reason": "r"}
+    b._answer_triage(rt.db.one("SELECT * FROM bl_asks WHERE id=?", (aid,)),
+                     {"items": [item(i1, "housing", PR.TREND_ANGLE, 3), item(i2, "housing", "변경점 정리", 5), item(i3, "travel", PR.TREND_ANGLE, 5)]})
+    got = {r["id"]: r for r in rt.db.q("SELECT id, status, reason, score FROM bl_issues WHERE id IN (?,?,?)", (i1, i2, i3))}
+    assert got[i1]["status"] == "accepted" and B.TREND_SCORE <= got[i1]["score"] < 70          # 주제 밖·문턱 아래여도 요즘 이야기는 받는다
+    assert got[i2]["status"] == "rejected" and "주제 밖" in got[i2]["reason"]                     # 다른 유형은 그대로 막힌다
+    assert got[i3]["status"] == "rejected" and "주제 밖" in got[i3]["reason"]                     # 요즘 이야기여도 돈·집·일·소비 밖(여행)은 안 받는다
+    assert "오늘 몫이 찼습니다" in b.triage_rules()
+    rt.db.x("INSERT INTO bl_issues(source,title,link,nkey,status,fetched,keyword,angle,title_s,score) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            ("뉴스", "지원금 신청", "https://example.com/h", "g9", "accepted", now, "지원금 신청", "신청방법", "지원금 신청 방법", 95))
+    assert b.view()["cands"][0]["id"] == i1                                                       # 점수가 낮아도 오늘 안 쓴 요즘 이야기가 맨 위
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,level,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?)", (i1, "요즘 이야기 글", "pending", "pass", "{}", "{}", now, now))
+    row = lambda: rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
+    assert b._auto_ok(row()) is False
+    b.save_cfg({"trend_auto": True})
+    assert b._auto_ok(row()) is True
+    assert b.view()["cands"][0]["id"] != i1                                                       # 오늘 한 편 썼으면 다시 점수 순

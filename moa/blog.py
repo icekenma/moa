@@ -46,8 +46,10 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 TRENDS = ("https://trends.google.com/trending/rss?geo=KR", "https://trends.google.co.kr/trending/rss?geo=KR")
 NEWS = (("구글뉴스 주요", "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko"),
         ("구글뉴스 경제", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"))
-NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간", "설문조사 결과")      # 설문조사 결과(v7.57): '요즘 이야기' 글감
+NAVER_Q = ("신청 방법", "지원금 신청", "보상금", "환급", "요금 인상", "신청 기간", "설문조사 결과", "인식 조사", "실태조사 결과")      # 설문조사 결과(v7.57): '요즘 이야기' 글감
 TREND_DAY = 1                     # 통계로 읽는 요즘 이야기는 하루 이만큼만 채택
+TREND_SCORE = 55                  # 그 글감의 점수 문턱(v7.58): 급한 정도·광고 단가가 낮게 나오는 유형이라 생활정보 글 문턱(70)으로는 하루 한 편이 안 나온다
+TREND_CATS = ("finance", "housing", "consumer", "policy", "welfare", "tax", "other")      # 돈·집·일·소비 이야기면 '다루는 주제' 밖이어도 받는다(하루 한 편뿐)
 HT = "{https://trends.google.com/trending/rss}"
 # "강남구, …"처럼 자치구가 주어인 제목(v7.50). 낱말이 겹치지 않게 이름을 적어 둔다(친구·연구·한국군 같은 말을 잡지 않게). 시·도·군은 남긴다
 _GU = ("강남 강동 강북 강서 관악 광진 구로 금천 노원 도봉 동대문 동작 마포 서대문 서초 성동 성북 송파 양천 영등포 용산 은평 종로 중랑 "
@@ -111,6 +113,7 @@ DEFAULTS = {
     "focus": [],                   # 다루는 주제(이슈 갈래). 비어 있으면 전부. 적혀 있으면 그 밖의 이슈는 점수가 높아도 채택하지 않는다(v6.43)
     "grade_gate": True,            # 채점이 믿을 만해지면(글 20편·상관 0.4) 기준 아래 글을 한 번에·자동 승인에서 빼고 보강을 요청한다. 그 전에는 아무 영향 없음
     "grade_min": 60,               # 그 기준 점수
+    "trend_auto": False,           # '요즘 이야기' 글도 자동 승인에 넣는다(v7.58, 기본 꺼짐: 통계 해석이 섞이는 글이라 사람이 읽고 승인하는 것이 기본)
     "auto_approve_naver": False,   # 자동 승인한 글을 네이버에도 바로 올린다(꺼 두면 블로그스팟까지만, 네이버는 사람이 누른다)
     "own_on": True,             # 내 자료(레시피·사진 일기·카메라별 사진)를 글감으로 자동으로 올린다(v6.06)
     "own_day": 2,               # 하루에 올리는 내 자료 글감 수(0이면 쉼)
@@ -476,7 +479,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_vibe", "own_compare", "own_usage"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "trend_auto", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_vibe", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -759,6 +762,12 @@ class Blog:
                     "  정부·공공기관이 시행하는 할인·지원·요금 제도처럼 실제로 이 갈래에 속하는 이슈는 그 갈래로 적으세요(억지로 끼워 넣지는 않습니다).\n")
         out += (f"- 점수: (demand×8 + commercial×7 + urgency×4 + evergreen×5 + reach×6) ÷ 1.5 에 트렌드 유입 가산(0~12)을 더하고, risk 가 low 면 10을 뺍니다. "
                 f"{int(c['min_score'])}점 미만은 버립니다. 점수를 맞추려고 값을 부풀리지 말고, 못 넘을 후보는 reject 하세요.\n")
+        if self.trend_left() > 0:                 # 요즘 이야기 하루 한 편(v7.58, 2026-12-12 사용자: "하루에 한 개씩 발행하게 해줘")
+            out += (f"- 요즘 이야기: 오늘 몫 {self.trend_left()}편이 아직 비어 있습니다. 후보 가운데 조사 기관과 숫자가 보이는 설문·통계·연구 기사(돈·집·일·소비 이야기)가 있으면 "
+                    f"가장 나은 1건을 angle_type \"{PR.TREND_ANGLE}\"로 채택하세요. 이 유형은 {'위 갈래 밖(주거·소비 등)이어도 받고 ' if focus else ''}점수는 {min(int(c['min_score']), TREND_SCORE)}점부터 받습니다(여행·날씨·IT 갈래는 안 받습니다). "
+                    "조사 기관이나 숫자가 안 보이는 기사를 억지로 고르지는 않습니다.\n")
+        else:
+            out += f"- 요즘 이야기: 오늘 몫이 찼습니다. angle_type \"{PR.TREND_ANGLE}\"로는 채택하지 마세요(다른 유형에 맞으면 그 유형으로).\n"
         return out
 
     def _same_topic(self, keyword, days=7, but=None):
@@ -976,13 +985,16 @@ class Blog:
             sc = score_of(x, r["traffic"])
             narrow = str(x.get("reach", "")).strip() == "1"            # 몇백 명·한 지역만 해당되는 이슈는 버린다
             off = bool(focus) and x.get("category") not in focus          # 다루는 주제 밖(v6.43): 점수가 높아도 채택하지 않고, 기준 낮춤으로도 올리지 않는다
-            ok = sc >= mins and x.get("keyword") and x.get("title") and not narrow and not off
+            trend = x.get("angle_type") == PR.TREND_ANGLE
+            if trend:                                              # 요즘 이야기(v7.58): 주제는 TREND_CATS, 점수 문턱은 TREND_SCORE 로 따로 본다
+                off = x.get("category") not in TREND_CATS
+            ok = sc >= (min(mins, TREND_SCORE) if trend else mins) and x.get("keyword") and x.get("title") and not narrow and not off
             many = False
-            if ok and x.get("angle_type") == PR.TREND_ANGLE:       # 통계로 읽는 요즘 이야기는 하루 TREND_DAY편(v7.57: 정보 글과 조회수를 견줘 보며 늘릴지 정한다)
+            if ok and trend:       # 통계로 읽는 요즘 이야기는 하루 TREND_DAY편(v7.57: 정보 글과 조회수를 견줘 보며 늘릴지 정한다)
                 many = self.trend_left() <= 0
                 ok = ok and not many
             self.db.x("UPDATE bl_issues SET status=?, reason=?, category=?, angle=?, keyword=?, title_s=?, score=?, triage=? WHERE id=?",
-                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else ("요즘 이야기는 하루 한 편이에요" if many else f"주제 밖({FOCUS_CATS.get(x.get('category'), x.get('category') or '갈래 없음')})" if off else "해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{mins})"), x.get("category"),
+                      ("accepted" if ok else "rejected", (x.get("reason") or "")[:200] if ok else ("요즘 이야기는 하루 한 편이에요" if many else f"주제 밖({FOCUS_CATS.get(x.get('category'), x.get('category') or '갈래 없음')})" if off else "해당되는 사람이 적어요" if narrow else f"점수 미달({sc}<{min(mins, TREND_SCORE) if trend else mins})"), x.get("category"),
                        x.get("angle_type"), x.get("keyword"), x.get("title"), sc, tj, r["id"]))
             acc += 1 if ok else 0
         return f"선별 {len(rows) - miss}건, 채택 {acc}건" + (f" (답에 빠진 {miss}건은 다음 선별에)" if miss else ""), {}
@@ -2644,7 +2656,7 @@ class Blog:
         if self.grade.gate(p["id"]) is not None:          # 채점이 믿을 만해진 뒤, 기준 점수 아래인 글은 사람이 보고 승인한다(v6.40)
             return False
         iss = self.db.one("SELECT angle FROM bl_issues WHERE id=?", (p["issue_id"],)) if p["issue_id"] else None
-        if iss and iss["angle"] == PR.TREND_ANGLE:        # 통계를 읽어 주는 글(v7.57)은 해석이 섞이므로 사람이 읽고 승인한다
+        if iss and iss["angle"] == PR.TREND_ANGLE and not self.cfg().get("trend_auto"):      # 통계를 읽어 주는 글(v7.57)은 해석이 섞이므로 사람이 읽고 승인한다(설정 trend_auto 를 사용자가 켜면 다른 글처럼)
             return False
         if iss and iss["angle"] == PR.EXPLAIN_ANGLE:      # 투자와 맞닿은 경제 흐름 글(v7.25)은 사람이 읽고 승인한다
             return False
@@ -3242,6 +3254,8 @@ class Blog:
             a["kind_name"] = ASK_KINDS[a["kind"]]
             a.pop("meta", None)
         cands = self.db.q("SELECT id, title, keyword, title_s, angle, score, traffic, source, fetched, reason FROM bl_issues WHERE status='accepted' ORDER BY score DESC, id DESC LIMIT 20")
+        if not self.db.one("SELECT p.id FROM bl_posts p JOIN bl_issues i ON i.id = p.issue_id WHERE i.angle=? AND substr(p.created,1,10)=?", (PR.TREND_ANGLE, _now().strftime("%Y-%m-%d"))):
+            cands.sort(key=lambda x: x["angle"] != PR.TREND_ANGLE)      # 오늘 요즘 이야기를 아직 안 썼으면 그 글감을 맨 위로(자동 글쓰기는 위에서부터 쓴다, v7.58)
         for x in cands:
             x["relaxed"] = str(x.pop("reason") or "").startswith("기준 낮춤")
         posts = {s: [self._post_lite(p) for p in self.db.q(f"SELECT * FROM bl_posts WHERE status IN ({q}) ORDER BY {o} LIMIT 40")]

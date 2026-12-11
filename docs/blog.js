@@ -669,6 +669,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <div class="bl-form">
           <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve" ${c.auto_approve ? "checked" : ""}><span>점검 통과 글 자동 승인 <small>올라온 지 10분 뒤. 블로그스팟에 발행돼요. 검수팀이 본 글은 빼요</small></span></label>
           <label class="bl-sw"><input type="checkbox" data-cfg="auto_approve_naver" ${c.auto_approve_naver ? "checked" : ""} ${c.auto_approve ? "" : "disabled"}><span>자동 승인한 글을 네이버에도 올리기 <small>꺼 두면 네이버는 글마다 직접 눌러요</small></span></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="trend_auto" ${c.trend_auto ? "checked" : ""} ${c.auto_approve ? "" : "disabled"}><span>'요즘 이야기' 글도 자동 승인 <small>통계를 읽어 주는 글(하루 한 편). 꺼 두면 직접 읽고 승인해요</small></span></label>
         </div>
         <p class="bl-sub">걸린 점이 있는 글(확인 필요·검수 실패), 보강 요청이 열린 글, 내 사진이 들어가는 글은 자동 승인하지 않아요. 근거를 못 찾은 숫자가 있는 네이버판도 직접 확인해야 올라가요.${c.auto_approve_naver ? ` <b class="bl-err">네이버는 사람이 보지 않고 자동으로 올리는 글을 이용제한 사유로 볼 수 있어요.</b>` : ""}</p>
         <p class="bl-sub">실행 시각(${esc(a.times)})은 앱에서 못 바꿔요. Claude 대화방에 "자동 글쓰기 시각을 ○시로 바꿔줘"라고 말하면 돼요. 이슈를 모으는 시각·점수 기준은 '운영 기준'에 있어요.</p>

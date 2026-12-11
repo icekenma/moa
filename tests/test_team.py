@@ -1740,6 +1740,10 @@ def test_review_once_then_my_turn(env):
     assert t.review(w) == "rewrite" and len(seen) == 1
     assert "40~60%" in seen[0] and "한 번만" in seen[0]
     assert b.prep_why(b.post_row(pid)) == ["다시 쓰는 중"] and b.brief()["pending"] == 0
+    h = b.prep_hand(pid)                            # v7.42: 기다리지 않고 내가 직접 — 고쳐 쓰기 요청문을 대화창으로
+    assert h["ask"] and "검수팀 의견" in h["ask"]["prompt"] and h["chat_url"]
+    b.prep_hand(pid, take=h["ask"]["id"])
+    assert str(h["ask"]["id"]) in (rt.db.get_setting("team_hand") or {})          # 작성 작업이 같은 글을 쓰지 않게
     # 작성팀이 고쳐 씀 → 2차 원고: 검수팀을 다시 부르지 않고 사장 차례
     w = rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid,))
     t._set(w, stage="review", round=2)

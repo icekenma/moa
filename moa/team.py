@@ -140,6 +140,7 @@ class Team:
         self.blog.page_src.append(self._dart_page)
         self.blog.art_src.append(self.art_state)
         self.blog.rv, self.blog.rv_fixes, self.blog.helpers = self.rv_info, self.rv_fixes, self.helpers_view
+        self.blog.art_need, self.blog.hand_take = self._art_need, self._hand_take_soft
         db.x("""CREATE TABLE IF NOT EXISTS tm_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL,
                 post INTEGER, no TEXT, tos TEXT, acks TEXT)""")
         db.x("""CREATE TABLE IF NOT EXISTS tm_work(id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL, ask_id INTEGER, post_id INTEGER,
@@ -1868,6 +1869,13 @@ class Team:
         self.db.set_setting("team_hand", d)
         self.log("S", "admin", f"사장이 직접 쓰기로 가져감: 「{a['title']}」({a['kind']})")
         return {"id": a["id"], "prompt": a["prompt"]}
+
+    def _hand_take_soft(self, aid):
+        """블로그 '준비 중'의 '내가 직접'(v7.42): 작성팀 몫 요청이면 HAND_MIN분 동안 예약 작업에 내주지 않는다. 아니면 아무것도 안 한다."""
+        try:
+            return self.hand_take(aid)
+        except ValueError:
+            return None
 
     def hand_answer(self, aid, text):
         """사장이 대화창에서 받은 글 답을 넣는다(기존 블로그의 답 넣기와 같은 길). 넣은 뒤 원고를 따라간다."""

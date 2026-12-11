@@ -354,6 +354,8 @@ class Blog:
         self.page_src = []                          # 출처 주소 → 글자(있으면 열어 보는 대신 쓴다). 블로그(팀)이 전자공시 원문을 여기에 건다(v6.96)
         # 검수(v7.19, 블로그 하나로 합침): 검수팀이 보는 글의 상태. 팀(moa/team.py)이 건다. rv(pid) → None | {"stage","round","busy",...}, rv_fixes() → 검수팀이 되돌려 고쳐 쓰는 글 번호들
         self.rv = lambda pid: None
+        self.art_need = lambda p: ""                # 팀 글의 대표 삽화 설명(블로그(팀)이 건다)
+        self.hand_take = lambda aid: None           # 작성팀 몫 요청을 사장이 가져감(블로그(팀)이 건다)
         self.rv_fixes = lambda: set()
         self.helpers = lambda: None                 # 도우미(조사팀·검수팀) 스위치·비용 요약 — 블로그 화면 한 곳에서 본다(v7.19)
         self.out_dir = os.path.join(data_dir or tempfile.gettempdir(), "blog_out")
@@ -1520,6 +1522,33 @@ class Blog:
                     out.append("내 사진 확인 필요")
         except Exception:      # noqa: BLE001
             pass
+        return out
+
+    def prep_hand(self, pid, take=None):
+        """'준비 중' 글을 기다리지 않고 내가 직접(v7.42, 사용자: "여기서 내가 기다리지 않고 대화창에 직접 요청할 수 있게"):
+        열린 고쳐 쓰기 요청문(대화창에 붙여 넣기), fish.audio 한장요약·대표 삽화 요청문(그림 주소를 받아 넣기), 사람이 해야 하는 확인."""
+        p = self.post_row(pid)
+        if take:                                     # 요청문을 복사해 가면 작성팀 예약 작업이 같은 글을 쓰지 않게
+            self.hand_take(int(take))
+            return {"ok": True}
+        nv = json.loads(p["naver"] or "null") or {}
+        out = {"post": p["id"], "title": p["title"], "why": self.prep_why(p), "chat_url": self.cfg().get("chat_url") or "https://claude.ai/new"}
+        a = self.db.one("SELECT id, kind, prompt FROM bl_asks WHERE status='open' AND kind IN ('rewrite','naver') AND ref=? ORDER BY id DESC", (p["id"],))
+        if a:
+            out["ask"] = {"id": a["id"], "kind": ASK_KINDS.get(a["kind"], a["kind"]), "prompt": a["prompt"]}
+        if nv and not nv.get("posted") and self._sheet_open(p, nv):
+            from . import blog_sheet as BS
+            data, _ = self._sheet_job(p, nv)
+            out["sheet"] = {"prompt": BS.fish_prompt(data, p["keyword"] or ""), "check": BS.texts(data),
+                            "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"}
+        st = self.art_state(p)
+        if st and st.get("state") in ("wait", "must"):
+            want = self.art_need(p) if dict(p).get("origin") == "team" else ""
+            if not want:
+                art = [x for x in (nv.get("art") or []) if str(x).strip()]
+                want = self.food_art_prompt(p) if self.cover_art_must(p) else (str(art[0]).strip()[:400].rstrip(".") + "." + self.COVER_ART if art else "")
+            if want:
+                out["art"] = {"prompt": want, "settings": "이미지 탭 · 가장 싼 이미지 모델 · 1K · 1장"}
         return out
 
     SHEET_WAIT_MIN = 150      # v7.36: 승인 뒤 fish.audio 한장요약을 이만큼까지 기다렸다가 네이버에 올린다(작성 작업이 한 시간에 한 장씩 그림)

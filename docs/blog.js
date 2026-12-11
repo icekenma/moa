@@ -194,7 +194,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         ${pend.filter((p) => p.level === "pass" && !p.rv).length > 1 ? `<button type="button" class="bl-btn main wide" data-bulkok>점검 통과 ${pend.filter((p) => p.level === "pass" && !p.rv).length}편 한 번에 승인</button>` : ""}
         ${pend.map(postCard).join("")}</section>` : ""}
       ${(v.rvg || []).length ? `<details class="bl-fold" id="bl-s-prep"${opened("prep", false)} data-det="prep"><summary><b>준비 중 ${v.rvg.length}편</b><small>삽화·한장요약·검수가 끝나면 내 차례로 와요</small></summary>
-        ${v.rvg.map(postCard).join("")}</details>` : ""}
+        ${v.rvg.map(prepCard).join("")}</details>` : ""}
       ${asks.length ? `<details class="bl-fold" id="bl-s-asks"${opened("asks", !A.on)} data-det="asks"><summary><b>대화창 요청 ${asks.length}건</b><small>${A.on ? `${next} 자동 글쓰기가 처리해요 · 급하면 직접` : "직접 처리"}</small></summary>
         ${bundleCard(asks)}${asks.length > 1 ? `<details class="bl-more bl-each"><summary>하나씩 처리하기 (${asks.length}건)</summary>${asks.map(askCard).join("")}</details>` : asks.map(askCard).join("")}</details>` : ""}
       ${cands.length ? `<details class="bl-fold" id="bl-s-cands"${opened("cands", false)} data-det="cands"><summary><b>글감 후보 ${cands.length}개</b><small>점수 높은 순 · 자동 글쓰기가 위에서부터 써요</small></summary>
@@ -225,6 +225,32 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <a class="bl-hp-f" href="#team/office"><span>${esc(H.month_label)} 도우미 비용 <b>$${Number(H.month).toFixed(2)}</b> / $${H.cap}</span><span>자세한 기록 ›</span></a></section>`;
   }
 
+  // v7.42: '준비 중' 글 — 기다리지 않고 내가 직접(대화창에 고쳐 쓰기 요청, fish.audio에 한장요약·삽화 요청)
+  function prepCard(p) {
+    const can = (p.prep || []).some((x) => /다시 쓰는 중|보강 중|한장요약|삽화/.test(x));
+    return `<div class="bl-prep">${postCard(p)}${can ? `<button type="button" class="bl-btn bl-prep-go" data-prephand="${p.id}">내가 직접 하기</button>` : ""}</div>`;
+  }
+
+  function prepSheet(h) {
+    const blk = (k, title, body) => `<section class="bl-ph" data-ph="${k}"><h3>${title}</h3>${body}</section>`;
+    const parts = [];
+    if (h.ask) parts.push(blk("ask", `${esc(h.ask.kind)} 요청`, `<p class="bl-sub">요청문을 복사해 대화창에 붙여 넣고, 받은 답(JSON 전체)을 아래에 넣어요. 복사하면 1시간 동안 작성 작업이 이 글을 쓰지 않아요.</p>
+      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="ask">요청문 복사</button><a class="bl-btn" href="${esc(h.chat_url)}" target="_blank" rel="noopener">대화창 열기</a></div>
+      <textarea class="bl-in" id="blPhAns" rows="5" placeholder="대화창에서 받은 답을 통째로 붙여 넣어요"></textarea>
+      <button type="button" class="bl-btn main wide" data-phdo="ask">답 넣기</button>`));
+    if (h.sheet) parts.push(blk("sheet", "한장요약 그림", `<p class="bl-sub">요청문을 복사해 fish.audio 이미지 탭에 붙여 넣고 그려요(${esc(h.sheet.settings)}). 그림 속 가게 이름·숫자가 맞는지 보고, 그림을 길게 눌러 '이미지 주소 복사' → 아래에 붙여 넣어요.</p>
+      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="sheet">요청문 복사</button><a class="bl-btn" href="https://fish.audio/ko/app/image-video/" target="_blank" rel="noopener">fish.audio 열기</a></div>
+      <input class="bl-in" id="blPhSheet" type="url" inputmode="url" placeholder="https://platform.r2.fish.audio/tasks/…" autocomplete="off">
+      <div class="bl-btns"><button type="button" class="bl-btn main" data-phdo="sheet">그림 넣기</button><button type="button" class="bl-btn" data-phdo="sheetoff">앱이 그린 한장요약으로 쓰기</button></div>`));
+    if (h.art) parts.push(blk("art", "대표 삽화", `<p class="bl-sub">요청문을 fish.audio 이미지 탭에 붙여 넣고 그려요(${esc(h.art.settings)}). 다 되면 그림 주소를 아래에 붙여 넣어요.</p>
+      <div class="bl-btns"><button type="button" class="bl-btn main" data-phcopy="art">요청문 복사</button><a class="bl-btn" href="https://fish.audio/ko/app/image-video/" target="_blank" rel="noopener">fish.audio 열기</a></div>
+      <input class="bl-in" id="blPhArt" type="url" inputmode="url" placeholder="https://platform.r2.fish.audio/tasks/…" autocomplete="off">
+      <button type="button" class="bl-btn main wide" data-phdo="art">그림 넣기</button>`));
+    const rest = (h.why || []).filter((x) => !/다시 쓰는 중|보강 중|한장요약|삽화/.test(x));
+    if (rest.length) parts.push(blk("rest", "내가 확인할 것", `<p class="bl-sub">${rest.map(esc).join(" · ")} — 글 화면에서 확인해요.</p><a class="bl-btn wide" href="#blog/post?id=${h.post}">글 화면 열기</a>`));
+    return `<div class="bl-phs"><p class="bl-sub"><b>${esc(h.title)}</b></p>${parts.join("") || `<p class="bl-sub">지금 직접 할 수 있는 일이 없어요(검수 중이면 1~3분 안에 끝나요).</p>`}</div>`;
+  }
+
   function postCard(p) {
     const nvUp = p.status === "approved" && p.naver && p.naver.posted;          // 네이버에는 올라갔고 블로그스팟만 기다리는 글
     const [st, sc] = nvUp ? ["발행됨", "done"] : STATUS[p.status] || [p.status, ""], [lv, lc] = LEVEL[p.level] || ["", ""];
@@ -246,7 +272,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
 
   // ---------- 글 목록 ----------
   function posts(v) {
-    const tabs = [["pending", "대기"], ...((v.rvg || []).length ? [["review", `준비 중 ${(v.rvg || []).length}`]] : []), ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
+    const tabs = [["pending", "대기"], ...((v.rvg || []).length ? [["review", "준비 중"]] : []), ["queue", "발행 예정"], ["done", "발행됨"], ["closed", "닫힘"]];
     // 네이버에 이미 올라간 글은 블로그스팟을 기다리는 중이어도 '발행됨'에 둔다(v6.46: 네이버가 먼저라 '발행 예정'에 있으면 안 올라간 것처럼 보였다)
     const onNv = (p) => !!(p.naver && p.naver.posted), at = (p) => (onNv(p) ? p.naver.posted : p.published) || p.published || "";
     const P = { ...v.posts, review: v.rvg || [], queue: v.posts.queue.filter((p) => !onNv(p)), done: [...v.posts.queue.filter(onNv), ...v.posts.done].sort((x, y) => (at(y) > at(x) ? 1 : -1)) };
@@ -262,7 +288,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <div class="bl-find"><input class="bl-in" id="blFind" type="search" placeholder="제목으로 찾기" value="${esc(B.pq || "")}" aria-label="제목으로 찾기">
         ${B.tab === "done" ? `<div class="bl-st-per" role="group" aria-label="네이버 상태">${[["all", "전체"], ["wait", "네이버 안 올림"], ["done", "네이버 완료"]].map(([k, l]) => `<button type="button" data-pnv="${k}" aria-pressed="${nf === k}">${l} ${cnt[k]}</button>`).join("")}</div>` : ""}</div>
       ${B.tab === "done" && total ? `<p class="bl-sub">보이는 글 ${list.length}편 · 네이버 조회 모두 ${total.toLocaleString("ko-KR")}회</p>` : ""}
-      ${list.length ? list.map(postCard).join("") : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", review: "검수 중인 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
+      ${list.length ? list.map(B.tab === "review" ? prepCard : postCard).join("") : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", review: "검수 중인 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
       <a class="bl-link" href="#blog/issues">모은 이슈 전체 보기</a>`;
   }
 
@@ -1011,6 +1037,35 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       b.disabled = true;
       await act(() => api("POST", "/api/team/decide", { id: B.post.rv.doc, action: a }), a === "rewrite" ? "검수팀 의견대로 다시 쓰게 했어요" : "버렸어요").catch(() => {});
       if (a === "discard") location.hash = "#blog/today";
+      return;
+    }
+    if ((b = t("[data-prephand]"))) {
+      const id = +b.dataset.prephand;
+      try { B.ph = await api("POST", `/api/blog/post/${id}/prep_hand`, {}); } catch (e) { return; }
+      openSheet("내가 직접 하기", prepSheet(B.ph));
+      return;
+    }
+    if ((b = t("[data-phcopy]"))) {
+      const H = B.ph, k = b.dataset.phcopy;
+      if (!H) return;
+      const txt = k === "ask" ? H.ask.prompt : k === "sheet" ? H.sheet.prompt : H.art.prompt;
+      await copyText(txt, "요청문을 복사했어요");
+      if (k === "ask") api("POST", `/api/blog/post/${H.post}/prep_hand`, { take: H.ask.id }).catch(() => {});
+      return;
+    }
+    if ((b = t("[data-phdo]"))) {
+      const H = B.ph, k = b.dataset.phdo;
+      if (!H) return;
+      const val = (sel) => ($(sel) || {}).value ? $(sel).value.trim() : "";
+      const job = { ask: () => api("POST", `/api/blog/ask/${H.ask.id}/answer`, { text: val("#blPhAns") }),
+        sheet: () => api("POST", `/api/blog/post/${H.post}/sheet_ai`, { url: val("#blPhSheet") }),
+        sheetoff: () => api("POST", `/api/blog/post/${H.post}/sheet_ai_off`, { off: true }),
+        art: () => api("POST", `/api/blog/post/${H.post}/art`, { urls: [val("#blPhArt")] }) }[k];
+      if (k !== "sheetoff" && !val({ ask: "#blPhAns", sheet: "#blPhSheet", art: "#blPhArt" }[k])) return toast("먼저 붙여 넣어 주세요", true);
+      b.disabled = true;
+      const ok = await act(job, { ask: "답을 넣었어요", sheet: "한장요약을 넣었어요", sheetoff: "앱이 그린 한장요약으로 써요", art: "삽화를 넣었어요" }[k]).then(() => true).catch(() => false);
+      b.disabled = false;
+      if (ok) { try { B.ph = await api("POST", `/api/blog/post/${H.post}/prep_hand`, {}); openSheet("내가 직접 하기", prepSheet(B.ph)); } catch (e) { /* 글이 준비 끝 */ } }
       return;
     }
     if ((b = t("[data-saioff]"))) {

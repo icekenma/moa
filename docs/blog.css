@@ -646,3 +646,13 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-shop-nv{display:block;font-size:11.5px;font-weight:700;margin-top:2px}
 .bl-shop-nv.ok{color:#03A94D}
 .bl-shop-nv.no{color:#C0392B}
+
+/* v7.42 준비 중 · 내가 직접 */
+.bl-prep{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.bl-prep>.bl-post{margin-bottom:0}
+.bl-prep-go{align-self:flex-end;font-size:.86rem;padding:7px 14px}
+.bl-phs{display:flex;flex-direction:column;gap:14px}
+.bl-ph{border:1px solid var(--line,#e3e6ea);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.bl-ph h3{margin:0;font-size:1rem}
+.bl-ph .bl-btns{display:flex;gap:8px;flex-wrap:wrap}
+.bl-ph textarea,.bl-ph input{width:100%;box-sizing:border-box}

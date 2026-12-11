@@ -1797,8 +1797,13 @@ class Blog:
             return None
         ph = self.shop_photos(pid)
         addr = {x["name"]: x["addr"] for x in self.places(nv, p)}
-        return {"shops": [{"name": n, "photos": [x["file"] for x in ph if x["shop"] == n],      # map: 네이버 지도 검색어(가게 이름 + 시·구, v7.28)
-                           "map": " ".join([n] + (addr.get(n) or "").split()[:2])} for n in self.shop_names(p, nv)],
+        def gu(a_):                                 # 주소에서 구·군·시 낱말 하나(시·도 이름은 빼야 네이버 지도가 잘 찾는다, v7.30)
+            return next((w for w in a_.split()[1:] if re.search(r"(구|군|시)$", w)), "")
+
+        def road(a_):                               # 시·도 이름을 뺀 주소(도로명·번지까지)
+            return " ".join(a_.split()[1:]) if len(a_.split()) > 2 else a_
+        return {"shops": [{"name": n, "photos": [x["file"] for x in ph if x["shop"] == n],      # map: 네이버 지도 검색어(가게 이름 + 구), addr: 주소로 찾기(v7.30)
+                           "map": " ".join(x for x in (n, gu(addr.get(n) or "")) if x), "addr": road(addr.get(n) or "")} for n in self.shop_names(p, nv)],
                 "can": p["status"] in ("pending", "approved") and not nv.get("posted"), "max": self.SHOP_MAX}
 
     def shop_photo_add(self, pid, shop, data, mine=False):

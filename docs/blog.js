@@ -388,7 +388,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${S.can ? `<label class="bl-shop-ok"><input type="checkbox" id="blShopMine" ${B.shopMine ? "checked" : ""}><span>내가 직접 찍은 사진이에요<small>남의 사진·지도 앱 캡처는 넣지 않아요. 사람 얼굴이 보이면 빼 주세요. 촬영 위치 정보는 지워서 넣어요.</small></span></label>` : ""}
       <ul class="bl-shop-l">${S.shops.map((x) => `<li><div class="bl-shop-h"><b>${esc(x.name)}</b><span class="bl-shop-btns"><a class="bl-btn soft bl-shop-map" href="https://map.naver.com/p/search/${encodeURIComponent(x.map || x.name)}" target="_blank" rel="noopener">네이버 지도</a>${S.can && x.photos.length < S.max ? `<label class="bl-btn soft bl-shop-add">사진 넣기<input type="file" accept="image/*" multiple hidden data-shopadd="${esc(x.name)}"></label>` : ""}</span></div>
         ${x.photos.length ? `<div class="bl-shop-g">${x.photos.map((f) => `<figure><img alt="${esc(x.name)} 사진" data-nimg="${esc(f)}">${S.can ? `<button type="button" class="bl-shop-x" data-shopdel="${esc(f)}" aria-label="이 사진 빼기">${svg('<path d="M6 6l12 12M18 6L6 18"/>', 14, 2.6)}</button>` : ""}</figure>`).join("")}</div>`
-          : `<p class="bl-sub">아직 사진 없음</p>`}</li>`).join("")}</ul>
+          : `<p class="bl-sub">아직 사진 없음</p>`}${x.addr ? `<a class="bl-shop-addr" href="https://map.naver.com/p/search/${encodeURIComponent(x.addr)}" target="_blank" rel="noopener">지도에 안 나오면 주소로 찾기 · ${esc(x.addr)}</a>` : ""}</li>`).join("")}</ul>
       <p class="bl-sub">넣은 사진은 글에서 그 가게 소제목 바로 아래에 '가게 이름 · 직접 찍은 사진'과 함께 들어가요. 아래 '네이버에 올라갈 모습'에서 바로 확인할 수 있어요.</p></section>`;
   }
   async function shrink(file) {   // 휴대폰 사진을 1600px JPEG로 줄인다(올리는 시간을 줄이고, 그림판을 거치며 촬영 정보도 빠진다)

@@ -1446,7 +1446,7 @@ def test_my_shop_photos_go_under_the_shop(env, tmp_path):
         b.shop_photo_add(pid, "없는집", data, mine=True)
     v = b.shop_photo_add(pid, "가가집", data, mine=True)
     assert [x["name"] for x in v["shops"]] == ["가가집", "나나집"] and len(v["shops"][0]["photos"]) == 1 and v["can"]
-    assert v["shops"][0]["map"] == "가가집 서울 종로구"          # 네이버 지도 검색어(v7.28): 이름 + 시·구
+    assert v["shops"][0]["map"] == "가가집 종로구" and v["shops"][0]["addr"] == "종로구 수표로 1"     # 네이버 지도 검색어(v7.30): 이름 + 구, 주소로 찾기
     f = os.path.join(b.ego.dir, "img", v["shops"][0]["photos"][0])
     saved = Image.open(f)
     assert max(saved.size) == 1600 and not saved.getexif()               # 줄이고 촬영 정보는 지움

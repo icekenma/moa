@@ -931,7 +931,11 @@ def create_app(rt, updater=None):
     @app.post("/api/trend/test")
     def trend_test():
         r = rt.trend.ratios(["삼성전자"])
-        return jsonify(dict(rt.trend.status(), sample=r))
+        try:                                     # v7.33: 같은 키로 가게 찾기(지역 검색)도 되는지
+            loc = {"ok": True, "n": len(rt.blog._local("스타벅스 강남구"))}
+        except Exception as e:                   # noqa: BLE001
+            loc = {"ok": False, "error": str(e)[:120]}
+        return jsonify(dict(rt.trend.status(), sample=r, local=loc))
 
     # ---------- 장 시작 전 준비: 넓게 훑기 · 리서치 메모 ----------
     @app.get("/api/prep")

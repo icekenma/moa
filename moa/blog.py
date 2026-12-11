@@ -29,6 +29,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from . import blog_prompts as PR
+from . import naverapi as NAPI
 from . import blog_art as BA
 from . import blog_render as R
 from .blog_own import Own
@@ -592,8 +593,7 @@ class Blog:
         out = []
         for q in NAVER_Q:
             try:
-                r = self.http("GET", "https://openapi.naver.com/v1/search/news.json", params={"query": q, "display": 10, "sort": "date"},
-                              headers={"X-Naver-Client-Id": nv["client_id"], "X-Naver-Client-Secret": nv["client_secret"]})
+                r = NAPI.call("news", nv["client_id"], nv["client_secret"], params={"query": q, "display": 10, "sort": "date"}, http=self.http)
                 items = r.json().get("items", []) if r.ok else []
             except Exception:
                 items = []
@@ -1674,13 +1674,13 @@ class Blog:
     # ---------- 가게가 네이버 지도에 있는가(v7.31, 2026-12-11 사용자: "네이버 지도에 검색해서 결과 없는 상점은 빼 줘") ----------
     # 네이버 공식 검색 API(지역, 뉴스 모으기에 쓰는 같은 키)로 가게를 찾는다: 이름 + 구 → 이름 → 도로명 주소. 주소(도로명·번지)가 맞아야 '있음'.
     # 다른 이름으로 올라 있으면(예: 칠프로칠백식당 → 7%칠백식당) 글 속 이름을 네이버 이름으로 바꾸고, 못 찾은 가게는 빼고 다시 쓰게 한다(team.review). 남는 가게가 2곳 미만이면 글을 버린다.
-    LOCAL_URL = "https://openapi.naver.com/v1/search/local.json"
+    # v7.33: 네이버가 검색 API를 NAVER API HUB로 옮겼다 → naverapi.call 이 새 주소(API HUB 키)·예전 주소(예전 키)를 알아서 고른다.
 
     def _local(self, q):
         nv = self.rt.settings.get("naver") or {}
         if not (nv.get("client_id") and nv.get("client_secret")):
             raise ValueError("네이버 검색 키가 없어요")
-        r = self.http("GET", self.LOCAL_URL, params={"query": q, "display": 5}, headers={"X-Naver-Client-Id": nv["client_id"], "X-Naver-Client-Secret": nv["client_secret"]})
+        r = NAPI.call("local", nv["client_id"], nv["client_secret"], params={"query": q, "display": 5}, http=self.http)
         if not r.ok:
             raise ValueError(f"네이버 지역 검색 {r.status_code}")
         return [{"name": strip_tags(i.get("title") or ""), "road": str(i.get("roadAddress") or ""), "addr": str(i.get("address") or ""), "cat": str(i.get("category") or "")}

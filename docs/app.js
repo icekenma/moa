@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261211.1025";
+const UI_VERSION = "261211.1106";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -8133,8 +8133,8 @@ pages.settings = {
         <label class="field">인증키<input id="dartKey" type="password" placeholder="40자리 인증키" autocomplete="off" autocapitalize="off"></label>
         <div class="tiny" id="dartNote"></div>
         <div class="btns"><button class="btn dark" id="dartSave">저장하고 확인</button></div>
-        <details><summary class="tiny">검색량 추이도 붙이기(선택: 네이버 데이터랩 키) <span id="nvTag"></span></summary>
-          <div class="tiny">네이버 개발자센터에서 '데이터랩(검색어 트렌드)' 앱을 만들어 받은 값을 넣으면, 스윙·장기 후보에 종목 이름 검색량이 최근 7일에 얼마나 늘었는지 붙여요. 검색량이 실제로 도움이 되는지는 추천 성적에서 따로 재요.</div>
+        <details><summary class="tiny">네이버 검색 키(검색량 추이 · 블로그 가게 찾기) <span id="nvTag"></span></summary>
+          <div class="tiny">NAVER API HUB(네이버 클라우드)에서 Application을 만들고 '지역 검색'·'뉴스 검색'·'검색어 트렌드'를 골라 받은 Client ID·Secret을 넣어요(예전 네이버 개발자센터 키도 돼요). 블로그 맛집 비교 글의 가게가 네이버 지도에 있는지 확인하고, 스윙·장기 후보에 종목 검색량 변화를 붙여요.</div>
           <div class="fields"><label class="field">Client ID<input id="nvId" autocomplete="off" autocapitalize="off"></label>
             <label class="field">Client Secret<input id="nvSec" type="password" autocomplete="off" autocapitalize="off"></label></div>
           <div class="tiny" id="nvNote"></div>
@@ -8176,7 +8176,8 @@ pages.settings = {
     const nvShow = (t) => {
       const n = (t || {}).note || {};
       $("#nvTag").textContent = !t || !t.configured ? "" : n.ok === false ? "· 오류" : "· 켜짐";
-      $("#nvNote").textContent = t && t.configured && n.ok === false ? n.error || "" : t && t.sample && t.sample["삼성전자"] != null ? `확인: 삼성전자 검색량 ${t.sample["삼성전자"]}배` : "";
+      const lc = (t || {}).local, lcs = !lc ? "" : lc.ok ? ` · 가게 찾기 됨` : ` · 가게 찾기 안 됨(${lc.error || "오류"})`;
+      $("#nvNote").textContent = (t && t.configured && n.ok === false ? `검색량: ${n.error || "오류"}` : t && t.sample && t.sample["삼성전자"] != null ? `확인: 삼성전자 검색량 ${t.sample["삼성전자"]}배` : "") + lcs;
     };
     api("GET", "/api/dart").then((s) => { dartShow(s); nvShow(s.trend); }).catch(() => {});
     $("#nvSave").onclick = async () => {

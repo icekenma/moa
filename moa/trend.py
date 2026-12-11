@@ -1,6 +1,6 @@
 """검색량 추이(네이버 데이터랩 통합검색어 트렌드).
 
-사용자가 설정에서 네이버 개발자센터의 Client ID·Secret을 직접 넣었을 때만 돈다(없으면 아무것도 하지 않는다).
+사용자가 설정에서 NAVER API HUB(예전 네이버 개발자센터)의 Client ID·Secret을 직접 넣었을 때만 돈다(없으면 아무것도 하지 않는다).
 종목 이름의 검색량이 최근 7일에 그 전 3주보다 얼마나 늘었는지(배수)만 쓴다. 한 번에 5개씩, 6시간에 한 번만 받는다.
 검색량이 주가를 맞히는지는 모른다. 추천 성적의 '검색량' 기준으로 따로 잰다.
 """
@@ -8,16 +8,15 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-import requests
 
-URL = "https://openapi.naver.com/v1/datalab/search"
+from . import naverapi as NAPI
 TTL = 6 * 3600
 
 
 class Trend:
     def __init__(self, rt, post=None):
         self.rt = rt
-        self._post = post or (lambda body, cid, sec: requests.post(URL, json=body, timeout=8, headers={"X-Naver-Client-Id": cid, "X-Naver-Client-Secret": sec}).json())
+        self._post = post or (lambda body, cid, sec: NAPI.call("trend", cid, sec, body=body).json())
         self._lock = threading.Lock()
         self._cache, self.note = {}, None
 

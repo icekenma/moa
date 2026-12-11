@@ -1672,3 +1672,34 @@ def test_compare_shops_must_be_on_naver_map(env):
     rt.db.x("INSERT INTO tm_work(issue_id,post_id,stage,round,title,created,updated) VALUES(?,?,?,?,?,?,?)", (iid, pid2, "review", 1, "x", "x", "x"))
     assert t._place_gate(rt.db.one("SELECT * FROM tm_work WHERE post_id=?", (pid2,)), b.post_row(pid2)) is False
     assert b.post_row(pid2)["status"] == "rejected"
+
+
+def test_naver_search_moved_to_api_hub():
+    """v7.33: 네이버 검색 API가 NAVER API HUB로 옮겨 감 — 새 키는 새 주소·새 헤더, 예전 키는 예전 주소로."""
+    from moa import naverapi as N
+
+    class R:
+        def __init__(self, code):
+            self.status_code, self.ok = code, code == 200
+
+    seen = []
+
+    def http(method, url, **kw):
+        seen.append((url, kw["headers"]))
+        hub = url.startswith(N.HUB)
+        if kw["headers"].get("X-NCP-APIGW-API-KEY-ID") == "new" and hub:
+            return R(200)
+        if kw["headers"].get("X-Naver-Client-Id") == "old" and not hub:
+            return R(200)
+        return R(401)
+
+    N._works.clear()
+    assert N.call("local", "new", "s", params={"query": "q"}, http=http).ok
+    assert seen[0][0] == "https://naverapihub.apigw.ntruss.com/search/v1/local" and N.where("new") == "hub"
+    seen.clear()
+    assert N.call("local", "old", "s", params={"query": "q"}, http=http).ok
+    assert seen[-1][0] == "https://openapi.naver.com/v1/search/local.json" and N.where("old") == "old"
+    seen.clear()
+    N.call("trend", "new", "s", body={"a": 1}, http=http)
+    assert seen[0][0].endswith("/search-trend/v1/search") and seen[0][1]["Content-Type"] == "application/json"
+    assert not N.call("news", "bad", "s", http=http).ok          # 둘 다 안 되면 마지막 응답(401)

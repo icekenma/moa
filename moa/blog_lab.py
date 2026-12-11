@@ -38,6 +38,8 @@ STAGE_N = 20           # '자료 쌓기' 단계: 올린 지 7일 지난 글
 REFRESH_D = 30         # 이만큼 지난 글부터 '새 기준으로 다시 쓰기' 후보
 REFRESH_MIN = 3        # 그리고 최근 7일에 이만큼은 읽힌 글
 Q_DAYS = 30            # 유입 검색어는 최근 이만큼
+Q_MIN = 2              # 그 사이 이만큼은 들어온 말만(한 번 들어온 말은 우연이 많다)
+Q_COVER = 0.6          # 검색어 낱말의 이만큼을 제목·키워드가 담고 있으면 '이미 다룬 글 있음'으로 본다
 SOURCE = "내 통계"      # 개선 현황에서 사람이 올린 글감(bl_issues.source). 오래됐다고 후보에서 빼지 않는다(blog_supply.stale)
 KEY = "blog_lab"
 SLOT = ("오전(~12시)", "낮(12~18시)", "저녁(18시~)")
@@ -358,7 +360,7 @@ class Lab:
         return {r["link"] for r in self.b.db.q("SELECT link FROM bl_issues WHERE source=? AND status NOT IN ('rejected')", (SOURCE,))}
 
     def queries(self, rows=None):
-        """최근 Q_DAYS일 네이버 검색으로 들어온 말. 그 말을 직접 다룬 글이 있는지 함께."""
+        """최근 Q_DAYS일 네이버 검색으로 Q_MIN번 이상 들어온 말. 그 말을 직접 다룬 글이 있는지 함께."""
         from .blog import norm_key
         rows = self.samples() if rows is None else rows
         since = (self._today() - timedelta(days=Q_DAYS)).isoformat()
@@ -373,14 +375,22 @@ class Lab:
                 continue
         have, out = self._issue_links(), []
         posts = [(r, _toks(r["title"] + " " + r["keyword"]), re.sub(r"\s+", "", (r["title"] + r["keyword"]).lower())) for r in rows]
+
+        def hit(t, pt):                       # 숫자만인 낱말은 똑같을 때만 맞는 것으로(10 ↔ 10,700원 같은 엉뚱한 짝을 막는다)
+            if t.isdigit():
+                return t in pt
+            return any(not w.isdigit() and (t in w or w in t) for w in pt)
         for q, cv in sorted(agg.items(), key=lambda x: (-x[1], x[0])):
+            if cv < Q_MIN:
+                continue
             qt, flat = _toks(q), re.sub(r"\s+", "", q.lower())
+            tot = sum(len(t) for t in qt) or 1
             best, score = None, 0.0
             for r, pt, pflat in posts:
-                sc = 1.0 if flat in pflat else (sum(1 for t in qt if any(t in w or w in t for w in pt)) / len(qt) if qt else 0.0)
+                sc = 1.0 if flat in pflat else sum(len(t) for t in qt if hit(t, pt)) / tot      # 낱말 길이로 무게를 준 겹침
                 if sc > score:
                     best, score = r, sc
-            out.append({"q": q, "cv": cv, "covered": score >= 0.99, "post": {"pid": best["pid"], "title": best["title"]} if best and score >= 0.5 else None,
+            out.append({"q": q, "cv": cv, "covered": score >= Q_COVER, "post": {"pid": best["pid"], "title": best["title"]} if best and score >= 0.4 else None,
                         "added": "lab:q:" + norm_key(q) in have})
         return out
 

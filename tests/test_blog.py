@@ -1242,7 +1242,7 @@ def _lab_seed(rt, n=40, days=40):
                     (d.isoformat(), str(300000000000 + pid), title, "세금", day.isoformat(), v, 0, 0))
     for k in range(5):
         rt.db.x("INSERT OR REPLACE INTO bl_nday(day, data) VALUES(?,?)", ((today - timedelta(days=k)).isoformat(), json.dumps(
-            {"cv": 100, "q": [{"q": "자동차세 연납 할인", "cv": 4}, {"q": "종부세 분납 기한", "cv": 2}, {"q": "기타", "cv": 9}],
+            {"cv": 100, "q": [{"q": "자동차세 연납 할인", "cv": 4}, {"q": "종부세 분납 기한", "cv": 2}, {"q": "기타", "cv": 9}] + ([{"q": "한 번만 들어온 말", "cv": 1}] if k == 0 else []),
              "ref": [{"name": "네이버 검색", "cv": 60, "search": True}, {"name": "블로그", "cv": 40, "search": False}]}, ensure_ascii=False)))
 
 
@@ -1304,6 +1304,7 @@ def test_lab_suggestions_become_topics_only_when_asked(env):
     v = L.view(fresh=True)
     qs = {x["q"]: x for x in v["todo"]["queries"]}
     assert "종부세 분납 기한" in qs and "자동차세 연납 할인" not in qs and "기타" not in qs and v["todo"]["covered"] == 1      # 이미 다룬 검색어는 제안하지 않는다
+    assert "한 번만 들어온 말" not in qs and qs["종부세 분납 기한"]["post"] is None                    # 한 번 들어온 말은 빼고, 엉뚱한 글을 '받는 중'으로 붙이지 않는다
     rf = v["todo"]["refresh"]
     assert rf and all(x["age"] >= BL.REFRESH_D and x["d7"] >= BL.REFRESH_MIN for x in rf)
     n0 = rt.db.one("SELECT COUNT(*) n FROM bl_issues WHERE source=?", (BL.SOURCE,))["n"]

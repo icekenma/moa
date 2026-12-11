@@ -1658,6 +1658,14 @@ def test_compare_shops_must_be_on_naver_map(env):
           "강남구 테헤란로38길 27 1층": [{"title": "7%칠백식당 역삼직영점", "roadAddress": "서울특별시 강남구 테헤란로38길 27 1층", "category": "한식>소고기구이"}]}
     calls = []
     b.http = lambda m, u, params=None, headers=None, **k: (calls.append(params["query"]), R(db.get(params["query"], [])))[1]
+    # v7.37: 이름 일부 + 구로도 찾는다(주소가 맞아야) — 네이버엔 '부평 동해해물탕'
+    db["동해해물탕 부평구"] = [{"title": "부평 동해해물탕", "roadAddress": "인천광역시 부평구 부평문화로 108", "category": "한식>해물,생선요리"},
+                          {"title": "동해해물탕 아구찜", "roadAddress": "경기도 부천시 소사구 송내대로33번길 15", "category": "한식"}]
+    nv3 = {"title": "부평 해물탕", "places": [{"name": "해물명가 동해해물탕", "addr": "인천광역시 부평구 부평문화로 108"}],
+           "compare": {"head": ["구분", "해물명가 동해해물탕"], "rows": [["위치", "a"]]}, "sections": [{"heading": "h", "lines": ["x"]}]}
+    pid3 = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,naver,content,research,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                   (iid, "y", "pending", json.dumps(nv3, ensure_ascii=False), "{}", json.dumps({"facts": [], "own_kind": "compare"}), "2026-12-11T10:00:00", "2026-12-11T10:00:00"))
+    assert b.place_check(pid3)["해물명가 동해해물탕"]["naver"] == "부평 동해해물탕"
     pc = b.place_check(pid)
     assert pc["솔직한우 역삼점"]["ok"] and pc["칠프로칠백식당 역삼직영점"]["naver"] == "7%칠백식당 역삼직영점" and not pc["없는한우집"]["ok"]
     w = {"id": 0}

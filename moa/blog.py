@@ -1740,6 +1740,9 @@ class Blog:
             qs = [(f"{name} {gu}".strip(), False), (name, False)]
             if base and base != name:
                 qs.append((f"{base} {gu}".strip(), False))
+            if a and gu:                     # v7.37: '해물명가 동해해물탕' → 네이버엔 '부평 동해해물탕'. 낱말 하나 + 구로 찾되 주소가 맞아야 한다
+                for w in sorted({w for w in name.split() if len(w) >= 3 and not w.endswith("점")} - {name, base}, key=len, reverse=True)[:2]:
+                    qs.append((f"{w} {gu}", False))
             qs.append((road, True))
             for q, by_addr in qs:
                 if not q or (by_addr and not a):

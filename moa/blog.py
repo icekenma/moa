@@ -1441,13 +1441,31 @@ class Blog:
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
         return {"ok": True}
 
+    NAVER_STALE_MIN = 25      # 네이버 글 하나 올리기는 보통 1~3분. 이만큼 넘게 '올리는 중'이면 끊긴 것으로 본다
+
     def naver_due(self):
         """승인받고 기다리는 네이버 글 하나를 올린다(상한·간격·Ego 상태를 지켜서). True=시작함, 아니면 기다리는 이유(글자) 또는 None."""
         rows = [(r, json.loads(r["naver"])) for r in self.db.q("SELECT * FROM bl_posts WHERE naver LIKE '%\"want\"%' ORDER BY id")]
         rows = [(r, nv) for r, nv in rows if nv.get("want") and not nv.get("posted")]
         if not rows:
             return None
-        if any((json.loads(r["naver"] or "{}").get("ego") or {}).get("state") == "running" for r in self.db.q("SELECT naver FROM bl_posts WHERE naver LIKE '%running%'")):
+        busy = False
+        for r in self.db.q("SELECT id, naver FROM bl_posts WHERE naver LIKE '%running%'"):
+            e = (json.loads(r["naver"] or "{}").get("ego") or {})
+            if e.get("state") != "running":
+                continue
+            try:
+                old = (_now() - datetime.fromisoformat(str(e.get("at")))).total_seconds() >= self.NAVER_STALE_MIN * 60
+            except ValueError:
+                old = True
+            if old:                               # v7.40: 앱이 다시 켜지며(자동 업데이트) 올리던 작업이 끊겨 '올리는 중'에 멈춘 글 → 줄을 막지 않게 '끊김'으로
+                self._naver_state(r["id"], {"state": "fail", "at": _iso(), "pub": True,
+                                            "msg": "네이버에 올리던 중 끊겼어요(앱 재시작 등). 다시 올리면 같은 제목 글이 이미 있는지 먼저 확인해요"})
+                self.db.log("system", "warn", f"네이버 발행 #{r['id']}: {self.NAVER_STALE_MIN}분 넘게 '올리는 중'이라 끊김으로 바꿈", _iso())
+                self.notify(f"네이버에 올리던 글이 중간에 끊겼어요(#{r['id']}). 글 화면에서 확인해 주세요", "블로그 · 네이버", key=f"nvstale:{r['id']}", link=f"#blog/post?id={r['id']}")
+            else:
+                busy = True
+        if busy:
             return "앞 글을 올리는 중이라 이어서 올려요"
         c = self.cfg()
         if self.naver_today() >= int(c["naver_cap"]):

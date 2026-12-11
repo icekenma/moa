@@ -76,6 +76,11 @@ class Updater:
             return False, "단타 엔진이 종목을 들고 있어 청산 뒤에 업데이트해요"
         if self.rt.autotrade.busy():
             return False, "AI 자동매매가 추천을 받아 주문하는 중이라 끝난 뒤에 업데이트해요"
+        try:                                     # v7.40: 네이버에 글을 올리는 중(Ego Lite 작업)에 다시 켜지면 '올리는 중'에 멈춘다
+            if self.rt.blog.ego.lock.locked():
+                return False, "네이버 블로그 작업(Ego Lite)이 끝난 뒤에 업데이트해요"
+        except Exception:
+            pass
         s = self.rt.settings.all()
         if s["scalp_state"] == "running" and self.rt.feed.market_open():
             return False, "장중에 단타 엔진이 돌고 있어 장 마감 뒤에 업데이트해요"

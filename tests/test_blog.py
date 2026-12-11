@@ -405,7 +405,14 @@ def test_naver_publish_only_after_approval_with_caps_and_subcategory(env):
     old = (BM._now() - _td(minutes=45)).isoformat(timespec="seconds")
     cur = json.loads(b.post_row(p1)["naver"]); cur["posted"] = old
     rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), p1))
+    # v7.40: 앱 재시작으로 '올리는 중'에 멈춘 글이 줄을 막지 않는다(25분 넘으면 끊김으로)
+    stuck = json.loads(b.post_row(p1)["naver"]); stuck["ego"] = {"state": "running", "at": (BM._now() - _td(minutes=3)).isoformat(timespec="seconds"), "pub": True}
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(stuck, ensure_ascii=False), p1))
+    assert "올리는 중" in str(b.naver_due())
+    stuck["ego"]["at"] = (BM._now() - _td(minutes=40)).isoformat(timespec="seconds")
+    rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(stuck, ensure_ascii=False), p1))
     assert b.naver_due() is True and b.detail(ids[0])["naver_full"]["posted"]
+    assert json.loads(b.post_row(p1)["naver"])["ego"]["state"] == "fail"
     # 세 번째 글: 그 갈래가 3개가 되면 하위 카테고리를 만들고 그쪽으로 올린다
     cur = json.loads(b.post_row(ids[0])["naver"]); cur["posted"] = old
     rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), ids[0]))

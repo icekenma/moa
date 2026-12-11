@@ -1046,7 +1046,7 @@ def test_cover_is_thumbnail_style(env, tmp_path):
                               {"label": "기부금", "icon": "heart"}, {"label": "의료비", "icon": "없는것"}]}}
     t = BA.thumb_of(nv)
     assert t["big"] == "12월 31일 전 확인" and len(t["icons"]) == 5 and t["icons"][4]["icon"] == "check"
-    out = BA.thumb(str(tmp_path / "t.jpg"), str(art), t, 3, "세금")
+    out = BA.thumb(str(tmp_path / "t.jpg"), str(art), t, 5, "세금")                       # 5 % 5 = 0: 원래(밤하늘 금색) 템플릿
     im = Image.open(out).convert("RGB")
     assert im.size == (1200, 1200)
     yellow = sum(1 for x in range(0, 1200, 6) for y in range(500, 900, 6) if (lambda c: c[0] > 220 and c[1] > 150 and c[2] < 90)(im.getpixel((x, y))))
@@ -1776,3 +1776,23 @@ def test_review_once_then_my_turn(env):
     assert t.once_v738() == 1 and t.once_v738() == 0
     assert rt.db.one("SELECT state FROM tm_docs WHERE id=?", (did,))["state"] == "returned"
     assert rt.db.one("SELECT stage, round FROM tm_work WHERE post_id=?", (pid,))["round"] == 2
+
+
+def test_cover_and_sheet_templates(tmp_path):
+    """v7.43(사용자: "메인 사진 템플릿이 동일해서 단조로워, 5종 정도로. 한장요약 템플릿도 5종"): 대표 그림 다섯 짜임과 한장요약 다섯 꾸밈이
+    글 번호로 돌아가며(이웃한 글은 늘 다르다) 쓰이고, 다섯 모두 실제로 그려진다. 한장요약 요청문은 템플릿이 달라도 글자 규칙이 같다."""
+    from PIL import Image
+    from moa import blog_art as BA, blog_thumbs as BT, blog_sheet as BS
+    art = tmp_path / "a.jpg"
+    Image.new("RGB", (1536, 1024), (120, 90, 60)).save(art)
+    t = {"top": "남은 연차 정리", "big": "최대 25일", "sub": "수당 계산과 예외", "icons": [{"label": "계산", "icon": "calc"}, {"label": "일수", "icon": "calendar"}, {"label": "퇴직", "icon": "person"}]}
+    assert [BT.pick(i) for i in range(5)] == [0, 1, 2, 3, 4] and len(BT.NAMES) == 5
+    for k in range(1, 5):
+        f = tmp_path / f"t{k}.jpg"
+        assert BT.draw(k, str(f), str(art), t, k, "지원금") and Image.open(f).size == (1200, 1200)
+        assert BT.draw(k, str(tmp_path / f"n{k}.jpg"), str(art), dict(t, icons=[]), k, "")       # 아이콘 없이도
+    assert BA.thumb(str(tmp_path / "x.jpg"), str(art), t, 0, "")                                   # 0번은 원래 모양
+    data = {"chip": "연차", "big": "25일", "sub": "계산", "panels": [{"kind": "list", "title": "요약", "items": ["가", "나"]}], "foot": "끝"}
+    ps = [BS.fish_prompt(data, "연차", s) for s in range(5)]
+    assert len(set(ps)) == 5 and all("한 글자도 바꾸지 말고" in p and "실존 인물·상표·가게 간판·국기" in p for p in ps)
+    assert len(BS.SHEET_STYLES) == 5 and BS.sheet_style(1) != BS.sheet_style(2)

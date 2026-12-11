@@ -331,16 +331,43 @@ def texts(data):
     return [x for x in dict.fromkeys(str(x).strip() for x in out) if x]
 
 
-def fish_prompt(data, subject=""):
+# fish.audio 한장요약 템플릿 다섯 가지(v7.43, 사용자: "한장요약 템플릿도 5종 정도 관리해 줘"). 글 번호로 돌아가며 고른다(`sheet_style`).
+# 글자 규칙(따옴표 안 그대로, 다른 글자 없음, 인물·상표·간판·국기 없음)은 모든 템플릿에 똑같이 붙는다.
+SHEET_STYLES = [
+    dict(name="매거진", look="고급 매거진·카드뉴스 스타일, 흰 바탕, 둥근 모서리 카드, 은은한 그림자, 넉넉한 여백",
+         title="아주 굵고 둥근 고딕(지마켓 산스 Bold 느낌)", label="남색 알약 라벨", head="머리띠",
+         panels=["코발트 블루", "짙은 녹색", "보라", "주황", "청록", "남색"], foot="노란 띠에 전구 아이콘과 한 줄"),
+    dict(name="다크 네온", look="짙은 남색에서 검정으로 이어지는 그러데이션 바탕, 반투명 유리 카드(글래스모피즘), 카드 테두리에 은은한 형광 빛, 글자는 흰색",
+         title="아주 굵은 고딕(흰색, 형광 그림자)", label="형광 민트 테두리 알약 라벨", head="형광 제목 줄",
+         panels=["형광 민트", "라임", "하늘", "분홍", "노랑", "보라"], foot="빛나는 가는 띠에 전구 아이콘과 한 줄"),
+    dict(name="파스텔 노트", look="크림색 종이 질감 바탕, 마스킹테이프로 붙인 파스텔 메모지 카드, 손그림 별·화살표 낙서, 따뜻하고 귀여운 분위기",
+         title="둥글고 귀여운 굵은 고딕", label="연분홍 마스킹테이프 라벨", head="파스텔 메모지 머리",
+         panels=["연분홍", "하늘", "연두", "라벤더", "살구", "민트"], foot="연노랑 메모지에 전구 낙서와 한 줄"),
+    dict(name="굵은 에디토리얼", look="흰 바탕, 검정 굵은 테두리의 각진 카드, 평면 색면, 노랑과 검정의 강한 대비, 큼직한 번호, 포스터 같은 느낌",
+         title="아주 두껍고 각진 고딕", label="검정 바탕에 노란 글자 라벨", head="굵은 색면 머리",
+         panels=["노랑", "검정", "빨강", "노랑", "검정", "빨강"], foot="검정 띠에 노란 글자 한 줄"),
+    dict(name="미니멀", look="아주 옅은 회색 바탕, 강조색은 청록 한 가지, 가는 선과 얇은 선 아이콘, 그림자 없이 여백과 가는 구분선으로 나눈 깔끔한 인포그래픽",
+         title="굵고 단정한 고딕", label="청록 글자에 밑줄 라벨", head="가는 청록 제목 줄",
+         panels=["청록", "짙은 청록", "청록", "짙은 청록", "청록", "짙은 청록"], foot="가는 청록 선 위에 한 줄"),
+]
+
+
+def sheet_style(seed):
+    """글 번호로 한장요약 템플릿 번호(0~4). 대표 그림 템플릿과는 두 칸 어긋나게 돈다."""
+    return (int(seed or 0) + 2) % len(SHEET_STYLES)
+
+
+def fish_prompt(data, subject="", style=0):
     q = lambda x: "'" + str(x).replace("'", "’") + "'"      # noqa: E731
-    lines = ["세로형 한국어 인포그래픽 한 장(블로그용 '한장요약' 카드). 고급 매거진·카드뉴스 스타일, 흰 바탕, 둥근 모서리 카드, 은은한 그림자, 넉넉한 여백. "
+    st = SHEET_STYLES[int(style or 0) % len(SHEET_STYLES)]
+    lines = [f"세로형 한국어 인포그래픽 한 장(블로그용 '한장요약' 카드). {st['look']}. "
              "글자는 아래 따옴표 안의 한국어를 한 글자도 바꾸지 말고 정확히 그대로 쓰고(맞춤법을 고치거나 줄이지 않는다), 그 밖의 글자·숫자·로고·워터마크는 넣지 않는다. "
-             "제목은 아주 굵고 둥근 고딕(지마켓 산스 Bold 느낌), 본문은 깔끔하고 읽기 쉬운 고딕(프리텐다드 느낌), 금액·시간·숫자는 굵게 강조. 실존 인물·상표·가게 간판·국기는 그리지 않는다.",
-             f"[맨 위] 남색 알약 라벨 {q(data['chip'])}, 그 아래 아주 큰 제목 {q(data['big'])}, 그 아래 부제 {q(data['sub'])}."
-             + (f" 제목 오른쪽에 주제({subject})를 보여 주는 사실적인 사물 그림 하나(글자 없음)." if subject else "")]
+             f"제목은 {st['title']}, 본문은 깔끔하고 읽기 쉬운 고딕(프리텐다드 느낌), 금액·시간·숫자는 굵게 강조. 실존 인물·상표·가게 간판·국기는 그리지 않는다.",
+             f"[맨 위] {st['label']} {q(data['chip'])}, 그 아래 아주 큰 제목 {q(data['big'])}, 그 아래 부제 {q(data['sub'])}."
+             + (f" 제목 옆에 주제({subject})를 보여 주는 그림 하나(글자 없음, 템플릿 분위기에 맞게)." if subject else "")]
     for i, p in enumerate(data["panels"]):
         no = "①②③④⑤⑥"[i]
-        head = f"[{i + 1}번 카드: {PANEL_COLORS[i % 6]} 머리띠 {q(no + ' ' + p['title'])}]"
+        head = f"[{i + 1}번 카드: {st['panels'][i % 6]} {st['head']} {q(no + ' ' + p['title'])}]"
         if p["kind"] == "table":
             lines.append(head + f" {len(p['head'])}열 표, 머리줄 " + " / ".join(q(x) for x in p["head"]) + ".")
             lines += ["- " + " / ".join(q(c) for c in r) for r in p["rows"]]
@@ -351,7 +378,7 @@ def fish_prompt(data, subject=""):
         else:
             lines.append(head + " 체크 표시 목록: " + ", ".join(q(x) for x in p["items"]))
     if data.get("foot"):
-        lines.append(f"[맨 아래 띠] 전구 아이콘과 한 줄 {q(data['foot'])}")
+        lines.append(f"[맨 아래] {st['foot']} {q(data['foot'])}")
     lines.append("카드가 둘씩 나란히 놓일 수 있으면 나란히, 표가 넓으면 한 줄 전체를 쓴다.")
     return "\n".join(lines)
 

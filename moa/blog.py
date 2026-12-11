@@ -1539,7 +1539,7 @@ class Blog:
         if nv and not nv.get("posted") and self._sheet_open(p, nv):
             from . import blog_sheet as BS
             data, _ = self._sheet_job(p, nv)
-            out["sheet"] = {"prompt": BS.fish_prompt(data, p["keyword"] or ""), "check": BS.texts(data),
+            out["sheet"] = {"prompt": BS.fish_prompt(data, p["keyword"] or "", BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
                             "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"}
         st = self.art_state(p)
         if st and st.get("state") in ("wait", "must"):
@@ -1907,7 +1907,7 @@ class Blog:
             st = allst.get(str(p["id"])) or {}
             if not data or st.get("off") or (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY)):
                 continue
-            out.append({"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or ""), "check": BS.texts(data),
+            out.append({"post": p["id"], "title": p["title"], "prompt": BS.fish_prompt(data, p["keyword"] or "", BS.sheet_style(p["id"])), "check": BS.texts(data), "style": BS.SHEET_STYLES[BS.sheet_style(p["id"])]["name"],
                         "settings": "이미지 탭 · 모델 GPT Image 2 · 비율 3:4 · 해상도 1K · 품질 중간 · 1장"})
             if len(out) >= n:
                 break

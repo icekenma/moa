@@ -366,6 +366,14 @@ def thumb(path, art, t, seed=0, chip=""):
         return None
     if not art or not os.path.isfile(art) or not font("black", 40) or not t or not t.get("big"):
         return None
+    from . import blog_thumbs as BT                                # v7.43: 템플릿 다섯 가지(글 번호로 돌아가며). 0은 아래 원래 모양
+    kind = BT.pick(seed)
+    if kind:
+        try:
+            if BT.draw(kind, path, art, t, seed, chip):
+                return path
+        except Exception:
+            pass                                                   # 못 그리면 원래 모양으로
     th, S = theme(seed), 1200
     src = Image.open(art).convert("RGB")
     k = max(S / src.width, S / src.height)

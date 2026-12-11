@@ -1447,8 +1447,7 @@ def test_my_shop_photos_go_under_the_shop(env, tmp_path):
     order = [("img:" + os.path.basename(x["img"])) if x.get("img") else R.plain(x.get("text") or "") for x in blocks]
     at = next(i for i, x in enumerate(order) if x == "img:" + os.path.basename(f))
     head = max(i for i, x in enumerate(order[:at]) if "가가집 메뉴와 가격" in x or "h1" in x)
-    assert head < at and "가가집 · 직접 찍은 사진" in order[at + 1]
-    assert not any("나나집 · 직접 찍은 사진" in x for x in order)
+    assert head < at and not any("직접 찍은 사진" in x for x in order)          # v7.41: 사진 아래 문구는 넣지 않는다
     # 빼기, 네이버에 올라간 뒤에는 넣지 못함
     assert b.shop_photo_del(pid, os.path.basename(f))["shops"][0]["photos"] == [] and not os.path.exists(f)
     nv["posted"] = "2026-12-10T12:00:00"

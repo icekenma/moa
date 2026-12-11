@@ -333,12 +333,9 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
     shop_ph = {k: list(v) for k, v in (extra.get("shop_photos") or {}).items() if v}
     key_of = lambda x: re.sub(r"\s+", "", str(x))      # noqa: E731
 
-    def shop_pics(name):                         # 내가 찍은 가게 사진(v7.21): 사진들 + '가게 · 직접 찍은 사진' 한 줄
-        fs = shop_ph.pop(name, [])
-        for f in fs:
-            out.append({"img": f, "alt": f"{name} 직접 찍은 사진"})
-        if fs:
-            txt([_nv(t(f"{name} · 직접 찍은 사진"), 13, "#8a8f98"), _NV_GAP], [f"{name} · 직접 찍은 사진"])
+    def shop_pics(name):                         # 내가 찍은 가게 사진(v7.21). 사진 아래 '가게 · 직접 찍은 사진' 글은 넣지 않는다(v7.41, 사용자: "굳이 필요 없으니 빼 줘")
+        for f in shop_ph.pop(name, []):
+            out.append({"img": f, "alt": f"{name} 사진"})
 
     def shops_in(s):                             # 이 구역 제목에 이름이 든 가게의 사진
         for name in [n for n in list(shop_ph) if key_of(n) and key_of(n) in key_of(s.get("heading", ""))]:

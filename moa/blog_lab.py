@@ -37,6 +37,8 @@ HINT_MAX = 3           # 요청문에 넣는 배운 점은 이만큼까지
 STAGE_N = 20           # '자료 쌓기' 단계: 올린 지 7일 지난 글
 REFRESH_D = 30         # 이만큼 지난 글부터 '새 기준으로 다시 쓰기' 후보
 REFRESH_MIN = 3        # 그리고 최근 7일에 이만큼은 읽힌 글
+FOOD_MIN = 2           # 맛집 지역(시·도)은 글이 이만큼 있어야 견준다
+FOOD_TOP = 3           # 더 자주 고를 지역은 이만큼까지
 Q_DAYS = 30            # 유입 검색어는 최근 이만큼
 Q_MIN = 2              # 그 사이 이만큼은 들어온 말만(한 번 들어온 말은 우연이 많다)
 Q_COVER = 0.6          # 검색어 낱말의 이만큼을 제목·키워드가 담고 있으면 '이미 다룬 글 있음'으로 본다
@@ -58,6 +60,7 @@ FACTORS = [
     ("concept", "대표 그림 컨셉", "weight", "수달 대표 그림의 그림 풍 다섯 가지"),
     ("tmpl", "대표 그림 글자 틀", "manual", "대표 그림에 글자를 얹는 짜임 다섯 가지(글 번호로 돌아감)"),
     ("sheet", "한장요약 그림", "manual", "fish.audio가 그린 한장요약과 앱이 그린 한장요약"),
+    ("region", "맛집 지역", "pick", "가게 비교 글의 지역(시·도)별. 조회가 높은 지역을 조사팀이 더 자주 고른다"),
     ("cat", "갈래", "pick", "네이버 카테고리별"),
     ("kind", "글 유형", "manual", "정보 정리 · 가게 비교 · 흐름·증권 · 내 자료"),
     ("slot", "올린 시간대", "manual", "네이버에 올라간 시각"),
@@ -156,7 +159,7 @@ class Lab:
         except ImportError:
             CONCEPTS = {}
         out = []
-        for p in self.b.db.q("""SELECT p.id, p.title, p.keyword, p.naver, i.category, i.angle, i.link, i.source, i.triage
+        for p in self.b.db.q("""SELECT p.id, p.issue_id, p.research, p.title, p.keyword, p.naver, i.category, i.angle, i.link, i.source, i.triage
                                 FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.naver LIKE '%"posted"%'"""):
             try:
                 nv = json.loads(p["naver"] or "null") or {}
@@ -203,6 +206,7 @@ class Lab:
                       "sheet": "fish.audio 그림" if sh and sh.get("file") and not sh.get("off") else "앱이 그린 것",
                       "cat": (rows[-1][2] if rows else "") or None,
                       "kind": kind,
+                      "region": self.b.food_region(p) if kind == "가게 비교" else None,
                       "slot": SLOT[0 if at.hour < 12 else 1 if at.hour < 18 else 2],
                       "wday": "주말" if at.weekday() >= 5 else "평일"}})
         out.sort(key=lambda x: x["posted"])
@@ -288,6 +292,40 @@ class Lab:
             return ""
         return (f"\n[내 블로그 네이버 조회] 갈래(category)별 글 한 편의 {mk['name']} 가운데 값입니다. 점수가 비슷할 때만 참고해 조회가 높은 갈래를 고르세요(기준을 낮추는 이유는 아닙니다).\n"
                 + "\n".join(f"- {k}: 글 {len(v)}편, 가운데 값 {_med(v)}회" for k, v in ok) + "\n")
+
+    def food_plan(self, rows=None):
+        """맛집 글의 지역별 조회: [{region, n, med}] (조회 자료가 있는 글만, 가운데 값 높은 순)와 더 자주 고를 지역.
+        잘 되는 지역 = 글이 FOOD_MIN편 이상이고 가운데 값이 전체 맛집 글 가운데 값보다 높은 곳. 두 지역 이상 견줄 수 있을 때만 낸다."""
+        rows = self.samples() if rows is None else rows
+        mk = self.metric(rows)["key"]
+        food = [r for r in rows if r["f"].get("region")]
+        cnt = {}
+        for r in food:
+            cnt[r["f"]["region"]] = cnt.get(r["f"]["region"], 0) + 1
+        g = {}
+        for r in food:
+            if mk and r.get(mk) is not None:
+                g.setdefault(r["f"]["region"], []).append(r[mk])
+        stat = sorted(({"region": k, "n": len(v), "med": _med(v)} for k, v in g.items()), key=lambda x: (-x["med"], -x["n"]))
+        ok = [x for x in stat if x["n"] >= FOOD_MIN]
+        allv = [v for vs in g.values() for v in vs]
+        top = [x["region"] for x in ok if x["med"] > median(allv)][:FOOD_TOP] if len(ok) >= 2 else []
+        return {"metric": mk, "count": cnt, "stat": stat, "top": top}
+
+    def food_block(self):
+        """조사팀 맛집 글감 요청문에 붙는 지역 안내. 견줄 자료가 없으면 지금까지 쓴 지역만 알려 고루 고르게 한다."""
+        fp = self.food_plan()
+        if not fp["count"]:
+            return ""
+        used = ", ".join(f"{k} {n}편" for k, n in sorted(fp["count"].items(), key=lambda x: -x[1]))
+        if not fp["top"]:
+            return (f"[내 블로그 맛집 글 지역] 지금까지 쓴 시·도: {used}. 지역별 조회를 견줄 만큼 글이 모이지 않았다. 같은 시·도에 몰리지 않게 고루 고른다"
+                    f"(시·도마다 글이 {FOOD_MIN}편은 있어야 견줄 수 있다).\n\n")
+        name = {"v7": "7일", "v3": "3일"}.get(fp["metric"], "")
+        lines = "\n".join(f"- {x['region']}: 글 {x['n']}편, 올린 지 {name} 조회 가운데 값 {x['med']}회" for x in fp["stat"])
+        return (f"[내 블로그 맛집 글 지역별 조회] 아래 안내가 '지역을 고루 섞는다'보다 먼저다.\n{lines}\n"
+                f"- 조회가 높은 시·도: {', '.join(fp['top'])}. 이번에 고르는 글감의 절반 이상은 이 시·도 안에서 고른다(동·역·상권과 업종은 이미 다룬 것과 겹치지 않게 바꾼다).\n"
+                f"- 나머지는 아직 안 써 봤거나 글이 {FOOD_MIN}편이 안 되는 시·도에서 고른다(새 지역도 계속 시험해야 견줄 수 있다). 글감이 1개뿐이면 세 번에 한 번은 새 지역.\n\n")
 
     def due(self):
         at = self._state()["at"]
@@ -524,7 +562,7 @@ class Lab:
         w = self.b.concept.plan()["weights"]
         applied = {"hints": [dict(v, key=k) for k, v in s["hints"].items()], "off": [{"key": k, "name": next((n for kk, n, _, _ in FACTORS if kk == k), k)} for k in s["off"]],
                    "weights": [{"name": c["name"], "w": round(w.get(k, 0) * 100)} for k, c in CONCEPTS.items()],
-                   "pick": bool(self.pick_block()), "related": True}
+                   "pick": bool(self.pick_block()), "related": True, "food": self.food_plan(rows)}
         qs = self.queries(rows)
         rf = self.refresh(rows)
         hist = sorted(s["hist"] + [{"at": d, "kind": "manual", "text": t, "why": y} for d, t, y in MANUAL], key=lambda h: h.get("at") or "", reverse=True)[:30]

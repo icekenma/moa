@@ -858,7 +858,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
         <div class="bl-lab-ap"><h3>대표 그림 컨셉 비중</h3>
           <ul class="bl-st-rows">${A.weights.map((w) => `<li class="s"><span>${esc(w.name)}</span><i style="--w:${Math.round(w.w / wmx * 100)}%"></i><b>${w.w}%</b></li>`).join("")}</ul></div>
         <div class="bl-lab-ap"><h3>늘 하는 것</h3>
-          <ul class="bl-lab-always"><li>글 끝에 내가 올린 관련 글 2~3편을 이어요</li><li>${A.pick ? "글감을 고를 때 조회가 높은 갈래를 참고해요" : "갈래별 조회가 모이면 글감 고를 때 참고해요(두 갈래 이상, 갈래마다 " + L.rules.min_g + "편)"}</li></ul></div></section>`;
+          <ul class="bl-lab-always"><li>글 끝에 내가 올린 관련 글 2~3편을 이어요</li><li>${A.food && A.food.top.length ? `맛집 글감은 조회가 높은 ${esc(A.food.top.join("·"))} 쪽을 더 자주 골라요(새 지역도 계속 시험)` : `맛집은 같은 시·도 글이 3편 모이면 '○○ 맛집' 카테고리로 나누고, 지역별 조회가 모이면 잘 되는 지역을 더 자주 골라요${A.food && Object.keys(A.food.count).length ? ` (지금 ${Object.entries(A.food.count).sort((a, c) => c[1] - a[1]).map(([k, n]) => `${esc(k)} ${n}`).join(" · ")}편)` : ""}`}</li><li>${A.pick ? "글감을 고를 때 조회가 높은 갈래를 참고해요" : "갈래별 조회가 모이면 글감 고를 때 참고해요(두 갈래 이상, 갈래마다 " + L.rules.min_g + "편)"}</li></ul></div></section>`;
     // 내가 누를 일
     const T = L.todo;
     const todo = `<section class="bl-card"><h2>내가 누르면 되는 일</h2>

@@ -315,6 +315,28 @@ NAVER_SUBS = {"tax": "세금·연말정산", "welfare": "지원금·복지", "po
               "recipe": "요리·레시피", "photo": "사진·나들이"}
 SUB_MIN = 3
 
+# 맛집 글의 지역(시·도) 하위 카테고리(v7.54, 2026-12-11 사용자: "맛집도 글이 쌓이면 지역별로 카테고리를 나눠 주고, 조회수가 잘 나오는 지역 위주로 점점 강화")
+SIDO = ("서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주")
+_SIDO_LONG = {"충청북도": "충북", "충청남도": "충남", "전라북도": "전북", "전북특별자치도": "전북", "전라남도": "전남", "경상북도": "경북", "경상남도": "경남",
+              "강원특별자치도": "강원", "제주특별자치도": "제주", "세종특별자치시": "세종"}
+FOOD_SUB = "{} 맛집"
+
+
+def sido_of(addr):
+    """주소 맨 앞 낱말에서 시·도 줄임 이름(서울·경기·충북 …). 못 읽으면 None."""
+    w = (re.sub(r"\s+", " ", str(addr or "")).strip().split(" ") or [""])[0]
+    if w in _SIDO_LONG:
+        return _SIDO_LONG[w]
+    w = re.sub(r"(특별자치시|특별자치도|특별시|광역시|시|도)$", "", w)
+    return w if w in SIDO else None
+
+
+def is_sub_name(name):
+    """앱이 만드는 하위 카테고리 이름인가(갈래 하위 + '○○ 맛집')."""
+    name = str(name or "")
+    return name in NAVER_SUBS.values() or any(name == FOOD_SUB.format(r) for r in SIDO)
+
+
 PLACE_MAX = 4                     # 글 하나에 붙이는 가게 위치 수
 MAP_SEARCH = "https://map.naver.com/p/search/"
 
@@ -1263,7 +1285,7 @@ class Blog:
         if r.get("nos"):                 # 글쓰기 때 카테고리를 고르려고 번호를 적어 둔다
             old = self.db.get_setting("blog_naver") or {}
             subs = dict(old.get("subs") or {}) if old.get("blog") == blog_id else {}      # 만들어 둔 하위 카테고리 번호는 지키고, 이번에 읽은 것으로 고친다
-            subs.update({x["name"]: x["no"] for x in r["nos"] if x["name"] in NAVER_SUBS.values()})
+            subs.update({x["name"]: x["no"] for x in r["nos"] if is_sub_name(x["name"])})
             self.db.set_setting("blog_naver", dict(old if old.get("blog") == blog_id else {}, blog=blog_id, cats={x["name"]: x["no"] for x in r["nos"]}, subs=subs))
         return r
 
@@ -1276,7 +1298,7 @@ class Blog:
         if old.get("blog") not in (None, "", blog_id):
             return False
         new = dict(old, blog=blog_id, cats={x["name"]: int(x["no"]) for x in rows}, seqs={x["name"]: int(x.get("seq") or 0) for x in rows},
-                   subs={**(old.get("subs") or {}), **{x["name"]: int(x["no"]) for x in rows if x["name"] in NAVER_SUBS.values()}})
+                   subs={**(old.get("subs") or {}), **{x["name"]: int(x["no"]) for x in rows if is_sub_name(x["name"])}})
         if new == old:
             return False
         self.db.set_setting("blog_naver", new)
@@ -1306,12 +1328,30 @@ class Blog:
     def _post_cat(self, p):
         return (self.db.one("SELECT category FROM bl_issues WHERE id=?", (p["issue_id"],)) or {}).get("category") or "other"
 
+    def food_region(self, p):
+        """가게 비교 글의 지역(시·도 줄임 이름): 가게 위치 주소에서 가장 많이 나온 곳. 못 읽으면 None."""
+        try:
+            nv = json.loads(dict(p).get("naver") or "null") or {}
+            rs = [r for r in (sido_of(x.get("addr")) for x in self.places(nv, p)) if r]
+        except Exception:      # noqa: BLE001
+            rs = []
+        return max(set(rs), key=rs.count) if rs else None
+
+    def _sub_name(self, p, key=None):
+        """이 글의 하위 카테고리 이름(없으면 None). 맛집은 지역별('서울 맛집'), 그 밖은 갈래별."""
+        key = key or self._post_cat(p)
+        if key == "food":
+            r = self.food_region(p)
+            return FOOD_SUB.format(r) if r else None
+        return NAVER_SUBS.get(key)
+
     def naver_cat(self, pid):
         """이 글이 들어갈 네이버 카테고리: (번호, 이름, 상위 이름). 하위 카테고리가 만들어져 있으면 그쪽. 번호를 모르면 (None, 이름, 상위)."""
         nb = self.db.get_setting("blog_naver") or {}
-        key = self._post_cat(self.post_row(pid))
+        p = self.post_row(pid)
+        key = self._post_cat(p)
         top = next((n for n, _, keys in NAVER_MENU if key in keys), NAVER_MENU[-1][0])
-        sub = NAVER_SUBS.get(key)
+        sub = self._sub_name(p, key)
         if sub and (nb.get("subs") or {}).get(sub):
             return nb["subs"][sub], sub, top
         return (nb.get("cats") or {}).get(top), top, top
@@ -1325,12 +1365,14 @@ class Blog:
     def naver_sub_due(self, pid):
         """이 글까지 치면 그 갈래 글이 SUB_MIN개가 되는데 하위 카테고리가 아직 없으면 (상위, 하위 이름, 주제 번호). 아니면 None."""
         nb = self.db.get_setting("blog_naver") or {}
-        key = self._post_cat(self.post_row(pid))
-        sub = NAVER_SUBS.get(key)
+        p0 = self.post_row(pid)
+        key = self._post_cat(p0)
+        sub = self._sub_name(p0, key)
         if not sub or not nb.get("blog") or (nb.get("subs") or {}).get(sub):
             return None
-        n = sum(1 for r in self.db.q("SELECT p.id, p.naver, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.naver IS NOT NULL")
-                if (r["category"] or "other") == key and (r["id"] == int(pid) or (json.loads(r["naver"] or "{}") or {}).get("posted")))
+        n = sum(1 for r in self.db.q("SELECT p.*, i.category FROM bl_posts p LEFT JOIN bl_issues i ON i.id=p.issue_id WHERE p.naver IS NOT NULL")
+                if (r["category"] or "other") == key and (r["id"] == int(pid) or (json.loads(r["naver"] or "{}") or {}).get("posted"))
+                and (key != "food" or self._sub_name(r, key) == sub))          # 맛집은 같은 지역 글끼리 센다
         if n < SUB_MIN:
             return None
         top, seq = next(((nm, q) for nm, q, keys in NAVER_MENU if key in keys), (NAVER_MENU[-1][0], NAVER_MENU[-1][1]))
@@ -1349,7 +1391,7 @@ class Blog:
             if r.get("state") == "done" and no:
                 nb.setdefault("subs", {})[sub] = no
                 self.db.set_setting("blog_naver", nb)
-                self.notify(f"'{top}' 아래에 '{sub}' 카테고리를 만들었어요. 이 갈래 글이 {SUB_MIN}개가 돼서 나눴어요", "블로그 · 네이버", key=f"blog:sub:{sub}")
+                self.notify(f"'{top}' 아래에 '{sub}' 카테고리를 만들었어요. 이 {'지역' if top == '맛집' else '갈래'} 글이 {SUB_MIN}개가 돼서 나눴어요", "블로그 · 네이버", key=f"blog:sub:{sub}")
                 return sub
             self.db.log("system", "error", f"블로그 하위 카테고리 못 만듦: {sub} {r.get('state')} {r.get('log')}", _iso())
         except Exception as e:

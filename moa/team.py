@@ -804,6 +804,14 @@ class Team:
         done |= {r["keyword"] for r in self.db.q("SELECT keyword FROM bl_issues WHERE source='팀' AND link LIKE 'team:compare:%' AND keyword IS NOT NULL")}
         return done
 
+    def _food_regions(self):
+        """맛집 글감 요청문의 지역 안내(v7.54): 조회가 잘 나오는 시·도를 더 자주. 못 만들면 빈 글."""
+        try:
+            return self.blog.lab.food_block()
+        except Exception as e:      # noqa: BLE001
+            self.db.log("system", "error", f"맛집 지역 안내 실패: {e}", _iso())
+            return ""
+
     def research_food(self, need):
         if need <= 0:
             return {"picked": 0}
@@ -834,6 +842,7 @@ class Team:
                                 "지역은 전국에서 고른다. 검색이 많은 역·상권·동(예: 대도시 번화가, 지방 거점 도시의 중심 상권)을 고르고, 한 지역에 몰리지 않게 지역과 업종을 고루 섞는다. "
                                 "가게 이름은 적지 않는다(shops 는 빈 배열). 견줄 가게 2~3곳은 작성팀이 공개 정보로 직접 찾아 확인한다.\n\n")
                              + "이미 다룬 글감(고르지 않는다):\n" + ("\n".join(f"- {d}" for d in sorted(done)[:60]) or "- 없음") + "\n\n"
+                             + self._food_regions()
                              + (extra + "\n\n" if extra else "") +
                              '답 형식: {"say":"편집부에 한두 문장으로 보고","picks":[{"area":"지역","what":"업종","shops":["가게 이름"],"note":"견줄 때 볼 점 한 문장(예: 단체석·주차·늦은 시간)",'
                              '"why":"고른 이유 한 문장","points":["독자가 궁금해할 것","확인이 필요한 것"]}]}',

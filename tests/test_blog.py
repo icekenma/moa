@@ -1345,3 +1345,58 @@ def test_lab_suggestions_become_topics_only_when_asked(env):
     v2 = L.view(fresh=True)
     assert next(x for x in v2["todo"]["refresh"] if x["pid"] == rf[0]["pid"])["added"] is True
     assert b.view()["lab"]["stage"] and BL.mannwhitney([1, 2, 3], [1, 2, 3]) > 0.5 and BL.mannwhitney(list(range(20, 30)), list(range(10))) < 0.01
+
+
+def test_food_posts_split_by_region_and_strong_regions_get_picked(env):
+    """v7.54(사용자: "맛집도 글이 쌓이면 지역별로 카테고리 나눠 주고, 조회수가 잘 나오는 지역 위주로 점점 강화"):
+    같은 시·도 맛집 글이 3편이 되면 '맛집' 아래 '○○ 맛집'을 만들 차례가 되고(이미 올린 글은 옮기지 않음),
+    지역별 조회가 두 곳 이상 모이면 조사팀 요청문에 '조회가 높은 시·도를 더 자주'가 실린다. 그전에는 고루 고르게 한다."""
+    from moa import blog_lab as BL
+    from moa.blog import _now, sido_of, is_sub_name
+    rt, _ = env
+    b = rt.blog
+    rt.db.set_setting("blog_naver", {"blog": "myblog", "cats": {"맛집": 21}, "subs": {}})
+    today = _now().date()
+
+    def food(pid, addr, days, views, posted=True):
+        day = today - timedelta(days=days)
+        iid = rt.db.x("""INSERT INTO bl_issues(source,title,link,summary,traffic,related,nkey,fetched,status,category,angle,keyword,title_s,score,triage)
+                         VALUES('팀',?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (f"가게 {pid}", f"team:compare:{pid}", "", "", "[]", f"f{pid}", day.isoformat(), "drafted", "food", "", f"지역{pid} 국밥", f"가게 {pid}", 80,
+                                                                 json.dumps({"own": {"kind": "compare"}})))
+        nv = {"title": f"가게 비교 {pid}", "places": [{"name": "가 식당", "addr": addr + " 중앙로 1"}, {"name": "나 식당", "addr": addr + " 중앙로 22"}],
+              "sections": [{"heading": "가", "lines": ["나" * 500] * 6}]}
+        if posted:
+            nv.update(posted=datetime(day.year, day.month, day.day, 12).isoformat(), url=f"https://blog.naver.com/myblog/{400000000000 + pid}")
+        rt.db.x("INSERT INTO bl_posts(id, issue_id, keyword, title, content, chk, research, status, created, updated, naver) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (pid, iid, f"지역{pid} 국밥", f"가게 비교 {pid}", "{}", "{}", "{}", "published" if posted else "pending", day.isoformat(), day.isoformat(), json.dumps(nv, ensure_ascii=False)))
+        if posted:
+            for age in range(0, days + 1):
+                rt.db.x("INSERT OR REPLACE INTO bl_nstat(day,log_no,title,cat,added,views,likes,comments) VALUES(?,?,?,?,?,?,?,?)",
+                        ((day + timedelta(days=age)).isoformat(), str(400000000000 + pid), f"가게 비교 {pid}", "맛집", day.isoformat(), views * min(age, 7) // 7, 0, 0))
+        return pid
+
+    assert sido_of("서울특별시 종로구 수표로 1") == "서울" and sido_of("경기도 성남시 분당구") == "경기" and sido_of("대흥동 12") is None
+    assert is_sub_name("서울 맛집") and not is_sub_name("맛집")
+    food(701, "서울특별시 종로구", 12, 70)
+    assert "고루 고른다" in b.lab.food_block() and b.lab.food_plan()["top"] == []           # 한 곳뿐이면 견주지 않는다
+    food(702, "서울 동작구", 11, 90)
+    food(703, "대구광역시 중구", 10, 14)
+    food(704, "대구 수성구", 9, 10)
+    food(705, "부산광역시 부산진구", 9, 20)
+    for i in range(6):                                                                     # 다른 갈래 글(지표를 쓰려면 7일 지난 글 10편)
+        food(720 + i, "대흥동", 10, 30)                                                     # 주소에서 시·도를 못 읽는 글은 지역 없이 '맛집'으로
+    new = food(706, "서울특별시 마포구", 0, 0, posted=False)
+    assert b.food_region(b.post_row(new)) == "서울" and b._sub_name(b.post_row(new)) == "서울 맛집" and b._sub_name(b.post_row(720)) is None
+    assert b.naver_sub_due(new) == ("맛집", "서울 맛집", 29)                                 # 서울 글이 이 글까지 3편
+    assert b.naver_sub_due(food(707, "대구 달서구", 0, 0, posted=False)) == ("맛집", "대구 맛집", 29)
+    assert b.naver_sub_due(food(708, "부산 해운대구", 0, 0, posted=False)) is None            # 부산은 아직 2편
+    assert b.naver_cat(new) == (21, "맛집", "맛집")                                          # 만들기 전에는 상위로
+    nb = rt.db.get_setting("blog_naver"); nb["subs"] = {"서울 맛집": 55}; rt.db.set_setting("blog_naver", nb)
+    assert b.naver_cat(new) == (55, "서울 맛집", "맛집") and b.naver_sub_due(new) is None
+    fp = b.lab.food_plan()
+    assert fp["top"] == ["서울"] and fp["count"]["서울"] == 2 and [x["region"] for x in fp["stat"]][0] == "서울"
+    blk = b.lab.food_block()
+    assert "조회가 높은 시·도: 서울" in blk and "절반 이상" in blk and "새 지역도 계속 시험" in blk and "대구: 글 2편" in blk
+    assert blk in rt.team._food_regions()
+    f = {x["key"]: x for x in b.lab.view(fresh=True)["factors"]}["region"]
+    assert f["lever"] == "pick" and {g["label"] for g in f["groups"]} >= {"서울", "대구", "부산"} and BL.FOOD_MIN >= 2

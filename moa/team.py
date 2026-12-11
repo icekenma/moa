@@ -2015,8 +2015,10 @@ class Team:
                     self._busy.release()
         if c["review"] and self._busy.acquire(blocking=False):
             try:
-                for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id LIMIT 3"):
-                    if self._open_ask(w["post_id"]) or self.ready("B"):
+                for w in self.db.q("SELECT * FROM tm_work WHERE stage='review' ORDER BY id"):      # v7.50: 앞의 세 편이 그림을 기다리면 뒤의 글이 영영 안 보이던 것(LIMIT 3)을 풂
+                    if self._open_ask(w["post_id"]):
+                        continue
+                    if int(w["round"] or 1) < 2 and self.ready("B"):      # 2차부터는 검수팀을 부르지 않으므로(v7.38) 검수팀이 쉬는 날에도 사장 차례로 넘긴다
                         continue
                     try:
                         if self.review(w) is None:  # 삽화를 기다리는 글 등: 이 글은 두고 다음 글을 본다

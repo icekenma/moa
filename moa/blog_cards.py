@@ -162,25 +162,49 @@ def _lines(p, x, y, rh, lines, f, lh, fill, mid=False):
         cy += lh
 
 
+def _mix(a, b, t):
+    a, b = a.lstrip("#"), b.lstrip("#")
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t):02X}" for i in (0, 2, 4))
+
+
+def _rich(p, x, y, rh, lines, f, fb, lh, fill, hot):
+    """한 칸 안에 여러 줄을 세로 가운데로 쓰되, 숫자가 든 낱말은 굵게·강조색으로(v7.64)."""
+    cy = y + rh / 2 - (len(lines) - 1) * lh / 2
+    sp = p.tw(" ", f)
+    for ln in lines:
+        cx = x
+        for wd in ln.split(" "):
+            num = bool(re.search(r"\d", wd))
+            p.text(cx, cy, wd, fb if num else f, hot if num else fill, "lm")
+            cx += p.tw(wd, fb if num else f) + sp
+        cy += lh
+
+
 def checklist(path, title, items):
-    """체크리스트 카드."""
+    """체크리스트 카드(v7.64 다시 디자인: 글자를 키우고, 줄마다 옅은 알약 바탕 + 큰 체크. 선으로 가르는 세트는 줄만)."""
     p, K = _pen()
     items = [x for x in (items or []) if _plain(x)][:7]
     if not p or not items:
         return None
-    f = p.font(33, "regular")
+    st = p.st
+    f = p.font(36)
+    flat = st["cap"] == "line"
     x0, x1 = K.M + K.IN + 4, W - K.M - K.IN - 4
-    rows = [p.wrap(it, f, x1 - x0 - 62, 2) for it in items]
-    h, hs, y = _fit(K, [len(r) * 44 + 30 for r in rows])
+    rows = [p.wrap(it, f, x1 - x0 - 110, 2) for it in items]
+    gap = 0 if flat else 12
+    h, hs, y = _fit(K, [len(r) * 48 + 36 for r in rows], gap)
     p.open(W, h)
     top = p.title(_plain(title)[:28])
     K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
     for i, (r, rh) in enumerate(zip(rows, hs)):
-        if i:
-            K.rule(p, x0, y, x1)
-        K.check(p, x0, y + rh / 2 - (len(r) - 1) * 22 - 18, 36)
-        _lines(p, x0 + 60, y, rh, r, f, 44, p.st["ink"])
-        y += rh
+        if flat:
+            if i:
+                K.rule(p, x0, y, x1)
+        else:
+            p.box([x0, y, x1, y + rh], fill=st["soft"] if i % 2 == 0 else _mix(st["soft"], st["sheet"], 0.55), r=min(22, rh / 2))
+        K.check(p, x0 + (0 if flat else 22), y + rh / 2 - 21, 42)
+        _lines(p, x0 + (64 if flat else 86), y, rh, r, f, 48, st["head"])
+        y += rh + gap
     return p.save(path)
 
 
@@ -190,52 +214,88 @@ def table(path, title, rows):
     rows = [(str(r[0]), str(r[1])) for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0] and r[1]][:7]
     if not p or len(rows) < 2:
         return None
-    fk, fv = p.font(30), p.font(30, "regular")
+    fk, fv = p.font(34), p.font(34, "regular")              # v7.64: 글자를 키우고 값의 숫자는 굵게·강조색으로
     x0 = K.M + K.IN
     iw = W - x0 * 2
-    kw = min(320, max(170, int(max(p.tw(_plain(k), fk) for k, _ in rows)) + 56))
-    cells = [(p.wrap(k, fk, kw - 48, 2), p.wrap(v, fv, iw - kw - 48, 3)) for k, v in rows]
+    kw = min(340, max(190, int(max(p.tw(_plain(k), fk) for k, _ in rows)) + 60))
+    cells = [(p.wrap(k, fk, kw - 52, 2), p.wrap(v, fk, iw - kw - 52, 3)) for k, v in rows]
     T = p.st["table"]
-    h, hs, y = _fit(K, [max(len(a), len(b)) * 40 + 30 for a, b in cells], T.get("gap", 0))
+    h, hs, y = _fit(K, [max(len(a), len(b)) * 46 + 38 for a, b in cells], T.get("gap", 0))
     p.open(W, h)
     top = p.title(_plain(title)[:26])
     K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
     for (ka, va), ry, rh in zip(cells, K.grid(p, x0, y, [kw, iw - kw], hs), hs):
-        _lines(p, x0 + 24, ry, rh, ka, fk, 40, T["kfg"])
-        _lines(p, x0 + kw + 24, ry, rh, va, fv, 40, p.st["ink"])
+        _lines(p, x0 + 26, ry, rh, ka, fk, 46, T["kfg"])
+        _rich(p, x0 + kw + 26, ry, rh, va, fv, fk, 46, p.st["ink"], p.st["hot"])
     return p.save(path)
 
 
+STAT = re.compile(r"^(.{2,}?)[\s:·]+((?:약\s*)?[0-9][0-9,.]*\s*(?:%p|%|만\s?원|억\s?원|천\s?원|원|명|건|배|일|개월|주|년|시간|분|회|편|곳|개|위|점|세|살|km|kg|g)?(?:\s?[~+-]|\s?이상|\s?이하|\s?미만|\s?초과|\s?안팎|\s?내외)?)$")
+
+
+def _stat(text):
+    """'놓친 투자 기회 22.5%' → ('놓친 투자 기회', '22.5%'). 끝이 숫자 값이 아니면 (글 전체, '')."""
+    t = _plain(text)
+    m = STAT.match(t)
+    return (m.group(1).strip(), m.group(2).strip()) if m and len(m.group(2)) <= 12 else (t, "")
+
+
 def key3(path, title, items):
-    """핵심 3가지 카드: 세 칸에 번호·제목·짧은 줄 2~3개. items = [{"title":..,"points":[..]}]"""
+    """핵심 3가지 카드(v7.64 다시 디자인): 칸마다 짙은 머리(번호·제목) + 줄마다 '항목 … 값'. 끝이 숫자인 줄은 값을 오른쪽에 크게 강조한다.
+    items = [{"title":..,"points":[..]}]"""
     p, K = _pen()
     items = [x for x in (items or []) if isinstance(x, dict) and x.get("title")][:3]
     if not p or len(items) < 2:
         return None
-    n, gap = len(items), 26
+    st = p.st
+    n, gap = len(items), 24
     cw = (W - K.M * 2 - gap * (n - 1)) // n
-    fh, fp = p.font(39), p.font(28, "regular")
-    cells = [(p.wrap(it["title"], fh, cw - 56, 2), [p.wrap(x, fp, cw - 56 - 30, 3) for x in (it.get("points") or [])[:3] if _plain(x)]) for it in items]
-    ph = max(300, max(108 + len(tl) * 50 + 38 + sum(len(x) * 38 + 14 for x in pts) + 20 for tl, pts in cells))
+    fh, fp, fv = p.font(36), p.font(28, "regular"), p.font(38)
+    pad = 26
+    cells = []
+    for it in items:
+        tl = p.wrap(it["title"], fh, cw - pad * 2 - 62, 2)
+        pts = []
+        for x in (it.get("points") or [])[:3]:
+            if not _plain(x):
+                continue
+            lab, val = _stat(x)
+            if val and p.tw(val, fv) <= cw * 0.52:
+                pts.append((p.wrap(lab, fp, cw - pad * 2 - p.tw(val, fv) - 18, 2), val))
+            else:
+                pts.append((p.wrap(_plain(x), fp, cw - pad * 2 - 30, 3), ""))
+        cells.append((tl, pts))
+    HC = max(96 + (len(tl) - 1) * 44 for tl, _ in cells)                # 머리 높이
+    row = lambda pt: max(74, len(pt[0]) * 38 + 30)                       # noqa: E731
+    ph = max(300, HC + 14 + max(sum(row(pt) for pt in pts) for _, pts in cells) + 18)
     h = K.TH + ph + K.FOOT + 8
     p.open(W, h)
     top = p.title(_plain(title)[:20])
     for i, (tl, pts) in enumerate(cells):
         x = K.M + i * (cw + gap)
-        K.panel(p, [x, top, x + cw, top + ph])
-        K.badge(p, x + 58, top + 60, 28, i + 1)
-        y = top + 108
+        b = [x, top, x + cw, top + ph]
+        K.panel(p, b)
+        fg = K.cap(p, b, HC)
+        K.badge(p, x + pad + 26, top + HC / 2, 25, i + 1, ring=st["sheet"] if st["cap"] == "fill" else None)
+        ty = top + HC / 2 - (len(tl) - 1) * 22
         for ln in tl:
-            p.text(x + 28, y + 25, ln, fh, p.st["head"], "lm")
-            y += 50
-        K.rule(p, x + 28, y + 12, x + cw - 28)
-        y += 38
-        for pt in pts:
-            K.bullet(p, x + 37, y + 19, 7.5)
-            for ln in pt:
-                p.text(x + 58, y + 19, ln, fp, p.st["ink"], "lm")
-                y += 38
-            y += 14
+            p.text(x + pad + 66, ty, ln, fh, fg, "lm")
+            ty += 44
+        y = top + HC + 14
+        for j, (lab, val) in enumerate(pts):
+            rh = row((lab, val))
+            if j:
+                K.rule(p, x + pad, y, x + cw - pad)
+            cy = y + rh / 2
+            if val:
+                for k, ln in enumerate(lab):
+                    p.text(x + pad, cy + (k - (len(lab) - 1) / 2) * 38, ln, fp, st["ink"], "lm")
+                p.text(x + cw - pad, cy, val, fv, st["hot"], "rm")
+            else:
+                K.bullet(p, x + pad + 9, cy - (len(lab) - 1) * 19, 7.5)
+                for k, ln in enumerate(lab):
+                    p.text(x + pad + 30, cy + (k - (len(lab) - 1) / 2) * 38, ln, fp, st["ink"], "lm")
+            y += rh
     return p.save(path)
 
 
@@ -317,8 +377,24 @@ def bars(path, title, labels, values, unit=""):
     return p.save(path)
 
 
+def _lum(c):
+    c = c.lstrip("#")
+    r, g, b = (int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _on(st, bg):
+    """짙은 바탕(bg) 위에 얹을 강조색: 세트 강조색이 잘 안 보이면 옅은 색으로."""
+    return st["acc"] if abs(_lum(st["acc"]) - _lum(bg)) >= 0.28 else st["soft"]
+
+
+def _num(v):
+    return f"{v:.1f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))
+
+
 def hbars(path, title, rows, unit="%", source=""):
-    """조사 숫자 그래프 카드(v7.57 '요즘 이야기'): 항목마다 가로 막대. 값은 글의 근거 자료에 있는 숫자이고 가장 큰 값을 강조한다. 아래에 조사 출처 한 줄."""
+    """조사 숫자 그래프 카드(v7.57 '요즘 이야기', v7.64 다시 디자인: 사용자 "글 안 첨부 그림이 너무 기본 디자인이야, 세련되게").
+    위쪽 짙은 띠에 가장 큰 값을 크게(숫자가 주인공), 아래에 항목마다 옅은 길 위의 막대와 오른쪽에 줄 맞춘 값. 값은 글의 근거 자료에 있는 숫자다."""
     p, K = _pen()
     pairs = []
     for r in rows or []:
@@ -330,48 +406,93 @@ def hbars(path, title, rows, unit="%", source=""):
     if not p or len(pairs) < 2 or not any(v for _, v in pairs):
         return None
     st = p.st
-    fl, fv, fs = p.font(34), p.font(40), p.font(24, "regular")
-    row_h = 104
-    src = _plain(source)[:44]
-    h = K.TH + 60 + len(pairs) * row_h + (56 if src else 16) + K.FOOT
-    p.open(W, h)
-    y0 = p.title(_plain(title)[:24])
-    K.panel(p, [K.M, y0, W - K.M, h - K.FOOT])
-    x0, x1 = K.M + K.IN + 10, W - K.M - K.IN - 10
-    bx0, bx1 = x0 + 360, x1 - 150
     mx = max(v for _, v in pairs)
-    y = y0 + 36
-    for lab, v in pairs:
+    top_lab = next(lab for lab, v in pairs if v == mx)
+    unit = _plain(unit)[:4]
+    fl, fv, fs, fbig, fu, fk = p.font(36), p.font(44), p.font(24, "regular"), p.font(118, "display"), p.font(54, "display"), p.font(46)
+    HERO, row_h, src = 216, 112, _plain(source)[:44]
+    y0 = K.TH
+    h = y0 + HERO + 26 + len(pairs) * row_h + (74 if src else 22) + K.FOOT
+    p.open(W, h)
+    p.title(_plain(title)[:24])
+    box = [K.M, y0, W - K.M, h - K.FOOT]
+    K.panel(p, box)
+    P = st["panel"]
+    lw = P.get("lw", 0) if P.get("line") else 0
+    hero = [box[0] + lw, box[1] + lw, box[2] - lw, box[1] + HERO]
+    p.clip([box[0] + lw, box[1] + lw, box[2] - lw, box[3] - lw], max(0, P.get("r", 0) - lw), lambda: p.box(hero, fill=st["head"]), bool(P.get("leaf")))
+    hi = _on(st, st["head"])
+    fg = st.get("capfg", "#FFFFFF") if st["cap"] == "fill" and st.get("capfg", "").lower() != hi.lower() else "#FFFFFF"
+    x0, x1 = box[0] + K.IN + 14, box[2] - K.IN - 14
+    big = _num(mx)
+    bw = p.tw(big, fbig)
+    cy = y0 + HERO / 2 + 4
+    p.text(x0, cy, big, fbig, hi, "lm")
+    p.text(x0 + bw + 8, cy + 26, unit, fu, hi, "lm")
+    lx = x0 + bw + 8 + p.tw(unit, fu) + 44
+    p.line([(lx - 22, cy - 50), (lx - 22, cy + 50)], hi, 3)
+    tl = p.wrap(top_lab, fk, x1 - lx, 2)
+    for i, ln in enumerate(tl):
+        p.text(lx, cy + (i - (len(tl) - 1) / 2) * 52, ln, fk, fg, "lm")
+    lab_w = 330
+    bx0, bx1 = x0 + lab_w, x1 - 170
+    y = y0 + HERO + 26
+    for i, (lab, v) in enumerate(pairs):
         hot = v == mx
-        lines = p.wrap(lab, fl, 340, 2)
-        for i, ln in enumerate(lines):
-            p.text(x0, y + row_h / 2 - 14 + (i - (len(lines) - 1) / 2) * 40, ln, fl, st["ink"], "lm")
-        bw = max(8, (bx1 - bx0) * (v / mx if mx else 0))
-        p.box([bx0, y + 20, bx0 + bw, y + row_h - 34], fill=st["bar"][1 if hot else 0], r=min(st["panel"].get("r", 0), 12))
-        txt = (f"{v:.1f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))) + (unit or "")
-        p.text(bx0 + bw + 16, y + row_h / 2 - 14, txt, fv, st["hot"] if hot else st["ink"], "lm")
+        cyr = y + row_h / 2
+        if i:
+            K.rule(p, x0, y, x1)
+        lines = p.wrap(lab, fl, lab_w - 24, 2)
+        for j, ln in enumerate(lines):
+            p.text(x0, cyr + (j - (len(lines) - 1) / 2) * 42, ln, fl, st["head"] if hot else st["ink"], "lm")
+        p.box([bx0, cyr - 15, bx1, cyr + 15], fill=st["soft"], r=15)                       # 옅은 길
+        bw2 = max(30, (bx1 - bx0) * (v / mx if mx else 0))
+        p.box([bx0, cyr - 15, bx0 + bw2, cyr + 15], fill=st["bar"][1] if hot else st["bar"][0], r=15)
+        p.text(x1, cyr, _num(v) + unit, fv, st["hot"] if hot else st["ink"], "rm")
         y += row_h
     if src:
-        p.text(x0, y + 14, "자료: " + src, fs, st["ink"], "lm")
+        K.rule(p, x0, y + 4, x1)
+        tag = "자료"
+        ft = p.font(22)
+        tw_ = p.tw(tag, ft)
+        p.box([x0, y + 22, x0 + tw_ + 28, y + 60], fill=st["soft"], r=19)
+        p.text(x0 + 14 + tw_ / 2, y + 41, tag, ft, st["head"], "mm")
+        p.text(x0 + tw_ + 42, y + 41, src, fs, st["ink"], "lm")
     return p.save(path)
 
 
 def oneline(path, text):
-    """핵심 한 줄 정리 카드."""
+    """핵심 한 줄 정리 카드(v7.64 다시 디자인): 짙은 판 위에 큰 따옴표와 큰 글. 숫자가 든 낱말은 강조색으로 — 글 안의 다른 흰 카드들 사이에서 맺음말로 눈에 띄게."""
     p, K = _pen()
     text = _plain(text)
     if not p or len(text) < 6:
         return None
-    fb = p.font(52)
-    lines = p.wrap(text, fb, W - K.M * 2 - K.IN * 2 - 90, 4)
-    h = max(540, K.TH + len(lines) * 76 + 150 + K.FOOT)
+    st = p.st
+    fb = p.font(56)
+    x0, x1 = K.M + K.IN + 64, W - K.M - K.IN - 64
+    lines = p.wrap(text, fb, x1 - x0, 4)
+    LH = 82
+    h = max(520, K.TH + 150 + len(lines) * LH + 96 + K.FOOT)
     p.open(W, h)
     top = p.title("핵심 한 줄 정리")
-    K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
-    cy = (top + h - K.FOOT) / 2
-    for dx in (-34, 0, 34):
-        K.bullet(p, W / 2 + dx, cy - len(lines) * 38 - 30, 9)
-    _lines(p, W / 2, cy - len(lines) * 38 + 14, len(lines) * 76, lines, fb, 76, p.st["head"], mid=True)
+    box = [K.M, top, W - K.M, h - K.FOOT]
+    K.panel(p, box, fill=st["head"])
+    hi = _on(st, st["head"])
+    fg = st.get("capfg", "#FFFFFF") if st["cap"] == "fill" and st.get("capfg", "").lower() != hi.lower() else "#FFFFFF"      # 바탕 글은 강조색과 달라야 숫자가 산다
+    qx, qy = x0, top + 62                                # 따옴표: 둥근 점 + 꼬리 둘
+    for k in (0, 1):
+        cx = qx + 20 + k * 56
+        p.oval([cx - 20, qy - 2, cx + 20, qy + 38], fill=hi)
+        p.poly([(cx - 20, qy + 18), (cx - 20, qy + 4), (cx + 12, qy - 26), (cx + 22, qy - 18), (cx - 2, qy + 8)], fill=hi)
+    y = top + 150 + (h - K.FOOT - top - 150 - 96 - len(lines) * LH) / 2 + LH / 2
+    sp = p.tw(" ", fb)
+    for ln in lines:
+        x = x0
+        for wd in ln.split(" "):
+            p.text(x, y, wd, fb, hi if re.search(r"\d", wd) else fg, "lm")
+            x += p.tw(wd, fb) + sp
+        y += LH
+    p.box([x0, h - K.FOOT - 62, x0 + 96, h - K.FOOT - 54], fill=hi, r=4)
     return p.save(path)
 
 
@@ -383,22 +504,25 @@ def compare(path, title, head, rows):
     rows = [[str(c) for c in r[:k]] for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= k][:7]
     if not p or k < 3 or len(rows) < 2:
         return None
-    fk, fv = (p.font(27), p.font(27, "regular")) if k == 3 else (p.font(24), p.font(24, "regular"))
+    fk, fv = (p.font(31), p.font(31, "regular")) if k == 3 else (p.font(27), p.font(27, "regular"))      # v7.64: 글자를 키움, '확인 필요'는 옅게
     x0 = K.M + K.IN
     iw = W - x0 * 2
-    first = 300 if k == 3 else 200
+    first = 290 if k == 3 else 196
     rest = (iw - first) // (k - 1)
     cw = [first] + [rest] * (k - 2) + [iw - first - rest * (k - 2)]
-    cells = [[p.wrap(c, fk if (j == 0 or ri == 0) else fv, cw[j] - 40, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
+    cells = [[p.wrap(c, fk if (j == 0 or ri == 0) else fv, cw[j] - 36, 3) for j, c in enumerate(r)] for ri, r in enumerate([head] + rows)]
     T = p.st["table"]
-    h, hs, y = _fit(K, [max(len(c) for c in r) * 38 + 30 for r in cells], T.get("gap", 0))
+    LH = 42 if k == 3 else 38
+    h, hs, y = _fit(K, [max(len(c) for c in r) * LH + 36 for r in cells], T.get("gap", 0))
+    dim = _mix(p.st["ink"], p.st["sheet"], 0.48)
     p.open(W, h)
     top = p.title(_plain(title)[:26])
     K.panel(p, [K.M, top, W - K.M, h - K.FOOT])
     for ri, (r, ry, rh) in enumerate(zip(cells, K.grid(p, x0, y, cw, hs, head=True), hs)):
         x = x0
         for j, c in enumerate(r):
-            _lines(p, x + 20, ry, rh, c, fk if (j == 0 or ri == 0) else fv, 38, T["hfg"] if ri == 0 else (T["kfg"] if j == 0 else p.st["ink"]))
+            unk = ri and j and "".join(c).replace(" ", "") in ("확인필요", "-", "정보없음")
+            _lines(p, x + 18, ry, rh, c, fk if (j == 0 or ri == 0) else fv, LH, T["hfg"] if ri == 0 else (T["kfg"] if j == 0 else dim if unk else p.st["ink"]))
             x += cw[j]
     return p.save(path)
 

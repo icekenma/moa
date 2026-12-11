@@ -127,7 +127,7 @@ DEFAULTS = {
     "links": [],                # 상시 페이지 [{title,url,keywords:[...]}] → 글 아래 '함께 보면 좋은 페이지'
 }
 CAPS = {"grade_min": (30, 90), "pick": (1, 6), "min_score": (30, 90), "publish_cap": (1, 20), "gap_min": (20, 240), "expire_h": (6, 72),
-        "naver_cap": (1, 20), "naver_gap_min": (20, 240),
+        "naver_cap": (1, 20), "naver_gap_min": (1, 240),      # v7.63(2026-12-12 사용자: "네이버 간격도 제한 풀어, 내 계정이야"): 바닥을 20분 → 1분으로. 기본값 30분은 그대로
         "auto_posts": (1, 6), "auto_morning": (1, 6), "auto_art": (0, 20), "auto_art_morning": (0, 20),
         "own_day": (0, 3), "own_score": (50, 99), "blog_after_min": (0, 2880)}
 

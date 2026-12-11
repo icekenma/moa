@@ -27,7 +27,6 @@ SLOT_MAX = 8            # 종류마다 칸 수
 N_MAX = 5               # 칸 하나의 편수
 GRACE = 90              # 칸이 열려 있는 시간(분)의 바닥 — 화면에서 GRACE_LO~GRACE_HI 로 바꿀 수 있다(v7.62)
 GRACE_LO, GRACE_HI = 30, 240
-GAP_LO = 30             # 네이버 글 사이 간격은 이 화면에서 30분 아래로 못 내린다(계정 보호: "발행 간격 30분 이상")
 CFG_KEYS = ("naver_cap", "naver_gap_min", "blog_after_min", "publish_cap", "gap_min")      # 이 화면에서 같이 고치는 블로그 설정(범위는 blog.CAPS)
 SUG_DAYS = 7            # '지금 발행 기준'을 셀 때 돌아보는 날 수
 TREND_AT = "20:30"      # 아직 올린 적 없는 요즘 이야기를 채울 때의 시각
@@ -107,8 +106,6 @@ class Sched:
                 patch[k] = int(v)
             except (TypeError, ValueError):
                 raise ValueError("상한·간격은 숫자로 적어 주세요")
-        if patch.get("naver_gap_min") is not None and patch["naver_gap_min"] < GAP_LO:
-            raise ValueError(f"네이버 글 사이 간격은 {GAP_LO}분 아래로 줄일 수 없어요(계정 보호)")
         for k, rows in (data.get("kinds") or {}).items():
             if k not in NAMES:
                 raise ValueError("모르는 글 종류예요")
@@ -382,6 +379,5 @@ class Sched:
     def _caps():
         from .blog import CAPS
         out = {k: list(CAPS[k]) for k in CFG_KEYS}
-        out["naver_gap_min"][0] = max(out["naver_gap_min"][0], GAP_LO)
         out["grace"] = [GRACE_LO, GRACE_HI]
         return out

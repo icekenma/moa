@@ -1600,7 +1600,7 @@ def test_publish_timetable_by_kind(env):
 def test_timetable_fills_current_basis_and_detail_settings(env):
     """발행 시간표를 켤 때 지금 발행 기준으로 채우기 + 세부 설정(v7.62, 사용자: "켰을 때 기본적으로 현재 발행 기준 숫자 채워 줘, 하루 발행 한도·발행 간격 등 세부 설정도"):
     비어 있는 시간표를 켜면 지난 며칠 실제로 올라간 종류별 하루 평균·시각으로 채운다(새벽 글은 시각에 안 씀, 요즘 이야기는 한 편).
-    상한·간격·기다리는 시간을 같은 화면에서 고치되 네이버 간격은 30분 아래로 못 내리고, 시간표 합계는 상한을 넘지 못한다."""
+    상한·간격·기다리는 시간을 같은 화면에서 고치고(네이버 간격 바닥은 v7.63에 1분으로 풀림), 시간표 합계는 상한을 넘지 못한다."""
     from datetime import datetime, time as T, timedelta
     from moa import blog as B
     from moa import blog_sched as SC
@@ -1634,9 +1634,9 @@ def test_timetable_fills_current_basis_and_detail_settings(env):
     v = sc.save({"grace": 120, "hand_now": False, "cfg": {"naver_cap": 12, "naver_gap_min": 45, "blog_after_min": 60, "publish_cap": 10, "gap_min": 30, "min_score": 1}})
     c = b.cfg()
     assert (c["naver_cap"], c["naver_gap_min"], c["blog_after_min"], c["publish_cap"], c["gap_min"]) == (12, 45, 60, 10, 30) and c["min_score"] != 1
-    assert v["grace"] == 120 and v["hand_now"] is False and v["cfg"]["naver_cap"] == 12 and v["caps"]["naver_gap_min"][0] == 30
-    with pytest.raises(ValueError, match="30분 아래"):
-        sc.save({"cfg": {"naver_gap_min": 20}})
+    assert v["grace"] == 120 and v["hand_now"] is False and v["cfg"]["naver_cap"] == 12 and v["caps"]["naver_gap_min"][0] == 1
+    assert sc.save({"cfg": {"naver_gap_min": 5}})["cfg"]["naver_gap_min"] == 5 and sc.save({"cfg": {"naver_gap_min": 0}})["cfg"]["naver_gap_min"] == 1      # v7.63: 간격 바닥을 1분으로 풀었다(계정 주인의 결정)
+    sc.save({"cfg": {"naver_gap_min": 45}})
     with pytest.raises(ValueError, match="30~240"):
         sc.save({"grace": 10})
     with pytest.raises(ValueError, match="상한"):

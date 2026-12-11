@@ -604,7 +604,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label class="wide"><span>글 끝 안내 한 줄 <small>다른 채널로 이어지는 통로. 비우면 안 붙어요</small></span><input class="bl-in" name="follow_text" maxlength="80" placeholder="예: 새 글 소식은 쓰레드에서 받아 보세요" value="${esc(c.follow_text || "")}"></label>
           <label class="wide"><span>그 주소</span><input class="bl-in" name="follow_url" type="url" inputmode="url" placeholder="https://…" value="${esc(c.follow_url || "")}" autocomplete="off"></label>
           <label><span>네이버 하루 발행 상한(1~20)</span><input class="bl-in" name="naver_cap" type="number" min="1" max="20" value="${c.naver_cap}"></label>
-          <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="20" max="240" value="${c.naver_gap_min}"></label>
+          <label><span>네이버 발행 간격(분)</span><input class="bl-in" name="naver_gap_min" type="number" min="1" max="240" value="${c.naver_gap_min}"></label>
           <label><span>채점 기준 점수(30~90)</span><input class="bl-in" name="grade_min" type="number" min="30" max="90" value="${c.grade_min}"></label>
           <label><span>승인 대기 만료(시간)</span><input class="bl-in" name="expire_h" type="number" min="6" max="72" value="${c.expire_h}"></label>
           <label class="bl-sw"><input type="checkbox" name="verify_urls" ${c.verify_urls ? "checked" : ""}><span>출처 주소를 열어 값 확인</span></label>
@@ -890,7 +890,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <label class="bl-sw"><input type="checkbox" name="hand_now" ${S.hand_now ? "checked" : ""}><span>직접 누른 글은 바로 올리기 <small>글 화면의 '네이버에 발행'을 누른 글은 시간표를 기다리지 않아요</small></span></label>
           <button type="submit" class="bl-btn main wide">세부 설정 저장</button>
         </form>
-        <p class="bl-sub">상한과 간격은 시간표가 꺼져 있어도 적용돼요. 네이버 간격은 계정 보호 때문에 ${R.naver_gap_min[0]}분 아래로 줄일 수 없어요.</p>
+        <p class="bl-sub">상한과 간격은 시간표가 꺼져 있어도 적용돼요.${C.naver_gap_min < 30 ? ` <b class="bl-err">네이버 간격이 ${C.naver_gap_min}분이에요. 짧은 간격으로 여러 편을 잇달아 올리면 네이버가 자동 게시로 보고 이용을 제한할 수 있어요.</b>` : " 네이버 간격을 30분보다 짧게 하면 자동 게시로 보일 위험이 커져요."}</p>
       </section>`;
     const rules = `<section class="bl-card">
         <h2>이렇게 움직여요</h2>

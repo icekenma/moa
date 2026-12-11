@@ -383,7 +383,7 @@ def thumb(path, art, t, seed=0, chip=""):
     night = tuple(int(th["bg"][i:i + 2], 16) for i in (1, 3, 5)) if _dark(th["bg"]) else NIGHT
     night = tuple(max(0, int(c * 0.55)) for c in night)
     icons = t.get("icons") or []
-    top_dark = 0.26 if icons else 0.36                             # 어둠이 시작하는 높이
+    top_dark = 0.40 if icons else 0.48                             # 어둠이 시작하는 높이
     ramp = Image.linear_gradient("L").resize((1, S))
     ramp = ramp.point(lambda v: int(max(0, min(246, (v / 255 - top_dark) / 0.34 * 246))))
     im = Image.composite(Image.new("RGB", (S, S), night), im, ramp.resize((S, S)))
@@ -443,40 +443,40 @@ def thumb(path, art, t, seed=0, chip=""):
         im.paste(Image.new("RGB", (S, S), (255, 190, 0)), (0, 0), gl.filter(ImageFilter.GaussianBlur(12)))
         ImageDraw.Draw(im).polygon(poly, fill=(255, 212, 50))
 
-    fb = _fit_font(d, safe(t["big"], font("black", 200)), "black", 206 if len(t["big"]) <= 7 else 186, S - 110, 96)
+    fb = _fit_font(d, safe(t["big"], font("black", 170)), "black", 168 if len(t["big"]) <= 7 else 150, S - 110, 84)   # v7.45: 글자를 줄여 그림(수달)이 덜 가려지게
     big = safe(t["big"], fb)
-    ft = _fit_font(d, safe(t["top"], font("black", 96)), "black", 96, S - 140, 52) if t.get("top") else None
-    fs = _fit_font(d, safe(t["sub"], font("black", 92)), "black", 92, S - 140, 52) if t.get("sub") else None
+    ft = _fit_font(d, safe(t["top"], font("black", 72)), "black", 72, S - 140, 44) if t.get("top") else None
+    fs = _fit_font(d, safe(t["sub"], font("black", 66)), "black", 66, S - 140, 42) if t.get("sub") else None
     hb = fb.size
-    total = (ft.size + 26 if ft else 0) + hb + 70 + (fs.size if fs else 0)
-    bottom = (S - 262) if icons else (S - 96)
+    total = (ft.size + 18 if ft else 0) + hb + 58 + (fs.size if fs else 0)
+    bottom = (S - 214) if icons else (S - 80)
     y = bottom - total
     if ft:
         shadowed((S // 2, y), safe(t["top"], ft), ft, (255, 255, 255))
-        y += ft.size + 26
+        y += ft.size + 18
     bb = gold((S // 2, y - int(hb * 0.06)), big, fb)
-    y += hb + 18
-    swoosh(S // 2, y + 10, min(S - 220, int((bb[2] - bb[0]) * 0.9)))
-    y += 52
+    y += hb + 12
+    swoosh(S // 2, y + 8, min(S - 220, int((bb[2] - bb[0]) * 0.9)))
+    y += 46
     if fs:
         shadowed((S // 2, y), safe(t["sub"], fs), fs, (255, 255, 255))
     if icons:                                                      # 아이콘 줄: 칸마다 그림 + 이름, 칸 사이 가는 줄
         from . import blog_icons as BI
         n = len(icons)
         cw = (S - 100) / n
-        y0 = S - 236
-        fl = font("black", 54)
+        y0 = S - 196
+        fl = font("black", 44)
         dd = ImageDraw.Draw(im)
         for i, it in enumerate(icons):
             cx = 50 + cw * i + cw / 2
-            ic = BI.render(it["icon"], 62, "#0B1437", "#FFD43B", "#22325F")
-            im.paste(ic, (int(cx - ic.width / 2), int(y0 + 64 - ic.height / 2)), ic)
+            ic = BI.render(it["icon"], 50, "#0B1437", "#FFD43B", "#22325F")
+            im.paste(ic, (int(cx - ic.width / 2), int(y0 + 54 - ic.height / 2)), ic)
             lab = safe(it["label"], fl)
-            f2 = _fit_font(dd, lab, "black", 54, cw - 16, 34)
+            f2 = _fit_font(dd, lab, "black", 44, cw - 16, 30)
             dd = ImageDraw.Draw(im)
-            dd.text((cx, y0 + 152), lab, font=f2, fill=(255, 255, 255), stroke_width=5, stroke_fill=(10, 14, 30), anchor="mt")
+            dd.text((cx, y0 + 124), lab, font=f2, fill=(255, 255, 255), stroke_width=5, stroke_fill=(10, 14, 30), anchor="mt")
             if i:
-                dd.line([(50 + cw * i, y0 + 20), (50 + cw * i, y0 + 200)], fill=(120, 132, 170), width=2)
+                dd.line([(50 + cw * i, y0 + 16), (50 + cw * i, y0 + 168)], fill=(120, 132, 170), width=2)
     if chip:                                                       # 갈래 딱지(왼쪽 위, 작게)
         fc = font("bold", 32)
         chip = safe(chip, fc)

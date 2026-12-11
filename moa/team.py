@@ -1493,7 +1493,7 @@ class Team:
         if self.blog.art_files(p["id"]) or (self.blog.own.meta(p["issue_id"]) or {}).get("photos"):
             return ""
         if self.blog.cover_art_must(p):
-            return self.blog.food_art_prompt(p)
+            return self.blog.cover_prompt(p)
         if not self.cfg()["art"]:
             return ""
         try:
@@ -1503,7 +1503,7 @@ class Team:
         art = [a for a in (nv.get("art") or []) if str(a).strip()]
         if not art or self.blog._art_today() >= int(self.blog.cfg().get("auto_art") or 0):
             return ""
-        return str(art[0]).strip()[:400].rstrip(".") + "." + self.blog.COVER_ART
+        return self.blog.cover_prompt(p)
 
     def _art_waiting(self, p):
         """검수를 미룰까: 삽화가 필요하고, 아직 내줄 횟수가 남았고, 글이 올라온 지 ART_WAIT_MIN이 안 됐다.

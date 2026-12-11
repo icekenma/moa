@@ -741,15 +741,34 @@ class Blog:
         m = re.search(r"업종:\s*([^\n·]+)", om["material"] or "")
         return (m.group(1).strip() if m else "") or (str(dict(p).get("keyword") or "").split() or ["음식"])[-1]
 
-    def food_art_prompt(self, p):
-        """가게 비교 정리 글의 대표 그림 설명(작성자가 적은 장면 설명이 있으면 곁들인다)."""
-        dish = self.cover_art_must(p)
+    # 수달 주인공 대표 그림(v7.45, 2026-12-11 사용자: 개구리 피규어 대표 그림을 수달로 바꾼 견본을 보고 "응 수달을 주인공으로 해 보자"):
+    # 그리는 쪽(예약 작업)이 fish.audio 기록의 수달 캐릭터 그림을 '참조로 사용'으로 붙이고 Nano Banana 2.1 · 1:1 · 1K(장당 약 450 크레딧)로 그린다.
+    # 수달은 위쪽 45% 안에 작게 — 대표 그림 글자가 수달을 가리지 않게(사용자: "폰트 때문에 너무 안 가려지게").
+    OTTER = ("참조 이미지의 수달 캐릭터가 주인공이다(같은 얼굴, 털 색, 자주색 목도리, 목도리 매듭의 기역(ㄱ) 모양 금색 핀을 그대로). "
+             "반짝이는 도자기 피규어처럼 만들어 실제로 찍은 고급 사진처럼 사실적으로, 부드러운 조명과 얕은 심도. ")
+    OTTER_LAYOUT = (" 수달은 한 마리만. 수달과 사물은 화면 위쪽 45% 안에 머리부터 발끝까지 모두 들어오게(잘리지 않게) 조금 작게 두고, "
+                    "아래쪽 55%는 어두운 남색 그늘로 비워 둔다(글자를 얹을 자리). 글자·숫자·로고·상표·실제 인물·가게 간판 없음, 정사각형 1:1")
+    COVER_REF = "fish.audio 기록 검색 '기역' → 흰 바탕에 수달 한 마리가 정면으로 서서 손가락 하나를 든 그림 → '참조로 사용'"
+    COVER_SET = "이미지 탭 · 모델 Nano Banana 2.1 · 비율 1:1 · 해상도 1K · 1장 · 수달 참조 그림 붙이기"
+
+    def cover_prompt(self, p):
+        """대표 그림 설명(수달 주인공): 가게 비교 글은 그 음식, 그 밖의 글은 작성자가 적은 주제 사물(art 첫 장)."""
         try:
             art = (json.loads(dict(p).get("naver") or "null") or {}).get("art") or []
         except ValueError:
             art = []
-        desc = re.sub(r"\s+", " ", str(art[0])).strip()[:200] if art else ""
-        return self.FOOD_ART.format(dish=dish, desc=(desc.rstrip(".") + ". ") if desc else "")
+        desc = re.sub(r"\s+", " ", str(art[0].get("prompt") if isinstance(art[0], dict) else art[0])).strip()[:240].rstrip(".") if art else ""
+        dish = self.cover_art_must(p)
+        if dish:
+            scene = (f"장면: 수달이 식탁에 앉아 있고, 바로 앞에 갓 차려 낸 {dish}가 크고 먹음직스럽게 놓여 있다(윤기와 김이 살아 있게, 비스듬히 위에서 본 구도, 창가 자연광). "
+                     f"{dish}가 아닌 다른 음식이 주인공이 되지 않게 한다." + (f" 참고 장면: {desc}." if desc else ""))
+        else:
+            scene = f"장면: 수달이 이 글의 주제 사물을 품에 안거나 곁에 두고 있다. 주제 사물: {desc or (dict(p).get('keyword') or '서류와 계산기')}."
+        return self.OTTER + scene + self.OTTER_LAYOUT
+
+    def food_art_prompt(self, p):
+        """가게 비교 정리 글의 대표 그림 설명(v7.45부터 수달 주인공, cover_prompt 와 같음)."""
+        return self.cover_prompt(p)
 
     def _art_wait(self, p):
         """삽화를 기다릴 글인가: 글에 삽화 설명이 있는데 아직 한 장도 없고, 오늘 삽화 한도가 남았고, 글이 올라온 지 ART_WAIT_MIN분이 안 됐다."""
@@ -1546,9 +1565,9 @@ class Blog:
             want = self.art_need(p) if dict(p).get("origin") == "team" else ""
             if not want:
                 art = [x for x in (nv.get("art") or []) if str(x).strip()]
-                want = self.food_art_prompt(p) if self.cover_art_must(p) else (str(art[0]).strip()[:400].rstrip(".") + "." + self.COVER_ART if art else "")
+                want = self.cover_prompt(p) if (self.cover_art_must(p) or art) else ""
             if want:
-                out["art"] = {"prompt": want, "settings": "이미지 탭 · 가장 싼 이미지 모델 · 1K · 1장"}
+                out["art"] = {"prompt": want, "settings": self.COVER_SET, "ref": self.COVER_REF}
         out["claude"] = self._claude_order(p, out)
         return out
 
@@ -1561,7 +1580,8 @@ class Blog:
                         "요청문의 지시(조사·구성·글투·금지·고칠 점·답 형식)를 그대로 따라 웹 검색으로 확인한 사실만 써서 답 JSON을 만들고 "
                         "`await api('POST','/api/blog/ask/'+ask.id+'/answer',{text: 답})`로 올린다.")
         if h.get("art"):
-            todo.append(f"- 대표 삽화: fish.audio(https://fish.audio/ko/app/image-video/) 이미지 탭에서 art.prompt 그대로, 가장 싼 이미지 모델·1K·1장으로 만들고, 그림 src(thumbnail.jpg → 0.jpg)를 "
+            todo.append(f"- 대표 삽화(수달 주인공): fish.audio(https://fish.audio/ko/app/image-video/) 기록 검색에 '기역'을 넣어 흰 바탕에 수달 한 마리가 정면으로 서서 손가락 하나를 든 그림을 열고 '참조로 사용'을 누른 뒤, "
+                        "이미지 탭에서 art.prompt 그대로, 모델 Nano Banana 2.1 · 1:1 · 1K · 1장으로 만들고, 그림 src(thumbnail.jpg → 0.jpg)를 "
                         f"`await api('POST','/api/blog/post/{pid}/art',{{urls:[주소]}})`로 넘긴다.")
         if h.get("sheet"):
             todo.append(f"- 한장요약: (고쳐 쓰기가 있었으면 그 뒤 prep_hand 를 다시 불러 새 sheet 로) fish.audio 이미지 탭에서 sheet.prompt 그대로, sheet.settings(GPT Image 2·3:4·1K·중간·1장)로 만든다. "
@@ -3117,6 +3137,10 @@ class Blog:
             out["expires"] = _iso(datetime.fromisoformat(p["created"]) + timedelta(hours=int(self.cfg()["expire_h"])))
         out["pending_ids"] = [r["id"] for r in self.db.q("SELECT id FROM bl_posts WHERE status='pending' ORDER BY score DESC, id DESC") if not (self.rv(r["id"]) or {}).get("busy")]
         out["rv"] = self.rv(pid)
+        try:                                       # v7.45: 대표 삽화를 그릴 때 쓸 설명(수달 주인공)과 설정 — 자동 글쓰기 예약 작업이 읽는다
+            out["cover"] = {"prompt": self.cover_prompt(self.post_row(pid)), "settings": self.COVER_SET, "ref": self.COVER_REF}
+        except Exception:      # noqa: BLE001
+            out["cover"] = None
         out.update({"alts": json.loads(p["alts"] or "[]"), "html": p["html"], "meta": p["meta"], "labels": json.loads(p["labels"] or "[]"),
                     "check": json.loads(p["chk"] or "{}"), "research": res, "issue": iss, "rewrites": p["rewrites"], "channels": self.channels(p),
                     "naver_full": nv, "naver_html": nhtml, "naver_text": ntext, "naver_prev": nprev, "naver_cat": ncat,

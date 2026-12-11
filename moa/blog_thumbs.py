@@ -56,24 +56,24 @@ def draw(kind, path, art, t, seed=0, chip=""):
         ImageDraw.Draw(m).rounded_rectangle([box[0], box[1] + dy, box[2], box[3] + dy], radius=r, fill=alpha)
         im.paste(Image.new("RGB", im.size, (0, 0, 0)), (0, 0), m.filter(ImageFilter.GaussianBlur(blur)))
 
-    def icon_row(im, y0, x0, x1, ink, acc_, soft_, lab, lab_stroke=None, sep=None, size=58):
+    def icon_row(im, y0, x0, x1, ink, acc_, soft_, lab, lab_stroke=None, sep=None, size=48):
         if not icons:
             return
         n = len(icons)
         cw = (x1 - x0) / n
         d = ImageDraw.Draw(im)
-        fl = BA.font("black", 46)
+        fl = BA.font("black", 40)
         for i, it in enumerate(icons):
             cx = x0 + cw * i + cw / 2
             ic = BI.render(it["icon"], size, ink, acc_, soft_)
-            im.paste(ic, (int(cx - ic.width / 2), int(y0 + 58 - ic.height / 2)), ic)
+            im.paste(ic, (int(cx - ic.width / 2), int(y0 + 50 - ic.height / 2)), ic)
             name = safe(it["label"], fl)
-            f2 = BA._fit_font(d, name, "black", 46, cw - 14, 30)
+            f2 = BA._fit_font(d, name, "black", 40, cw - 14, 28)
             d = ImageDraw.Draw(im)
             kw = {"stroke_width": 4, "stroke_fill": lab_stroke} if lab_stroke else {}
-            d.text((cx, y0 + 138), name, font=f2, fill=lab, anchor="mt", **kw)
+            d.text((cx, y0 + 116), name, font=f2, fill=lab, anchor="mt", **kw)
             if sep and i:
-                d.line([(x0 + cw * i, y0 + 18), (x0 + cw * i, y0 + 176)], fill=sep, width=2)
+                d.line([(x0 + cw * i, y0 + 16), (x0 + cw * i, y0 + 150)], fill=sep, width=2)
 
     def chip_tag(im, x, y, bg, fg):
         if not chip:
@@ -85,43 +85,43 @@ def draw(kind, path, art, t, seed=0, chip=""):
         d.rounded_rectangle([x, y, x + w + 36, y + 52], radius=26, fill=bg)
         d.text((x + 18, y + 26), c, font=fc, fill=fg, anchor="lm")
 
-    IC_H = 200 if icons else 0                                      # 아이콘 줄 높이(그림 + 이름)
+    IC_H = 170 if icons else 0                                      # 아이콘 줄 높이(그림 + 이름)
     if kind == 1:                                                   # 흰 카드
         im = cover_crop(S, S)
         d = ImageDraw.Draw(im)
-        ft = fit(d, t["top"], "black", 50, S - 260, 34) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 160 if len(t["big"]) <= 7 else 140, S - 180, 84)
-        fs = fit(d, t["sub"], "black", 60, S - 200, 38) if t.get("sub") else None
-        h = 48 + (ft.size + 30 + 24 if ft else 0) + fb.size + 18 + (fs.size + 26 if fs else 0) + IC_H + 36
+        ft = fit(d, t["top"], "black", 42, S - 260, 30) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 136 if len(t["big"]) <= 7 else 120, S - 180, 76)
+        fs = fit(d, t["sub"], "black", 50, S - 200, 34) if t.get("sub") else None
+        h = 40 + (ft.size + 26 + 18 if ft else 0) + fb.size + 14 + (fs.size + 22 if fs else 0) + IC_H + 26
         top_y = S - 44 - h
         box = [44, top_y, S - 44, S - 44]
         shadow(im, box, 44)
         d = ImageDraw.Draw(im)
         d.rounded_rectangle(box, radius=44, fill=(255, 255, 255))
-        y = top_y + 48
+        y = top_y + 40
         if ft:
             tt = safe(t["top"], ft)
             w = d.textlength(tt, font=ft)
-            d.rounded_rectangle([S / 2 - w / 2 - 30, y, S / 2 + w / 2 + 30, y + ft.size + 30], radius=(ft.size + 30) // 2, fill=A)
-            d.text((S / 2, y + 15), tt, font=ft, fill=ON, anchor="mt")
-            y += ft.size + 30 + 24
+            d.rounded_rectangle([S / 2 - w / 2 - 26, y, S / 2 + w / 2 + 26, y + ft.size + 26], radius=(ft.size + 26) // 2, fill=A)
+            d.text((S / 2, y + 13), tt, font=ft, fill=ON, anchor="mt")
+            y += ft.size + 26 + 18
         big = safe(t["big"], fb)
         bw = d.textlength(big, font=fb)
         d.rounded_rectangle([S / 2 - bw / 2 - 14, y + int(fb.size * 0.58), S / 2 + bw / 2 + 14, y + int(fb.size * 0.96)], radius=12, fill=SOFT)
         d.text((S / 2, y - int(fb.size * 0.04)), big, font=fb, fill=(17, 19, 24), anchor="mt")
-        y += fb.size + 18
+        y += fb.size + 14
         if fs:
             d.text((S / 2, y), safe(t["sub"], fs), font=fs, fill=(88, 94, 104), anchor="mt")
-            y += fs.size + 26
+            y += fs.size + 22
         icon_row(im, y - 6, 90, S - 90, "#1A1D24", acc, soft, (40, 44, 52), sep=(226, 229, 234))
         chip_tag(im, 56, 56, A, ON)
     elif kind == 2:                                                 # 색 띠
         im = cover_crop(S, S)
         d = ImageDraw.Draw(im)
-        ft = fit(d, t["top"], "black", 60, S - 200, 38) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 170 if len(t["big"]) <= 7 else 150, S - 140, 86)
-        fs = fit(d, t["sub"], "black", 52, S - 300, 34) if t.get("sub") else None
-        h = 64 + (ft.size + 14 if ft else 0) + fb.size + 20 + (fs.size + 26 + 26 if fs else 0) + IC_H + 30
+        ft = fit(d, t["top"], "black", 50, S - 200, 34) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 144 if len(t["big"]) <= 7 else 128, S - 140, 76)
+        fs = fit(d, t["sub"], "black", 44, S - 300, 30) if t.get("sub") else None
+        h = 58 + (ft.size + 12 if ft else 0) + fb.size + 16 + (fs.size + 22 + 22 if fs else 0) + IC_H + 22
         cut = S - h
         m = Image.new("L", (S, S), 0)
         ImageDraw.Draw(m).polygon([(0, cut + 40), (S, cut - 40), (S, S), (0, S)], fill=255)
@@ -129,21 +129,21 @@ def draw(kind, path, art, t, seed=0, chip=""):
         im.paste(Image.new("RGB", (S, S), (0, 0, 0)), (0, -10), sh)
         im.paste(Image.new("RGB", (S, S), A), (0, 0), m)
         d = ImageDraw.Draw(im)
-        y = cut + 64
+        y = cut + 58
         if ft:
             d.text((S / 2, y), safe(t["top"], ft), font=ft, fill=ON, anchor="mt")
-            y += ft.size + 14
+            y += ft.size + 12
         dark = tuple(max(0, int(c * 0.55)) for c in A)
         d.text((S / 2 + 6, y + 8), safe(t["big"], fb), font=fb, fill=dark, anchor="mt")
         d.text((S / 2, y), safe(t["big"], fb), font=fb, fill=ON, anchor="mt")
-        y += fb.size + 20
+        y += fb.size + 16
         if fs:
             sb = safe(t["sub"], fs)
             w = d.textlength(sb, font=fs)
-            d.rounded_rectangle([S / 2 - w / 2 - 28, y, S / 2 + w / 2 + 28, y + fs.size + 26], radius=(fs.size + 26) // 2, fill=ON)
-            d.text((S / 2, y + 13), sb, font=fs, fill=A, anchor="mt")
-            y += fs.size + 26 + 26
-        icon_row(im, y - 10, 60, S - 60, acc, "#FFD43B", "#FFFFFF", ON, size=54)
+            d.rounded_rectangle([S / 2 - w / 2 - 24, y, S / 2 + w / 2 + 24, y + fs.size + 22], radius=(fs.size + 22) // 2, fill=ON)
+            d.text((S / 2, y + 11), sb, font=fs, fill=A, anchor="mt")
+            y += fs.size + 22 + 22
+        icon_row(im, y - 10, 60, S - 60, acc, "#FFD43B", "#FFFFFF", ON, size=46)
         chip_tag(im, 48, 48, (255, 255, 255), A)
     elif kind == 3:                                                 # 왼쪽 정렬 + 형광펜
         im = cover_crop(S, S, top=0.0)
@@ -153,11 +153,11 @@ def draw(kind, path, art, t, seed=0, chip=""):
         im = Image.composite(Image.new("RGB", (S, S), (10, 12, 20)), im, low)
         d = ImageDraw.Draw(im)
         x = 80
-        ft = fit(d, t["top"], "black", 64, S - 260, 40) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 176 if len(t["big"]) <= 7 else 156, S - 2 * x - 20, 84)
-        fs = fit(d, t["sub"], "black", 64, S - 2 * x, 40) if t.get("sub") else None
+        ft = fit(d, t["top"], "black", 52, S - 260, 34) if t.get("top") else None
+        fb = fit(d, t["big"], "black", 148 if len(t["big"]) <= 7 else 132, S - 2 * x - 20, 76)
+        fs = fit(d, t["sub"], "black", 52, S - 2 * x, 34) if t.get("sub") else None
         h = (ft.size + 30 if ft else 0) + fb.size + 28 + (fs.size if fs else 0)
-        y = S - (IC_H + 70 if icons else 110) - h
+        y = S - (IC_H + 56 if icons else 96) - h
         if ft:
             d.rectangle([x, y + 6, x + 12, y + ft.size], fill=A)
             d.text((x + 32, y), safe(t["top"], ft), font=ft, fill=(255, 255, 255), anchor="lt")
@@ -176,9 +176,9 @@ def draw(kind, path, art, t, seed=0, chip=""):
         pad = 46
         d = ImageDraw.Draw(im)
         ft = fit(d, t["top"], "black", 50, S - 300, 34) if t.get("top") else None
-        fb = fit(d, t["big"], "black", 140 if len(t["big"]) <= 7 else 124, S - 2 * pad - 80, 78)
-        fs = fit(d, t["sub"], "black", 50, S - 2 * pad - 80, 32) if t.get("sub") else None
-        bh = 60 + fb.size + 40 + (fs.size + 20 if fs else 0) + IC_H + 20
+        fb = fit(d, t["big"], "black", 122 if len(t["big"]) <= 7 else 108, S - 2 * pad - 80, 70)
+        fs = fit(d, t["sub"], "black", 44, S - 2 * pad - 80, 30) if t.get("sub") else None
+        bh = 54 + fb.size + 36 + (fs.size + 16 if fs else 0) + IC_H + 14
         ph_h = S - 2 * pad - 22 - bh
         photo = cover_crop(S - 2 * pad, ph_h)
         m = Image.new("L", photo.size, 0)
@@ -193,7 +193,7 @@ def draw(kind, path, art, t, seed=0, chip=""):
             ry = box[1] - (ft.size + 30) // 2 - 6
             d.rounded_rectangle([S / 2 - w / 2 - 34, ry, S / 2 + w / 2 + 34, ry + ft.size + 30], radius=12, fill=(17, 19, 24))
             d.text((S / 2, ry + 15), tt, font=ft, fill=(255, 255, 255), anchor="mt")
-        y = box[1] + 60
+        y = box[1] + 54
         big = safe(t["big"], fb)
         bw = d.textlength(big, font=fb)
         d.text((S / 2, y), big, font=fb, fill=(17, 19, 24), anchor="mt")
@@ -203,7 +203,7 @@ def draw(kind, path, art, t, seed=0, chip=""):
         if fs:
             d.text((S / 2, y), safe(t["sub"], fs), font=fs, fill=(80, 86, 96), anchor="mt")
             y += fs.size + 20
-        icon_row(im, y - 8, pad + 40, S - pad - 40, "#12141C", acc, soft, (40, 44, 52), sep=(228, 230, 236), size=50)
+        icon_row(im, y - 8, pad + 40, S - pad - 40, "#12141C", acc, soft, (40, 44, 52), sep=(228, 230, 236), size=44)
         chip_tag(im, pad + 22, pad + 22, (255, 255, 255), A)
     else:
         return None

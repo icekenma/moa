@@ -578,7 +578,7 @@ def test_food_compare_route(env):
     st = rt.blog.art_state(post)                                                                          # v7.01: 글 화면에 '삽화 만드는 중'을 보여 준다(읽기만, 횟수를 세지 않는다)
     assert st["state"] == "must" and "만드는 중" in st["msg"] and "승인·발행" in st["msg"] and not rt.db.get_setting("team_art_try")
     todo = t.art_todo()["art"]
-    assert [x["post"] for x in todo] == [post["id"]] and "수달 캐릭터가 주인공" in todo[0]["prompt"] and "갓 차려 낸 칼국수" in todo[0]["prompt"] and "가게 간판 없음" in todo[0]["prompt"] and "위쪽 45%" in todo[0]["prompt"]
+    assert [x["post"] for x in todo] == [post["id"]] and "수달 캐릭터가 주인공" in todo[0]["prompt"] and "갓 차려 낸 칼국수" in todo[0]["prompt"] and "가게 간판 없음" in todo[0]["prompt"] and "위쪽 45%" in todo[0]["prompt"] and "활짝 올라간 미소" in todo[0]["prompt"] and "반쯤 감은 눈" in todo[0]["prompt"]
     told = []
     rt.blog.notify = lambda msg, *a, **k: told.append(msg)
     for _ in range(t.ART_TRIES_FOOD - 1):

@@ -1224,6 +1224,29 @@ class Team:
             out.append(f"- {f.get('id') or 'F' + str(i)} {claim}" + (f" (값: {val})" if val else "") + (f" - 출처: {src}" if src else "") + miss)
         return "\n".join(out)
 
+    # v7.29(2026-12-11 사용자 화면: 연차 수당 글에 "발행 범위인 맛집 비교에 해당하지 않습니다" 반려): 블로그를 하나로 합친 뒤 검수팀이 기본 글쓰기 글도 보는데,
+    # 예전 팀에게 준 사장 지시("맛집 카테고리에 한정")를 모든 글의 발행 범위로 읽었다. 분야는 앱 설정이 정하므로 검수는 분야를 따지지 않는다.
+    SCOPE_SAY = re.compile(r"(발행|글감|작성)\s*(범위|대상)|카테고리\s*(한정|지시)|맛집\s*(비교|카테고리)?\s*(로|에)?\s*(한정|제한|교체|원고로)|맛집 비교에 해당하지")
+
+    def unscope(self):
+        """분야 탓으로 결재에 올라간 글을 다시 검수에 돌린다(한 번만)."""
+        if self.db.get_setting("team_unscope_v729"):
+            return 0
+        self.db.set_setting("team_unscope_v729", _iso())
+        n = 0
+        for w in self.db.q("SELECT w.* FROM tm_work w JOIN bl_posts p ON p.id=w.post_id WHERE w.stage='rejected' AND p.status='pending'"):
+            hist = json.loads(w["comments"] or "[]")
+            last = hist[-1] if hist else {}
+            if not any(self.SCOPE_SAY.search(str(x.get("say") or "")) for x in last.get("items") or []) and not self.SCOPE_SAY.search(str(last.get("summary") or "")):
+                continue
+            for d in self.db.q("SELECT id, body FROM tm_docs WHERE kind='reject' AND state='open'"):
+                if json.loads(d["body"] or "{}").get("post") == w["post_id"]:
+                    self.db.x("UPDATE tm_docs SET state='returned', decided=?, opinion=? WHERE id=?", (_iso(), "분야를 이유로 한 반려라 다시 검수", d["id"]))
+            self._set(w, stage="review", round=max(1, int(w["round"] or 1) - 1))
+            self.log("B", "note", "분야(맛집 한정)를 이유로 반려했던 원고를 다시 검수함", post=w["post_id"])
+            n += 1
+        return n
+
     def review(self, w):
         p = self.blog.post_row(w["post_id"])
         if p["status"] != "pending":
@@ -1257,6 +1280,7 @@ class Team:
                          "제목 기준: 검색 결과에서 잘리지 않게 짧고, 무엇을 알려 주는지 분명하게.\n"
                          f"사실 기준: 원고의 숫자·날짜·금액은 아래 확인된 사실 안에 있어야 한다.\n확인된 사실:\n{facts or '- 없음'}\n\n"
                          + (extra + "\n\n" if extra else "") + f"원고:\n{self._text(p)}\n\n"
+                         "글의 분야(맛집·생활 정보·경제 등 무엇을 쓰는지)는 앱이 정한다. 사장 지시에 '맛집만' 같은 분야 한정이 있어도 그것은 글감 고르기 기준이니, 분야를 이유로 의견을 내거나 되돌리지 않는다.\n"
                          "의견마다 must 를 정한다. must=true 는 이것만: 확인된 사실에 없거나 다른 숫자·날짜·금액·주소, 사실과 어긋나는 문장, 회사 규정 위반, 위 글 종류 기준 위반(가 본 척·권유 등). "
                          "그 밖의 것(제목 다듬기, 문장 순서, 소제목 표현, 반복 줄이기, 글투 다듬기)은 must=false 이고 원고를 되돌리는 이유가 아니다. "
                          "고지 문장의 위치, 요약 표기, 형광펜·목록 기호는 앱이 정하므로 의견을 내지 않는다. 의견은 must 부터, 모두 합쳐 6개 안쪽.\n"
@@ -1266,6 +1290,7 @@ class Team:
         checks = {k: bool((data.get("checks") or {}).get(k, True)) for k, _ in CHECKS}
         com = [{"where": str(x.get("where") or "")[:120], "say": str(x.get("say") or "")[:300], "must": x.get("must") is not False}
                for x in (data.get("comments") or []) if isinstance(x, dict) and x.get("say")][:6]
+        com = [x for x in com if not self.SCOPE_SAY.search(x["say"])]      # 분야 탓 반려는 버린다(v7.29)
         flags = [f["msg"] for f in chk.get("flags", [])] if p["level"] != "pass" else []
         nvw = (json.loads(p["naver"] or "null") or {}).get("warn") or []
         if nvw:                                    # 출처에서 못 찾은 숫자가 남으면 네이버 발행이 '숫자 확인' 관문에서 멈춘다(v6.83) → 통과시키지 않고 고쳐 쓰게 한다
@@ -1888,6 +1913,7 @@ class Team:
         self.track()
         if c["review"]:
             self.adopt()
+            self.unscope()
         if c["research"] and self._today_works() < self._quota() and time.time() - getattr(self, "_res_at", 0) >= self.RESEARCH_MIN * 60:      # 상시 근무(v6.74): 출근 시각 없이, 하루 몫이 남아 있으면 30분마다
             if self._busy.acquire(blocking=False):  # 사장의 '지금 실행'이 고르는 중이면 이번 순환은 건너뛴다
                 try:

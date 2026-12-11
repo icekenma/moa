@@ -1603,3 +1603,22 @@ def test_sheet_drawn_whole_by_fish(env, tmp_path):
     p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
     assert b._sheet_ai_file(p, nv) is None and any(x["post"] == pid for x in b.sheet_todo()["sheets"])
     assert BS.texts(BS.build(nv, "역삼 한우", None, wide=True))[0] == "역삼역 한우 특수부위"
+
+
+def test_review_ignores_topic_scope(env):
+    """v7.29(사용자 화면: 연차 수당 글이 "발행 범위인 맛집 비교에 해당하지 않습니다"로 반려): 예전 팀 지시('맛집 한정')를 검수가 분야 기준으로 쓰지 않는다.
+    분야 탓 의견은 버리고, 그 탓으로 결재에 올라간 글은 한 번 다시 검수에 돌린다."""
+    rt, _ = env
+    t = ready(rt)
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,status,naver,content,research,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+                  (0, "연차 미사용 수당 계산", "pending", "{}", "{}", json.dumps({"facts": []}), "2026-12-11T04:00:00", "2026-12-11T04:00:00"))
+    hist = [{"round": 3, "pass": False, "summary": "발행 범위가 맛집 비교로 제한되어 있어 반려", "items": [{"say": "연차 수당은 발행 범위인 맛집 비교에 해당하지 않습니다. 맛집 비교 원고로 교체하세요.", "must": True}], "auto": []}]
+    rt.db.x("INSERT INTO tm_work(issue_id,post_id,stage,round,title,comments,created,updated) VALUES(?,?,?,?,?,?,?,?)",
+            (0, pid, "rejected", 3, "연차", json.dumps(hist, ensure_ascii=False), "x", "x"))
+    did = t.doc("reject", "연차", "B", {"post": pid})
+    assert t.unscope() == 1 and t.unscope() == 0
+    assert rt.db.one("SELECT stage FROM tm_work WHERE post_id=?", (pid,))["stage"] == "review"
+    assert rt.db.one("SELECT state FROM tm_docs WHERE id=?", (did,))["state"] == "returned"
+    assert t.SCOPE_SAY.search("주택담보대출 글은 맛집 카테고리 한정 지시에 어긋납니다") and not t.SCOPE_SAY.search("영업시간 범위를 바로잡으세요")
+    src = open(os.path.join(os.path.dirname(__file__), "..", "moa", "team.py"), encoding="utf-8").read()
+    assert "분야를 이유로 의견을 내거나 되돌리지 않는다" in src

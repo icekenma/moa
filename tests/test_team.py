@@ -865,6 +865,7 @@ def test_card_kit_ten_looks(env, tmp_path, monkeypatch):
     from PIL import Image, ImageChops
     from moa import blog_art as BA, blog_cards as BC, blog_flow as BF, blog_kit as K
     monkeypatch.setattr(BC, "CARD_BG_DIR", str(tmp_path / "none"))
+    monkeypatch.setitem(BC.CARD, "style", "kit")              # v7.66 뒤로는 앱 화면 수준 카드(blog_dash)가 먼저다. 이 시험은 그 대비용으로 남긴 예전 세트를 본다
     names = [t["name"] for t in BA.THEMES]
     assert list(K.SETS) == names and set(K.TITLES) == set(names) and len({f.__name__ for f in K.TITLES.values()}) == 10
     need = {"font", "paper", "head", "acc", "soft", "ink", "hot", "line", "sheet", "panel", "cap", "badge", "bfill", "bfg", "bullet", "bcol", "check", "bar", "table"}

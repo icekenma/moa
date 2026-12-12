@@ -700,9 +700,10 @@ def test_naver_highlight_and_font():
     assert html.count("background-color") == 1 and "직접 그은" in html.split("background-color")[1][:60]
 
 
-def test_flow_card_is_drawn_and_placed(tmp_path):
+def test_flow_card_is_drawn_and_placed(tmp_path, monkeypatch):
     """흐름도 카드(v6.14): 3~4칸을 그리고, 글에서는 비어 있는 구역 사이에 한 번 들어간다."""
-    from moa import blog_flow as FL, blog_render as R
+    from moa import blog_cards as BC, blog_flow as FL, blog_render as R
+    monkeypatch.setitem(BC.CARD, "style", "kit")              # 예전 카드 세트의 크기를 본다(앱 화면 수준 카드는 test_dash_cards_app_level 이 본다)
     steps = [{"title": f"단계 {i}", "desc": "확인할 것", "icon": ic} for i, ic in enumerate(FL.ICONS[:4], 1)]
     f = FL.flow(str(tmp_path / "f.png"), "청약 판단 흐름도", "순서대로 검토하기", steps)
     if f:                                                       # 글꼴이 없는 곳에서는 그리지 않는다
@@ -1653,3 +1654,45 @@ def test_timetable_fills_current_basis_and_detail_settings(env):
     assert got is None and "내일 08:00" in why                                # 직접 누른 글도 기다린다(hand_now 꺼짐), 칸은 닫힘
     sc.save({"hand_now": True})
     assert sc.pick(rows, at(10, 10))[0][0]["id"] == pid
+
+
+def test_dash_cards_app_level(tmp_path, monkeypatch):
+    """글 속 카드를 앱 화면 수준으로(v7.66, 사용자: 앱 통계 화면의 짙은 그래프 카드를 보여 주며 "최소한 앱에서 그래프 수준으로 확 퀄리티 올려줘"):
+    숫자 카드는 짙은 둥근 카드(큰 숫자), 목록·표 카드는 흰 카드. 글 번호마다 색 여섯 벌이 돌아가고, 못 그리면 예전 카드 세트로 그린다.
+    값은 바꾸지 않는다(끝이 숫자인 줄만 값으로 올린다)."""
+    from PIL import Image
+    from moa import blog_cards as BC, blog_dash as DS, blog_flow as BF
+    monkeypatch.setitem(BC.CARD, "style", "dash")
+    assert all(os.path.isfile(os.path.join(DS.FDIR, f)) for f in DS.FONT.values()) and os.path.isfile(os.path.join(DS.FDIR, "Pretendard-LICENSE.txt"))
+    assert DS.stat("놓친 투자 기회 22.5%") == ("놓친 투자 기회", "22.5%") and DS.stat("8월엔 40%") == ("8월엔", "40%")
+    assert DS.stat("가는 날 영업 여부") == ("가는 날 영업 여부", "") and DS.stat("2027년부터 적용")[1] == ""
+    rgb = lambda c: tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))      # noqa: E731
+    near = lambda a, b: all(abs(x - y) <= 6 for x, y in zip(a, b))    # noqa: E731
+    seen = set()
+    for seed in range(len(DS.PALS)):
+        BC.use_theme(seed)
+        bg = rgb(DS.PALS[seed][1])
+        pre = str(tmp_path / f"d{seed}")
+        dark = [BC.hbars(pre + "h.png", "투자 기회를 놓친 자산", [["국내주식", 73.1], ["주택·부동산", 7.3], ["해외주식", 6.7]], "%", "가나 조사 · 2026년 8월"),
+                BC.hbars(pre + "h2.png", "긴 이름 항목", [["보증금이 적은 월세로 시작", 36.1], ["구매를 미루고 전세 선택", 34.4]], "%", ""),
+                BC.bars(pre + "b.png", "달마다", ["9월", "10월", "11월"], [3, 0, 5], "회"),
+                BC.oneline(pre + "1.png", "신청은 12월 31일까지 복지로에서 합니다"),
+                BC.onepage(pre + "o.png", "한 장 정리", [{"name": f"항목 {i}", "big": f"{i}0만 원", "lines": ["첫 줄", "둘째 줄"]} for i in range(1, 4)], {"label": "합계", "value": "60만 원"})]
+        light = [BC.key3(pre + "k.png", "핵심", [{"title": "대상", "points": ["청년 22.5%"]}, {"title": "금액", "points": ["월 20만 원", "글로만 적은 줄"]}, {"title": "기한", "points": []}]),
+                 BC.checklist(pre + "c.png", "준비물", ["신분증", "통장 사본"]),
+                 BC.table(pre + "t.png", "한눈에 보기", [["대상", "만 19~34세"], ["금액", "월 20만 원"]]),
+                 BC.compare(pre + "m.png", "한눈에 비교", ["구분", "가", "나", "다"], [["값", "1", "2", "확인 필요"], ["기한", "1월", "2월", "3월"]]),
+                 BC.calc(pre + "x.png", "경우별 계산", [{"case": "연봉 3천만 원", "formula": "3,000만 × 15%", "result": "450만 원"}, {"case": "연봉 5천만 원", "result": "750만 원"}]),
+                 BF.flow(pre + "f.png", "신청 순서", "5분", [{"title": f"단계 {i}", "desc": "확인", "icon": ic} for i, ic in enumerate(BF.ICONS[:3], 1)])]
+        assert all(f and os.path.isfile(f) for f in dark + light), seed
+        for f in dark:
+            im = Image.open(f).convert("RGB")
+            assert im.size[0] == 1200 and near(im.getpixel((600, 30)), bg) and im.getpixel((2, 2)) == (255, 255, 255)      # 짙은 카드, 둥근 모서리 밖은 흰색
+        for f in light:
+            im = Image.open(f).convert("RGB")
+            assert im.size[0] == 1200 and im.getpixel((600, 30)) == (255, 255, 255)
+        seen.add(Image.open(dark[0]).convert("RGB").getpixel((600, 30)))
+    assert len(seen) == len(DS.PALS)                                   # 글마다 색이 다르다
+    monkeypatch.setattr(DS, "FDIR", str(tmp_path / "nofont"))          # 글꼴이 없으면 예전 카드 세트로
+    f = BC.oneline(str(tmp_path / "old.png"), "신청은 12월 31일까지")
+    assert f is None or Image.open(f).size[0] == 1200

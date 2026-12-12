@@ -49,8 +49,24 @@ def card_bg(name):
     return f if f and os.path.isfile(f) else None
 
 
+def _dash(name, *a, **k):
+    """앱 화면 수준 카드(blog_dash, v7.66)로 먼저 그린다. 못 그리면(글꼴 없음·오류) None → 부르는 쪽이 예전 카드 세트로 그린다."""
+    if CARD.get("style", "dash") != "dash":
+        return None
+    try:
+        from . import blog_dash as DS
+        return getattr(DS, name)(*a, **k)
+    except Exception:
+        return None
+
+
 def use_theme(seed):
     """이 글의 카드 세트를 정한다(대표 그림과 같은 테마). 카드 생김새는 blog_kit.SETS."""
+    try:
+        from . import blog_dash as DS
+        DS.SEED["n"] = int(seed or 0)
+    except Exception:
+        pass
     try:
         from . import blog_art as A
         CARD.update(A.card_colors(seed))
@@ -182,6 +198,9 @@ def _rich(p, x, y, rh, lines, f, fb, lh, fill, hot):
 
 def checklist(path, title, items):
     """체크리스트 카드(v7.64 다시 디자인: 글자를 키우고, 줄마다 옅은 알약 바탕 + 큰 체크. 선으로 가르는 세트는 줄만)."""
+    done = _dash("checklist", path, title, items)
+    if done:
+        return done
     p, K = _pen()
     items = [x for x in (items or []) if _plain(x)][:7]
     if not p or not items:
@@ -210,6 +229,9 @@ def checklist(path, title, items):
 
 def table(path, title, rows):
     """한눈에 보기 카드: 항목 · 내용 표(원본 글의 핵심 표에서)."""
+    done = _dash("table", path, title, rows)
+    if done:
+        return done
     p, K = _pen()
     rows = [(str(r[0]), str(r[1])) for r in (rows or []) if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0] and r[1]][:7]
     if not p or len(rows) < 2:
@@ -243,6 +265,9 @@ def _stat(text):
 def key3(path, title, items):
     """핵심 3가지 카드(v7.64 다시 디자인): 칸마다 짙은 머리(번호·제목) + 줄마다 '항목 … 값'. 끝이 숫자인 줄은 값을 오른쪽에 크게 강조한다.
     items = [{"title":..,"points":[..]}]"""
+    done = _dash("key3", path, title, items)
+    if done:
+        return done
     p, K = _pen()
     items = [x for x in (items or []) if isinstance(x, dict) and x.get("title")][:3]
     if not p or len(items) < 2:
@@ -304,6 +329,9 @@ def key3(path, title, items):
 def onepage(path, title, items, total=None):
     """한 장 정리 카드(v6.41): 글 전체를 한 장으로. items = [{"name","big","lines":[..2줄]}] 3~6개, total = {"label","value","note"} 또는 None.
     두 칸 격자에 번호·이름·큰 숫자·짧은 줄 두 개, 맨 아래에 합계 띠."""
+    done = _dash("onepage", path, title, items, total)
+    if done:
+        return done
     p, K = _pen()
     items = [x for x in (items or []) if isinstance(x, dict) and x.get("name") and x.get("big")][:6]
     if not p or len(items) < 3:
@@ -346,6 +374,9 @@ def onepage(path, title, items, total=None):
 
 def bars(path, title, labels, values, unit=""):
     """내 기록 그래프 카드(v6.37): 달마다 막대. 값은 가계부를 달마다 합친 것이고, 막대 위에 값을 적는다."""
+    done = _dash("bars", path, title, labels, values, unit)
+    if done:
+        return done
     p, K = _pen()
     pairs = [(str(a), max(0, float(b or 0))) for a, b in zip(labels or [], values or [])][:12]
     if not p or len(pairs) < 2 or not any(v for _, v in pairs):
@@ -397,6 +428,9 @@ def _num(v):
 def hbars(path, title, rows, unit="%", source=""):
     """조사 숫자 그래프 카드(v7.57 '요즘 이야기', v7.64 다시 디자인: 사용자 "글 안 첨부 그림이 너무 기본 디자인이야, 세련되게").
     위쪽 짙은 띠에 가장 큰 값을 크게(숫자가 주인공), 아래에 항목마다 옅은 길 위의 막대와 오른쪽에 줄 맞춘 값. 값은 글의 근거 자료에 있는 숫자다."""
+    done = _dash("hbars", path, title, rows, unit, source)
+    if done:
+        return done
     p, K = _pen()
     pairs = []
     for r in rows or []:
@@ -465,6 +499,9 @@ def hbars(path, title, rows, unit="%", source=""):
 
 def oneline(path, text):
     """핵심 한 줄 정리 카드(v7.64 다시 디자인): 짙은 판 위에 큰 따옴표와 큰 글. 숫자가 든 낱말은 강조색으로 — 글 안의 다른 흰 카드들 사이에서 맺음말로 눈에 띄게."""
+    done = _dash("oneline", path, text)
+    if done:
+        return done
     p, K = _pen()
     text = _plain(text)
     if not p or len(text) < 6:
@@ -500,6 +537,9 @@ def oneline(path, text):
 
 def compare(path, title, head, rows):
     """비교 표 카드(3~4칸): head = ["구분","A","B"(,"C")], rows = [[..,..,..]]"""
+    done = _dash("compare", path, title, head, rows)
+    if done:
+        return done
     p, K = _pen()
     head = [str(x) for x in (head or [])][:4]
     k = len(head)
@@ -870,6 +910,9 @@ def mascot_stamp(path, cat=None, team=False):
 def calc(path, title, rows):
     """계산 카드(v7.07, 2026-12-10 사용자: "가독성이 너무 떨어진다, 같은 내용이라도 한눈에 들어오게"): 글 속 '- 경우: 식 = 결과' 줄들을 한 장으로.
     줄마다 왼쪽에 경우(굵게)와 식(작게), 오른쪽에 결과(크게, 강조색). rows = [{"case","formula","result","note"}] 2~6개."""
+    done = _dash("calc", path, title, rows)
+    if done:
+        return done
     p, K = _pen()
     rows = [r for r in (rows or []) if isinstance(r, dict) and r.get("case") and r.get("result")][:6]
     if not p or len(rows) < 2:

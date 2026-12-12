@@ -9,6 +9,10 @@ ICONS = ("building", "calc", "chart", "check", "doc", "calendar", "money", "pers
 def flow(path, title, sub, steps):
     """steps = [{"title": 칸 제목, "desc": 설명, "icon": ICONS 가운데 하나}] 3~4개. 못 그리면 None."""
     from . import blog_icons as BI, blog_kit as K
+    from .blog_cards import _dash
+    done = _dash("flow", path, title, sub, steps)             # 앱 화면 수준 카드(v7.66)로 먼저. 못 그리면 아래 예전 세트로
+    if done:
+        return done
     p = K.Pen()
     steps = [x for x in (steps or []) if isinstance(x, dict) and x.get("title")][:4]
     if not p.ok or len(steps) < 3:

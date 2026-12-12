@@ -1599,11 +1599,11 @@ def test_sheet_drawn_whole_by_fish(env, tmp_path):
     p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
     assert b._sheet_ai_file(p, nv) is None and any(x["post"] == pid for x in b.sheet_todo()["sheets"])
     assert BS.texts(BS.build(nv, "역삼 한우", None, wide=True))[0] == "역삼역 한우 특수부위"
-    # v7.36: 네이버 발행은 승인 뒤 SHEET_WAIT_MIN 안에는 fish 한장요약을 기다린다(그림이 오거나 두 번 실패하면 바로)
+    # v7.70: 네이버 발행은 fish 한장요약이 들어올 때까지 기다린다 — 시간이 지나도, 직접 눌러도(그림이 오거나 두 번 실패하면 바로)
     nv2 = dict(nv, want=time.strftime("%Y-%m-%dT%H:%M:%S"))
     p = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))
     assert b._sheet_waiting(p, nv2)
-    assert not b._sheet_waiting(p, dict(nv2, want="2020-01-01T00:00:00"))
+    assert b._sheet_waiting(p, dict(nv2, want="2020-01-01T00:00:00")) and b._sheet_waiting(p, dict(nv2, now=True))
     b.sheet_ai_set(pid, fail="x"); b.sheet_ai_set(pid, fail="y")
     assert not b._sheet_waiting(p, nv2)
 

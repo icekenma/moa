@@ -442,7 +442,8 @@ def test_queue_actions_now_hold_drop(env):
         b.naver_now(pid)                                    # 숫자 확인 관문은 그대로
     assert "msg" in b.naver_now(pid, ack=True)
     nv = json.loads(b.post_row(pid)["naver"])
-    assert nv.get("want") and nv.get("now") and b._sheet_waiting(b.post_row(pid), nv) is False
+    assert nv.get("want") and nv.get("now")
+    assert b._sheet_waiting(b.post_row(pid), nv) is bool(b.fish_need(b.post_row(pid)))   # v7.70: 즉시 발행도 fish.audio 그림을 건너뛰지 않는다
     b.naver_cancel(pid)                                     # 보류
     assert not json.loads(b.post_row(pid)["naver"]).get("want")
     assert "버렸" in b.naver_drop(pid)["msg"]

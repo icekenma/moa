@@ -325,9 +325,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
   // 즉시 발행 = 글 화면 '네이버에 발행'과 같은 길(시간표·한장요약 기다리기 건너뜀, 하루 상한·간격·숫자 확인은 그대로) · 보류 = 자동으로 올라가는 줄에서 빼기 · 버리기 = 네이버에 안 올림
   function queueCard(p) {
     const nv = p.naver || {}, P_ = p.nvplan || {}, run = nv.ego === "running";
-    const tone = run ? "run" : P_.at ? "go" : P_.kind === "fail" ? "bad" : "wait";
+    const tone = run ? "run" : P_.at ? "go" : P_.kind === "fail" ? "bad" : "wait", fish = P_.kind === "fish";
+    // v7.70: fish.audio 그림이 다 들어오기 전에는 즉시 발행도 올리지 않는다 — 누르면 맨 앞 차례만 잡아 두고, 그림이 오면 바로 올라간다
     const go = run ? `<button type="button" class="bl-btn main" disabled><span class="bl-dot"></span>올리는 중</button>`
-      : `<button type="button" class="bl-btn main" data-qnow="${p.id}">${P_.kind === "fail" ? "다시 발행" : P_.kind === "need" && nv.warn ? "숫자 확인하고 발행" : "즉시 발행"}</button>`;
+      : fish && nv.now && nv.want ? `<button type="button" class="bl-btn main" disabled>그림 오면 바로 올라가요</button>`
+      : `<button type="button" class="bl-btn main" data-qnow="${p.id}">${fish ? "그림 오면 바로 발행" : P_.kind === "fail" ? "다시 발행" : P_.kind === "need" && nv.warn ? "숫자 확인하고 발행" : "즉시 발행"}</button>`;
     return `<div class="bl-qi q-${tone}">${postCard(p)}
       <div class="bl-qact" role="group" aria-label="이 글 관리">${go}
         ${!run && nv.want ? `<button type="button" class="bl-btn" data-qhold="${p.id}">보류</button>` : ""}
@@ -1563,7 +1565,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     if ((b = t("[data-qnow]")) && !b.disabled) {
       const id = Number(b.dataset.qnow), p = ((B.v && B.v.posts && [...B.v.posts.queue, ...B.v.posts.done]) || []).find((x) => x.id === id) || {};
       const nv = p.naver || {}, P_ = p.nvplan || {};
-      const ask = nv.warn ? `${P_.why || "근거 자료에서 찾지 못한 숫자가 있어요"}\n이 숫자가 맞는지 확인했다면 지금 발행할까요? 발행하면 바로 공개돼요.` : `「${p.title || "이 글"}」\n지금 네이버에 발행할까요? 발행하면 바로 공개돼요.`;
+      const ask = P_.kind === "fish" ? `「${p.title || "이 글"}」\n${P_.why}\n그림이 들어오는 대로 맨 앞 차례로 바로 네이버에 발행할까요? 발행하면 바로 공개돼요.`
+        : nv.warn ? `${P_.why || "근거 자료에서 찾지 못한 숫자가 있어요"}\n이 숫자가 맞는지 확인했다면 지금 발행할까요? 발행하면 바로 공개돼요.` : `「${p.title || "이 글"}」\n지금 네이버에 발행할까요? 발행하면 바로 공개돼요.`;
       if (!confirm(ask)) return;
       b.disabled = true; b.textContent = "올리는 중…";
       const r = await act(() => api("POST", `/api/blog/post/${id}/naver_now`, { ack: !!nv.warn })).catch(() => null);

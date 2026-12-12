@@ -380,6 +380,19 @@ def _cmp_note(n):
         secs[0]["lines"] = [PR.CMP_NOTE] + lines
 
 
+def _kw_cut(kw, n=16):
+    """카드 제목에 쓸 검색어. 길면 낱말 단위로 줄인다(v7.67: 14자에서 뚝 자르니 '… 할인 2027'이 '… 할인 202'가 됐다)."""
+    kw = " ".join(str(kw or "").split())
+    if len(kw) <= n:
+        return kw
+    out = ""
+    for w in kw.split(" "):
+        if len((out + " " + w).strip()) > n:
+            break
+        out = (out + " " + w).strip()
+    return out or kw[:n]
+
+
 class Blog:
     def __init__(self, rt, data_dir=None, http=None):
         self.rt = rt
@@ -1943,7 +1956,7 @@ class Blog:
         op = nv.get("onepage") or {}
         extra = {"onepage": safe("한 장 정리", lambda: BC.onepage(pre + "-onepage.png", op.get("title") or (p["keyword"] or "")[:14] + " 한 장 정리", op.get("items"), op.get("total"))) if op else None,
                  "links": self.related(pid), "mascot": (BC.mascot_team(mcat, "gif") if team else BC.mascot_gif(mcat)) if mascot else None,
-                 "key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", (p["keyword"] or "핵심")[:14] + " 핵심", nv.get("key3") or [])),
+                 "key3": safe("핵심 3가지", lambda: BC.key3(pre + "-key3.png", _kw_cut(p["keyword"] or "핵심") + " 핵심", nv.get("key3") or [])),
                  "compare": safe("비교 표", lambda: BC.compare(pre + "-compare.png", "한눈에 비교", (nv.get("compare") or {}).get("head"), (nv.get("compare") or {}).get("rows"))),
                  "flow": safe("흐름도", lambda: BF.flow(pre + "-flow.png", (nv.get("flow") or {}).get("title"), (nv.get("flow") or {}).get("sub"), (nv.get("flow") or {}).get("steps"))) if nv.get("flow") else None,
                  "one": safe("한 줄 정리", lambda: BC.oneline(pre + "-one.png", nv.get("one_line") or "")),

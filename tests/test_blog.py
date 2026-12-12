@@ -1696,3 +1696,12 @@ def test_dash_cards_app_level(tmp_path, monkeypatch):
     monkeypatch.setattr(DS, "FDIR", str(tmp_path / "nofont"))          # 글꼴이 없으면 예전 카드 세트로
     f = BC.oneline(str(tmp_path / "old.png"), "신청은 12월 31일까지")
     assert f is None or Image.open(f).size[0] == 1200
+
+
+def test_card_title_keyword_cut_by_word():
+    """카드 제목의 검색어는 낱말 단위로 줄인다(v7.67): '자동차세 연납 할인 2027'이 '… 202'로 잘리지 않는다."""
+    from moa.blog import _kw_cut
+    assert _kw_cut("자동차세 연납 할인 2027") == "자동차세 연납 할인 2027"
+    assert _kw_cut("청년 월세 지원 신청 방법 2027 총정리") == "청년 월세 지원 신청 방법"
+    assert _kw_cut("가나다라마바사아자차카타파하가나다라") == "가나다라마바사아자차카타파하가나"
+    assert _kw_cut("") == ""

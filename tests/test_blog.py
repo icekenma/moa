@@ -428,6 +428,39 @@ def test_naver_publish_only_after_approval_with_caps_and_subcategory(env):
     assert "상한" in b.naver_want(extra)["msg"]
 
 
+def test_queue_actions_now_hold_drop(env):
+    """발행 예정 탭 관리 단추(v7.69): 즉시 발행은 숫자 확인을 지키고 맨 앞 차례(now)로, 보류는 줄에서 빼고, 버리기는 네이버에 안 올린다."""
+    rt, _ = env
+    b = rt.blog
+    rt.db.set_setting("blog_naver", {"blog": "me", "cats": {}})
+    b.save_cfg({"ego": False})
+    nvj = {"title": "고유가 피해지원금, 15일부터 이렇게 신청하세요", "intro": ["소득 하위 70% 가구라면 1인당 15만 원"],
+           "sections": [{"heading": "신청 순서", "lines": ["카드사 앱에서 신청", "근거 없는 숫자 98,765원"]}], "faq": [{"q": "언제부터?", "a": "15일부터"}], "tags": ["신청"]}
+    pid = flow(rt, naver=nvj)[0]
+    b.approve(pid)
+    with pytest.raises(ValueError):
+        b.naver_now(pid)                                    # 숫자 확인 관문은 그대로
+    assert "msg" in b.naver_now(pid, ack=True)
+    nv = json.loads(b.post_row(pid)["naver"])
+    assert nv.get("want") and nv.get("now") and b._sheet_waiting(b.post_row(pid), nv) is False
+    b.naver_cancel(pid)                                     # 보류
+    assert not json.loads(b.post_row(pid)["naver"]).get("want")
+    assert "버렸" in b.naver_drop(pid)["msg"]
+    row, nv = b.post_row(pid), json.loads(b.post_row(pid)["naver"])
+    assert row["status"] == "rejected" and nv.get("drop") and not nv.get("want") and b.naver_stuck() == [] and b.naver_due() is None
+    # 네이버만 남은 글(발행됨 상태)은 상태는 두고 네이버 줄에서만 뺀다
+    b.db.x("UPDATE bl_posts SET status='published', approved=? WHERE id=?", (B._iso(), pid))
+    b.naver_want(pid, ack=True)
+    assert not json.loads(b.post_row(pid)["naver"]).get("drop")    # 다시 올리면 버림 표시가 지워진다
+    b.naver_drop(pid)
+    assert b.post_row(pid)["status"] == "published" and b.naver_stuck() == []
+    assert all(not p.get("nvplan") for k in ("queue", "done") for p in b.view()["posts"][k] if p["id"] == pid)
+    nv = json.loads(b.post_row(pid)["naver"]); nv["posted"] = B._iso()
+    b.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), pid))
+    with pytest.raises(ValueError):
+        b.naver_drop(pid)                                   # 이미 올라간 글은 버릴 수 없다
+
+
 def test_number_check_accepts_source_pages_and_simple_sums(env):
     """숫자 검사(v5.90): 열어 본 출처 페이지에 있거나 근거 숫자 둘을 더하고 뺀 값은 통과. 그래도 남으면 사람이 확인해야 네이버에 올라간다."""
     rt, _ = env

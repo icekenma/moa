@@ -1635,11 +1635,51 @@ class Blog:
             return {"msg": "발행 직전까지만 해 보는 중이에요(1~2분). 끝나면 '채운 화면 보기'로 확인해요"}
         nv["want"] = _iso()
         nv.pop("hold", None)
+        nv.pop("drop", None)                      # 발행 예정에서 버렸던 글을 글 화면에서 다시 올리면 버림 표시를 지운다(v7.69)
         if now:                                   # 글 화면에서 사람이 '네이버에 발행'을 직접 누른 글은 발행 시간표를 기다리지 않는다(v7.59. 간격·하루 상한은 그대로)
             nv["now"] = True
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
         why = self.naver_due()
         return {"msg": "네이버에 올리는 중이에요(1~2분). 끝나면 알림이 와요" if why is True else f"승인했어요. {why}"}
+
+    def naver_now(self, pid, ack=False):
+        """발행 예정 탭의 '즉시 발행'(v7.69, 사용자: "발행 예정 탭의 글감마다 즉시발행·버리기 등 관리 버튼").
+        글 화면의 '네이버에 발행'과 같은 길(naver_want now=True) — 발행 시간표·한장요약 기다리기를 건너뛰고 줄 맨 앞에 선다.
+        네이버 하루 상한·간격·숫자 확인·내 사진 확인은 그대로 지킨다."""
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if (nv.get("ego") or {}).get("state") == "running":
+            raise ValueError("지금 네이버에 올리는 중이에요(1~3분)")
+        if p["status"] not in ("approved", "published"):
+            raise ValueError("발행 예정 글만 바로 올릴 수 있어요")
+        r = self.naver_want(pid, ack=ack, now=True)
+        msg = r.get("msg", "")
+        if msg.startswith("승인했어요. "):
+            msg = "맨 앞 차례로 넣었어요. " + msg[len("승인했어요. "):]
+        return {"msg": msg}
+
+    def naver_drop(self, pid):
+        """발행 예정 탭의 '버리기'(v7.69): 이 글을 네이버에 올리지 않는다.
+        아직 아무 데도 안 나간 글은 반려(닫힘)로, 네이버만 남은 글은 네이버 줄에서 빼고 '버림' 표시(naver_stuck·발행 예정에서 빠짐).
+        글·기록은 지우지 않는다(닫힘·발행됨에서 다시 볼 수 있고, 글 화면에서 다시 올릴 수 있다)."""
+        p = self.post_row(pid)
+        nv = json.loads(p["naver"] or "null") or {}
+        if nv.get("posted"):
+            raise ValueError("이미 네이버에 올린 글이에요")
+        if (nv.get("ego") or {}).get("state") == "running":
+            raise ValueError("지금 네이버에 올리는 중이라 버릴 수 없어요(1~3분 뒤 다시)")
+        if p["status"] == "publishing":
+            raise ValueError("지금 발행 중인 글이에요. 잠시 뒤 다시 눌러 주세요")
+        nv.pop("want", None)
+        nv.pop("now", None)
+        nv["drop"] = _iso()
+        if p["status"] in ("pending", "approved", "failed"):
+            self.db.x("UPDATE bl_posts SET status='rejected', error=?, naver=?, updated=? WHERE id=?",
+                      ("사람이 버림(발행 예정에서)", json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        else:
+            self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
+        self.db.log("system", "info", f"발행 예정에서 버림 #{p['id']}: {p['title']}", _iso())
+        return {"msg": "버렸어요. 네이버에 올리지 않아요"}
 
     def naver_cancel(self, pid):
         p = self.post_row(pid)
@@ -1819,6 +1859,8 @@ class Blog:
     def _sheet_waiting(self, p, nv):
         """네이버에 올리기 전에 fish.audio 한장요약을 기다리는 중인가(그릴 내용이 있고, 아직 그림·포기가 없고, 승인 뒤 SHEET_WAIT_MIN 안)."""
         try:
+            if nv.get("now"):                     # 사람이 '네이버에 발행'·'즉시 발행'을 직접 누른 글은 한장요약을 기다리지 않는다(v7.69, 앱이 그린 한장요약으로)
+                return False
             if (_now() - datetime.fromisoformat(str(nv.get("want")))).total_seconds() >= self.SHEET_WAIT_MIN * 60:
                 return False
             return self._sheet_open(p, nv)
@@ -2959,7 +3001,7 @@ class Blog:
         out, since = [], _iso(_now() - timedelta(days=days))
         for p in self.db.q("SELECT * FROM bl_posts WHERE status IN ('approved','published') AND approved >= ? ORDER BY approved DESC", (since,)):
             nv = json.loads(p["naver"] or "null") or {}
-            if not nv or nv.get("posted") or nv.get("want"):
+            if not nv or nv.get("posted") or nv.get("want") or nv.get("drop"):
                 continue
             ego, need = nv.get("ego") or {}, self.naver_need(p)
             if ego.get("state") == "running":
@@ -3393,7 +3435,7 @@ class Blog:
         return {"id": p["id"], "title": p["title"], "keyword": p["keyword"], "angle": p["angle"], "score": p["score"], "status": p["status"], "origin": dict(p).get("origin") or "solo",
                 "level": p["level"], "flags": chk.get("flags", [])[:3], "nflags": len(chk.get("flags", [])), "bottom": c.get("bottom_line", [])[:3],
                 "created": p["created"], "approved": p["approved"], "published": p["published"], "url": p["url"], "target": p["target"],
-                "error": p["error"], "grade": self._grades.get(int(p["id"])), "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn"))}), "chan": json.loads(p["chan"] or "{}")}
+                "error": p["error"], "grade": self._grades.get(int(p["id"])), "naver": (None if not nv else {"posted": nv.get("posted"), "ego": (nv.get("ego") or {}).get("state"), "want": nv.get("want"), "warn": bool(nv.get("warn")), "now": bool(nv.get("now")), "drop": nv.get("drop")}), "chan": json.loads(p["chan"] or "{}")}
 
     def _lab_brief(self):
         try:
@@ -3458,7 +3500,7 @@ class Blog:
         for k in ("queue", "done"):
             for p in posts[k]:
                 nv = p.get("naver") or {}
-                if not p.get("naver") or nv.get("posted"):
+                if not p.get("naver") or nv.get("posted") or nv.get("drop"):
                     continue
                 e, st = p.get("eta") or {}, smap.get(p["id"])
                 if e.get("naver"):

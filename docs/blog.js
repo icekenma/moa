@@ -316,9 +316,22 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       <div class="bl-find"><input class="bl-in" id="blFind" type="search" placeholder="제목으로 찾기" value="${esc(B.pq || "")}" aria-label="제목으로 찾기">
         ${B.tab === "done" ? `<div class="bl-st-per" role="group" aria-label="네이버 상태">${[["all", "전체"], ["wait", "네이버 안 올림"], ["done", "네이버 완료"]].map(([k, l]) => `<button type="button" data-pnv="${k}" aria-pressed="${nf === k}">${l} ${cnt[k]}</button>`).join("")}</div>` : ""}</div>
       ${B.tab === "done" && total ? `<p class="bl-sub">보이는 글 ${list.length}편 · 네이버 조회 모두 ${total.toLocaleString("ko-KR")}회</p>` : ""}
-      ${list.length ? list.map(B.tab === "review" ? prepCard : postCard).join("") : (B.tab === "pending" || B.tab === "review") && (v.fishq || []).length ? "" : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", review: "검수 중인 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
+      ${list.length ? list.map(B.tab === "review" ? prepCard : B.tab === "queue" ? queueCard : postCard).join("") : (B.tab === "pending" || B.tab === "review") && (v.fishq || []).length ? "" : `<section class="bl-empty"><p>${q ? "찾는 글이 없어요" : { pending: "승인할 글이 없어요", review: "검수 중인 글이 없어요", queue: "발행 기다리는 글이 없어요", done: "아직 발행한 글이 없어요", closed: "닫힌 글이 없어요" }[B.tab]}</p></section>`}
       ${(B.tab === "pending" || B.tab === "review") && (v.fishq || []).length ? fishNote(v.fishq) : ""}
       <a class="bl-link" href="#blog/issues">모은 이슈 전체 보기</a>`;
+  }
+
+  // v7.69: 발행 예정 글마다 관리 단추(사용자: "발행 예정 탭의 경우 글감마다 즉시발행, 버리기 버튼 등 관리할 수 있는 버튼")
+  // 즉시 발행 = 글 화면 '네이버에 발행'과 같은 길(시간표·한장요약 기다리기 건너뜀, 하루 상한·간격·숫자 확인은 그대로) · 보류 = 자동으로 올라가는 줄에서 빼기 · 버리기 = 네이버에 안 올림
+  function queueCard(p) {
+    const nv = p.naver || {}, P_ = p.nvplan || {}, run = nv.ego === "running";
+    const tone = run ? "run" : P_.at ? "go" : P_.kind === "fail" ? "bad" : "wait";
+    const go = run ? `<button type="button" class="bl-btn main" disabled><span class="bl-dot"></span>올리는 중</button>`
+      : `<button type="button" class="bl-btn main" data-qnow="${p.id}">${P_.kind === "fail" ? "다시 발행" : P_.kind === "need" && nv.warn ? "숫자 확인하고 발행" : "즉시 발행"}</button>`;
+    return `<div class="bl-qi q-${tone}">${postCard(p)}
+      <div class="bl-qact" role="group" aria-label="이 글 관리">${go}
+        ${!run && nv.want ? `<button type="button" class="bl-btn" data-qhold="${p.id}">보류</button>` : ""}
+        ${run ? "" : `<button type="button" class="bl-btn ghost" data-qdrop="${p.id}">버리기</button>`}</div></div>`;
   }
 
   // v7.68: 그림을 기다리는 글은 목록 대신 한 줄로만(펼치면 제목). 그림이 다 들어오면 저절로 목록에 나타난다
@@ -1547,6 +1560,28 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (!confirm(w ? `근거 자료에서 찾지 못한 숫자가 있어요: ${w}\n이 숫자가 맞는지 확인했다면 발행할까요? 발행하면 바로 공개돼요.` : "이 글을 네이버 블로그에 발행할까요? 발행하면 바로 공개돼요.")) return;
       b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_publish`, { ack: !!w })); toast(r.msg); return; }
     if ((b = t("[data-ndry]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_dry`)); toast(r.msg); return; }
+    if ((b = t("[data-qnow]")) && !b.disabled) {
+      const id = Number(b.dataset.qnow), p = ((B.v && B.v.posts && [...B.v.posts.queue, ...B.v.posts.done]) || []).find((x) => x.id === id) || {};
+      const nv = p.naver || {}, P_ = p.nvplan || {};
+      const ask = nv.warn ? `${P_.why || "근거 자료에서 찾지 못한 숫자가 있어요"}\n이 숫자가 맞는지 확인했다면 지금 발행할까요? 발행하면 바로 공개돼요.` : `「${p.title || "이 글"}」\n지금 네이버에 발행할까요? 발행하면 바로 공개돼요.`;
+      if (!confirm(ask)) return;
+      b.disabled = true; b.textContent = "올리는 중…";
+      const r = await act(() => api("POST", `/api/blog/post/${id}/naver_now`, { ack: !!nv.warn })).catch(() => null);
+      if (r) toast(r.msg);
+      if (!r) { b.disabled = false; b.textContent = "즉시 발행"; }
+      return;
+    }
+    if ((b = t("[data-qhold]"))) {
+      if (!confirm("이 글을 보류할까요? 자동으로 네이버에 올라가지 않고, 여기서 '즉시 발행'을 누를 때까지 기다려요.")) return;
+      await act(() => api("POST", `/api/blog/post/${b.dataset.qhold}/naver_cancel`), "보류했어요. '즉시 발행'으로 언제든 올릴 수 있어요").catch(() => {});
+      return;
+    }
+    if ((b = t("[data-qdrop]"))) {
+      if (!confirm("이 글을 버릴까요? 네이버에 올리지 않고 발행 예정에서 빠져요.")) return;
+      const r = await act(() => api("POST", `/api/blog/post/${b.dataset.qdrop}/naver_drop`)).catch(() => null);
+      if (r) toast(r.msg);
+      return;
+    }
     if ((b = t("[data-ncancel]"))) { await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_cancel`), "대기를 취소했어요"); return; }
     if ((b = t("[data-negov]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_ego`)); toast(r.msg); return; }
     if ((b = t("[data-nshot]"))) {

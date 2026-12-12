@@ -852,3 +852,18 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-fishq li{display:flex;flex-direction:column;gap:1px;font-size:13px}
 .bl-fishq li a{color:var(--ink);font-weight:600;text-decoration:none}
 .bl-fishq li small{font-size:11.5px;color:var(--ink2)}
+
+/* v7.69: 발행 예정 글마다 관리 단추(즉시 발행 · 보류 · 버리기) — 카드와 한 몸으로 붙인 아래 띠 */
+.bl-qi{position:relative;display:flex;flex-direction:column;margin-bottom:10px;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 1px 0 rgba(11,43,48,.04)}
+.bl-qi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--bl-lime);z-index:1}
+.bl-qi.q-wait::before{background:#E0A93B}
+.bl-qi.q-bad::before{background:var(--bl-bad)}
+.bl-qi.q-run::before{background:var(--bl-teal)}
+.bl-qi>.bl-post{border:0;border-radius:0;box-shadow:none;margin:0}
+.bl-qi>.bl-post::before{display:none}
+.bl-qact{display:flex;align-items:center;gap:8px;padding:10px 12px 12px 17px;border-top:1px solid var(--line);background:linear-gradient(180deg,rgba(11,43,48,.025),transparent)}
+.bl-qact .bl-btn{min-height:40px;padding:0 14px;font-size:13px}
+.bl-qact .bl-btn.main{flex:1}
+.bl-qact .bl-btn.ghost{margin-left:auto}
+.bl-qact .bl-btn[disabled]{opacity:.75}
+.bl-qact .bl-dot{margin-right:2px}

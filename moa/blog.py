@@ -1701,6 +1701,30 @@ class Blog:
         st = self._sheet_ai().get(str(p["id"])) or {}
         return bool(data) and not st.get("off") and not (st.get("key") == key and (st.get("file") or int(st.get("fail") or 0) >= self.SHEET_AI_TRY))
 
+    def fish_wait(self, p):
+        """fish.audio 그림이 아직 다 안 들어온 승인 대기 글이면 그 이유, 다 들어왔거나 그릴 그림이 없으면 ""(v7.68).
+        사용자: "fish.audio 그림 반영이 모두 완료된 경우에만 여기(글) 목록에 보이게". 시간이 지나도 풀지 않는다(prep_why 의 6시간·40분과 다름).
+        - 한장요약을 기다리는 글(그릴 내용이 있고, 그림·포기·끄기가 없음) → 한장요약
+        - 대표 이미지가 한장요약 제목 띠가 아니고, 내 사진 글도 아니고, 삽화 설명이 있는데(가게 비교 글은 없어도) 받은 삽화가 없음 → 대표 삽화
+        보여 주기만 한다 — 승인·발행 관문은 그대로이고, 사람이 글 화면에서 직접 승인하는 것도 막지 않는다."""
+        p = dict(p)
+        try:
+            if p.get("status") != "pending":
+                return ""
+            nv = json.loads(p.get("naver") or "null") or {}
+            if not nv or nv.get("posted"):
+                return ""
+            need = []
+            if self._sheet_open(p, nv):
+                need.append("한장요약")
+            own = (self.own.meta(p.get("issue_id")) or {}).get("photos")
+            art = [x for x in (nv.get("art") or []) if str(x).strip()]           # 그릴 설명이 없는 글은 기다릴 그림도 없다(가게 비교 글은 설명 없이도 그린다)
+            if not own and (art or self.cover_art_must(p)) and not self.sheet_cover(p, nv) and not self.art_files(p["id"]):
+                need.append("대표 삽화")
+            return f"fish.audio {'·'.join(need)} 기다림" if need else ""
+        except Exception:      # noqa: BLE001
+            return ""
+
     def prep_why(self, p):
         """'내 차례'에 아직 못 올리는 이유들(v7.38, 사용자: "내 차례에는 fish.audio 삽화까지 다 들어가고 검수까지 끝나서, 내가 발행 버튼을 누르면 바로 발행되는 글만").
         빈 목록이면 준비 끝. 보여 주기만 한다 — 사람이 글 화면에서 직접 승인하는 것은 막지 않는다."""
@@ -1729,6 +1753,10 @@ class Blog:
                     out.append("내 사진 확인 필요")
         except Exception:      # noqa: BLE001
             pass
+        f = self.fish_wait(p)                         # v7.68: fish.audio 그림이 다 들어오기 전에는 내 차례가 아니다(시간이 지나도)
+        for k in ("한장요약", "대표 삽화"):
+            if k in f and f"{k} 기다림" not in out:
+                out.append(f"{k} 기다림")
         return out
 
     def prep_hand(self, pid, take=None):
@@ -2782,6 +2810,8 @@ class Blog:
             return False
         if self._same_topic(dict(p).get("keyword"), but=p["id"]):     # 같은 키워드의 글이 이미 있으면 사람이 보고 정한다(v6.45)
             return False
+        if self.naver_need(p):                            # v7.68: 숫자·내 사진 확인이 남은 글은 자동 승인하지 않는다(승인만 되고 네이버에는 못 올라가 '발행 예정'에 시각 없이 쌓였다: #40·#41·#54)
+            return False
         if self.grade.gate(p["id"]) is not None:          # 채점이 믿을 만해진 뒤, 기준 점수 아래인 글은 사람이 보고 승인한다(v6.40)
             return False
         iss = self.db.one("SELECT angle FROM bl_issues WHERE id=?", (p["issue_id"],)) if p["issue_id"] else None
@@ -2849,7 +2879,7 @@ class Blog:
             try:
                 m = self.naver_want(pid)["msg"]
                 self.publish_due()
-                return {"msg": f"{m} · 블로그스팟은 네이버에 올라간 뒤 {self._mins(c['blog_after_min'])} 지나서 나가요"}
+                return {"msg": m}
             except ValueError as e:
                 need = self.naver_need(self.post_row(pid))
                 if need:                              # v7.50: 사람이 확인하면 풀리는 이유(숫자·내 사진)면 블로그스팟도 네이버를 기다린다(같은 글이라 먼저 나간 쪽이 원본으로 잡힌다)
@@ -2857,9 +2887,9 @@ class Blog:
                     nv1["hold"] = {"at": _iso(), "why": need}
                     self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv1, ensure_ascii=False), _iso(), int(pid)))
                     self.publish_due()
-                    return {"msg": f"승인했어요. 네이버에 올리려면 {need}이 남았어요(글 화면에서 확인). 블로그스팟은 네이버 뒤에 나가고, {self.NAVER_WAIT_H}시간 안에 확인이 없으면 블로그스팟만 나가요"}
+                    return {"msg": f"승인했어요. 네이버에 올리려면 {need}이 남았어요. 글 화면에서 확인하면 바로 발행 차례에 들어가요"}
                 self.publish_due()
-                return {"msg": f"승인했어요. 네이버는 못 올렸어요: {e} · 블로그스팟은 순서대로 나가요"}
+                return {"msg": f"승인했어요. 네이버는 못 올렸어요: {e}"}
         self.publish_due()
         p = self.post_row(pid)
         if p["status"] == "published":
@@ -2955,7 +2985,10 @@ class Blog:
                 self.db.x("UPDATE bl_posts SET status='published', published=?, url=?, ref=?, target=?, updated=? WHERE id=?",
                           (_iso(), url, ref, c["target"], _iso(), p["id"]))
                 done += 1
-                self.notify(f"{p['title']}", "블로그 · 발행했어요", key=f"blog:pub:{p['id']}", link=f"#blog/post?id={p['id']}")
+                if not (c["naver_first"] and c["naver_auto"]):      # v7.68: 네이버가 기준이면 블로그스팟 발행은 알리지 않는다(기록만). 알림은 네이버에 올라갔을 때
+                    self.notify(f"{p['title']}", "블로그 · 발행했어요", key=f"blog:pub:{p['id']}", link=f"#blog/post?id={p['id']}")
+                else:
+                    self.db.log("system", "info", f"블로그스팟 발행: {p['title']}", _iso())
                 if c["threads_auto"] and self.threads_ready() and c["target"] != "local":
                     try:
                         self.post_threads(p["id"])
@@ -3395,6 +3428,7 @@ class Blog:
             p["rv"] = self.rv(p["id"])
             row = self.db.one("SELECT * FROM bl_posts WHERE id=?", (p["id"],))
             p["prep"] = self.prep_why(row) if row else []      # v7.38: 비어 있지 않으면 '준비 중'(내 차례 아님)
+            p["fish"] = self.fish_wait(row) if row else ""     # v7.68: 비어 있지 않으면 글 목록에 보이지 않는다(그림이 다 들어오면 보임)
         eta, exp_h = self.etas(), int(c["expire_h"])
         for k in ("queue", "done"):
             for p in posts[k]:
@@ -3418,6 +3452,22 @@ class Blog:
         except Exception as e:      # noqa: BLE001
             self.db.log("system", "error", f"네이버에 안 올라간 글 찾기 실패: {e}", _iso())
             stuck = []
+        # v7.68: 화면은 네이버 기준(사용자: "앱 내 기본 발행은 무조건 네이버 블로그 기준, 발행 예정 탭 모든 항목에 언제 네이버 발행 예정인지 명시").
+        # 네이버에 아직 안 올라간 승인 글마다 nvplan = {"at": 예정 시각, "hold"} 또는 {"why": 못 올라가는 이유, "kind": need·fail·idle·wait}
+        smap = {x["id"]: x for x in stuck}
+        for k in ("queue", "done"):
+            for p in posts[k]:
+                nv = p.get("naver") or {}
+                if not p.get("naver") or nv.get("posted"):
+                    continue
+                e, st = p.get("eta") or {}, smap.get(p["id"])
+                if e.get("naver"):
+                    p["nvplan"] = {"at": e["naver"], "hold": e.get("hold") or "", "sched": bool(e.get("sched"))}
+                elif st:
+                    p["nvplan"] = {"why": st["why"], "kind": st["kind"]}
+                elif k == "queue":
+                    p["nvplan"] = ({"why": "발행 시간표에 이 종류의 글을 올릴 시각이 없어요. 시간표에 시각을 넣거나 글 화면에서 '네이버에 발행'을 눌러요", "kind": "wait"} if nv.get("want")
+                                   else {"why": "네이버 발행을 아직 누르지 않았어요", "kind": "idle"})
         th = self.keys().get("threads") or {}
         return {"helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "sched": self.sched.brief(), "naver_stuck": stuck, "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),

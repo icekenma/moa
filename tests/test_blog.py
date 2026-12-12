@@ -816,7 +816,7 @@ def test_naver_first_holds_blogspot_until_after(env):
     assert b.cfg()["naver_first"] is True
     r = b.approve(p1)
     row = rt.db.one("SELECT * FROM bl_posts WHERE id=?", (p1,))
-    assert row["status"] == "approved" and json.loads(row["naver"])["want"] and "블로그스팟은 네이버에 올라간 뒤" in r["msg"]
+    assert row["status"] == "approved" and json.loads(row["naver"])["want"] and "블로그스팟" not in r["msg"]      # v7.68: 안내는 네이버 기준(블로그스팟 상황은 말하지 않는다)
     e = b.etas()[p1]
     assert e["naver"] and e["after_naver"] and e["blog"] > e["naver"]
     b.approve(p2)                                                            # 네이버 글이 없는 글은 예전처럼 바로
@@ -1705,3 +1705,40 @@ def test_card_title_keyword_cut_by_word():
     assert _kw_cut("청년 월세 지원 신청 방법 2027 총정리") == "청년 월세 지원 신청 방법"
     assert _kw_cut("가나다라마바사아자차카타파하가나다라") == "가나다라마바사아자차카타파하가나"
     assert _kw_cut("") == ""
+
+
+def test_fish_wait_hides_until_images_done_and_naver_plan(env):
+    """v7.68: fish.audio 그림(한장요약·대표 삽화)이 다 들어오기 전인 글은 목록에서 빠지고(fish), 시간이 지나도 풀리지 않는다.
+    조사 숫자(stats)만 있는 '요즘 이야기' 글도 한장요약을 그린다. 네이버에 안 올라간 승인 글에는 언제 올라가는지(또는 왜 못 올라가는지)가 붙는다.
+    숫자 확인이 남은 글은 자동 승인하지 않는다."""
+    from moa import blog_sheet as BS
+    rt, _ = env
+    b = rt.blog
+    nv = {"title": "가구당 평균자산", "intro": ["a"], "art": ["집 모형과 동전"], "thumb": {"top": "가구 자산 통계", "big": "4.9% 증가", "sub": "분포까지"},
+          "key3": [{"title": "평균 자산 증가", "points": ["5억 9,478만원"]}, {"title": "순자산 분포", "points": ["3억원 미만 56.4%"]}, {"title": "1인당 순자산", "points": ["2억 7,475만원"]}],
+          "stats": [{"title": "가구 순자산 분포", "unit": "%", "source": "x", "rows": [["3억원 미만", 56.4], ["10억원 이상", 12.7]]},
+                    {"title": "부동산 비중", "unit": "%", "source": "y", "rows": [["2024년 말", 76.6], ["2025년 말", 69.0]]}],
+          "one_line": "평균 자산은 4.9% 늘었다", "sections": [{"heading": "h", "lines": ["x"]}]}
+    d = BS.build(nv, "가구 자산", None, wide=True)
+    assert d and [p["title"] for p in d["panels"]] == ["가구 순자산 분포", "부동산 비중", "핵심 요약"]
+    assert ["3억원 미만", "56.4%"] in d["panels"][0]["rows"] and ["2025년 말", "69%"] in d["panels"][1]["rows"]      # 값 그대로
+    old = "2026-01-01T00:00:00"                                             # 아주 오래 기다린 글이어도 풀리지 않는다
+    pid = rt.db.x("INSERT INTO bl_posts(issue_id,title,keyword,status,level,origin,naver,content,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (0, nv["title"], "가구 자산", "pending", "pass", "solo", json.dumps(nv, ensure_ascii=False), "{}", old, old))
+    row = lambda: rt.db.one("SELECT * FROM bl_posts WHERE id=?", (pid,))      # noqa: E731
+    assert b.fish_wait(row()) == "fish.audio 한장요약 기다림" and "한장요약 기다림" in b.prep_why(row())
+    v = b.view() if hasattr(b, "view") else b.state()
+    me = next(p for p in v["posts"]["pending"] if p["id"] == pid)
+    assert me["fish"]
+    st = b._sheet_ai(); st[str(pid)] = {"off": True}; rt.db.set_setting("blog_sheet_ai", st)      # 한장요약을 끔 → 대표 삽화(설명 있음)를 기다린다
+    assert b.fish_wait(row()) == "fish.audio 대표 삽화 기다림"
+    nv2 = dict(nv, art=[]); rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv2, ensure_ascii=False), pid))
+    assert b.fish_wait(row()) == ""                                          # 그릴 그림이 없는 글은 숨기지 않는다
+    nv2["warn"] = ["4.7"]; rt.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv2, ensure_ascii=False), pid))
+    assert b._auto_ok(row()) is False                                        # 숫자 확인이 남은 글은 자동 승인하지 않는다
+    rt.db.set_setting("blog_naver", {"blog": "me"})
+    r = b.approve(pid)
+    assert "숫자 확인" in r["msg"] and "블로그스팟" not in r["msg"]
+    v = b.view() if hasattr(b, "view") else b.state()
+    q = next(p for p in v["posts"]["queue"] if p["id"] == pid)
+    assert q["nvplan"]["kind"] == "need" and "숫자 확인" in q["nvplan"]["why"]      # 발행 예정의 모든 글: 시각 또는 못 올라가는 이유

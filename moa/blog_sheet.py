@@ -27,6 +27,13 @@ def _clean0(s, n=60):
     return re.sub(r"\s+", " ", R.plain(str(s or ""))).strip()[:n]
 
 
+def _num(v):
+    """조사 값 그대로 글자로(56.4 → '56.4', 69.0 → '69'). 값을 반올림하거나 바꾸지 않는다."""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v).strip()
+
+
 def build(nv, keyword="", calc_rows=None, wide=False):
     """글(naver 답)에서 한장요약 내용을 고른다. 칸이 셋보다 적으면 None. wide = fish.audio 에 통째로 맡길 때(칸 글자를 자르지 않는다)."""
     _clean = (lambda s_, n=60: _clean0(s_, n * 3)) if wide else _clean0      # noqa: E731
@@ -65,6 +72,18 @@ def build(nv, keyword="", calc_rows=None, wide=False):
         k3 = [x for x in k3 if x]
         panels.append({"title": "핵심 요약", "kind": "check", "items": k3})
     panels = [p for p in panels if p.get("rows") or p.get("items")][:6]
+    if len(panels) < 3:                                    # v7.68: 조사 숫자(stats, 요즘 이야기 글)로 칸을 채운다 — 칸이 모자라 한장요약도 대표 삽화도 없이 남던 글
+        extra = []                                         # (칸이 이미 셋 이상인 글은 그대로라 예전 그림의 지문이 바뀌지 않는다)
+        for st in (nv.get("stats") or [])[:2]:
+            if not isinstance(st, dict):
+                continue
+            unit = str(st.get("unit") or "")
+            rows = [[_clean(r[0], 20), _clean(f"{_num(r[1])}{unit}", 16)] for r in (st.get("rows") or [])[:5]
+                    if isinstance(r, (list, tuple)) and len(r) >= 2 and str(r[0]).strip()]
+            if len(rows) >= 2:
+                extra.append({"title": _clean(st.get("title") or "조사 결과", 18), "kind": "table", "head": ["항목", "값"], "rows": rows})
+        at = next((i for i, x in enumerate(panels) if x.get("title") == "핵심 요약"), len(panels))
+        panels = (panels[:at] + extra + panels[at:])[:6]
     if len(panels) < 3:
         return None
     return {"chip": _clean(th.get("top") or keyword, 22), "big": _clean(th.get("big"), 16), "sub": _clean(th.get("sub"), 26),

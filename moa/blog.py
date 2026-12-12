@@ -791,18 +791,53 @@ class Blog:
                     "조사 기관이나 숫자가 안 보이는 기사를 억지로 고르지는 않습니다.\n")
         else:
             out += f"- 요즘 이야기: 오늘 몫이 찼습니다. angle_type \"{PR.TREND_ANGLE}\"로는 채택하지 마세요(다른 유형에 맞으면 그 유형으로).\n"
+        done = self._recent_topics()
+        if done:                                  # v7.73: 같은 사건·같은 제도를 꼬리말만 바꿔 다시 쓰지 않게
+            out += ("- 이미 쓴 주제(최근 7일): " + " / ".join(done) + "\n"
+                    "  위와 같은 사건·같은 제도를 다시 다루는 후보는 reject 하세요(검색어 끝의 '조회·방법·확인'만 다른 것도 같은 주제입니다). 같은 갈래의 다른 사건·다른 제도는 괜찮습니다.\n")
         return out
 
+    TOPIC_FILL = {"방법", "조회", "확인", "대처", "대응", "신청", "정리", "총정리", "뜻", "안내", "요령", "하는법", "알아보기"}
+
+    @classmethod
+    def _topic_core(cls, keyword):
+        """검색어에서 주제를 이루는 낱말만('방법·조회·확인' 같은 꼬리말은 뺀다)."""
+        ws = [w for w in re.split(r"[\s,·/|:()\[\]]+", str(keyword or "")) if w]
+        return {w for w in ws if w not in cls.TOPIC_FILL}      # 연도는 남긴다: 해가 바뀐 글('… 2026' → '… 2027', 새 기준으로 다시 쓰기)은 다른 글이다
+
+    @staticmethod
+    def _topic_twin(a, b):
+        """두 주제 낱말 묶음이 같은 글감인가(v7.73): 묶음이 같거나, 4분의 3 이상 겹치거나, 낱말 3개 이상인 쪽이 다른 쪽에 통째로 들어 있을 때.
+        낱말은 앞부분이 같으면 같은 것으로 본다('할인'·'할인율'). 한두 낱말만 겹치는 글(같은 갈래의 다른 사건)은 막지 않는다."""
+        if len(a) < 2 or len(b) < 2:
+            return False
+        same = lambda x, y: x == y or (min(len(x), len(y)) >= 2 and (x.startswith(y) or y.startswith(x)))      # noqa: E731
+        small, big = (a, b) if len(a) <= len(b) else (b, a)
+        hit = sum(1 for x in small if any(same(x, y) for y in big))
+        if hit == len(small) and (len(small) >= 3 or len(small) == len(big)):
+            return True
+        return hit / (len(a) + len(b) - hit) >= 0.75
+
     def _same_topic(self, keyword, days=7, but=None):
-        """같은 키워드로 요 며칠 안에 쓴 글(반려·만료·실패는 빼고). 없으면 None."""
+        """같은 주제로 요 며칠 안에 쓴 글(반려·만료·실패는 빼고). 없으면 None.
+        v7.73(2026-12-12 통계: 페이코 유출 2편·산업은행 유출 2편이 '… 조회'·'… 조회 방법'처럼 꼬리말만 달라 각각 글이 됐다): 검색어가 글자 그대로 같을 때뿐 아니라 주제 낱말이 같을 때도 잡는다."""
         key = re.sub(r"\s+", "", str(keyword or ""))
         if len(key) < 4:
             return None
+        core = self._topic_core(keyword)
         since = _iso(_now() - timedelta(days=days))
         for r in self.db.q("SELECT id, title, keyword FROM bl_posts WHERE created >= ? AND status NOT IN ('rejected','expired','failed') ORDER BY id", (since,)):
-            if r["id"] != but and re.sub(r"\s+", "", str(r["keyword"] or "")) == key:
+            if r["id"] == but:
+                continue
+            if re.sub(r"\s+", "", str(r["keyword"] or "")) == key or self._topic_twin(core, self._topic_core(r["keyword"])):
                 return r
         return None
+
+    def _recent_topics(self, days=7, n=40):
+        """요 며칠 쓴 글의 검색어(선별 요청문에 알려 같은 사건을 다시 고르지 않게, v7.73)."""
+        since = _iso(_now() - timedelta(days=days))
+        rows = self.db.q("SELECT keyword FROM bl_posts WHERE created >= ? AND status NOT IN ('rejected','expired','failed') AND COALESCE(keyword,'')<>'' ORDER BY id DESC LIMIT ?", (since, n))
+        return list(dict.fromkeys(str(r["keyword"]).strip()[:30] for r in rows))
 
     # 가게 비교 정리 글의 대표 그림(v6.97, 2026-12-10 사용자: "맛집 비교 대문 사진은 무조건 fish.audio에서 관련 있고 퀄리티 있는 사진으로"):
     # 그 업종의 음식을 실제 사진처럼 그린 그림 한 장. 이 그림이 들어오기 전에는 승인·발행하지 않는다(approve).

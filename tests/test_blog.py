@@ -1816,3 +1816,22 @@ def test_auto_writing_without_daily_limit(env):
     assert b.cfg()["naver_cap"] == cap
     b.save_cfg({"auto_on": False})
     assert b.auto_state()["now"]["posts"] == 0
+
+
+def test_same_topic_catches_tail_word_variants(env):
+    """같은 주제 다시 쓰기 막기(v7.73, 2026-12-12 통계: 페이코 유출 2편·산업은행 유출 2편): 꼬리말·연도만 다른 검색어는 같은 주제로 잡고,
+    같은 갈래의 다른 사건은 막지 않는다. 선별 요청문에 최근 쓴 주제를 알린다."""
+    from moa import blog as BL
+    rt, _ = env
+    b = rt.blog
+    T = lambda x, y: b._topic_twin(b._topic_core(x), b._topic_core(y))      # noqa: E731
+    assert T("페이코 개인정보 유출 조회 방법", "페이코 개인정보 유출 조회")
+    assert T("산업은행 개인정보 유출 대처", "산업은행 개인정보 유출 조회")
+    assert T("2027년 자동차세 연납 신청 기간 할인율", "자동차세 연납 할인 2027")
+    assert not T("현대카드 개인정보 유출 조회", "산업은행 개인정보 유출 조회")
+    assert not T("생애 첫 국민연금 보험료 지원", "국민연금 보험료 인상 2027")
+    assert not T("자동차세 연납 2026", "자동차세 연납 2027")                 # 해가 바뀐 글은 다른 글
+    assert not T("세종 나성동 양꼬치", "세종 냉면") and not T("연말정산", "연말정산 방법")
+    b.db.x("INSERT INTO bl_posts(title,keyword,content,research,status,level,created,updated) VALUES('가','페이코 개인정보 유출 조회','{}','{}','pending','pass',?,?)", (BL._iso(), BL._iso()))
+    assert b._same_topic("페이코 개인정보 유출 조회 방법") and not b._same_topic("현대카드 개인정보 유출 조회")
+    assert "이미 쓴 주제" in b.triage_rules() and "페이코 개인정보 유출 조회" in b.triage_rules()

@@ -1633,7 +1633,7 @@ class Blog:
             self._naver_ready(pid)
             self._naver_run(pid, dry=True)
             return {"msg": "발행 직전까지만 해 보는 중이에요(1~2분). 끝나면 '채운 화면 보기'로 확인해요"}
-        nv["want"] = _iso()
+        nv["want"] = nv.get("want") or _iso()        # v7.71: 이미 줄에 있던 글은 자리를 지킨다(즉시 발행을 눌렀더니 맨 뒤로 밀리던 것)
         nv.pop("hold", None)
         nv.pop("drop", None)                      # 발행 예정에서 버렸던 글을 글 화면에서 다시 올리면 버림 표시를 지운다(v7.69)
         if now:                                   # 글 화면에서 사람이 '네이버에 발행'을 직접 누른 글은 발행 시간표를 기다리지 않는다(v7.59. 간격·하루 상한은 그대로)
@@ -1652,6 +1652,8 @@ class Blog:
             raise ValueError("지금 네이버에 올리는 중이에요(1~3분)")
         if p["status"] not in ("approved", "published"):
             raise ValueError("발행 예정 글만 바로 올릴 수 있어요")
+        if nv.get("want") and nv.get("now"):
+            raise ValueError("이미 즉시 발행을 눌렀어요. 맨 앞 차례로 기다리는 중이에요")
         need = self.fish_need(p, nv)
         r = self.naver_want(pid, ack=ack, now=True)
         if need:                                  # v7.70: 그림이 다 들어오기 전에는 올리지 않는다 — 맨 앞 차례만 잡아 둔다
@@ -1688,6 +1690,7 @@ class Blog:
         p = self.post_row(pid)
         nv = json.loads(p["naver"] or "null") or {}
         nv.pop("want", None)
+        nv.pop("now", None)                       # 보류하면 즉시 발행 요청도 거둔다(v7.71)
         self.db.x("UPDATE bl_posts SET naver=?, updated=? WHERE id=?", (json.dumps(nv, ensure_ascii=False), _iso(), p["id"]))
         return {"ok": True}
 
@@ -2802,19 +2805,33 @@ class Blog:
     def etas(self):
         """글 번호 → 예정 시각(v6.15). blog: 원본 블로그 발행 예정, naver: 네이버 발행 예정. 상한·간격 기준 어림값."""
         c, now, out = self.cfg(), _now(), {}
-        rows = [(r["id"], json.loads(r["naver"])) for r in self.db.q("SELECT id, naver FROM bl_posts WHERE naver LIKE '%\"want\"%'")]
-        rows = sorted(((i, nv) for i, nv in rows if nv.get("want") and not nv.get("posted")), key=lambda x: x[1]["want"])
-        if rows:
+        # v7.71: 올리는 중인 글은 '지금', fish.audio 그림을 기다리는 글은 줄에서 빼고(그림이 오기 전엔 안 올라감), 즉시 발행(now)을 누른 글이 맨 앞
+        full = [(r, json.loads(r["naver"])) for r in self.db.q("SELECT * FROM bl_posts WHERE naver LIKE '%\"want\"%' OR naver LIKE '%running%'")]
+        gap = int(c["naver_gap_min"])
+        run = [r["id"] for r, nv in full if (nv.get("ego") or {}).get("state") == "running" and not nv.get("posted")]
+        for i in run:
+            out.setdefault(i, {}).update(naver=_iso(now), hold="", run=True)
+        wait = [(r, nv) for r, nv in full if nv.get("want") and not nv.get("posted") and r["id"] not in run and not self.fish_need(r, nv)]
+        wait.sort(key=lambda x: (0 if x[1].get("now") else 1, str(x[1]["want"])))
+        if wait:
             last = self._naver_last()
-            start = max(now, datetime.fromisoformat(last) + timedelta(minutes=int(c["naver_gap_min"]))) if last else now
+            start = max(now, datetime.fromisoformat(last) + timedelta(minutes=gap)) if last else now
+            if run:                                   # 앞 글이 지금 올라가는 중이면 그 뒤 간격부터
+                start = max(start, now + timedelta(minutes=gap))
             hold = "" if (c["ego"] and self.ego.ready()) else "노트북의 Ego Lite가 켜져야 올라가요"
             if self.sched.state()["on"]:           # 발행 시간표가 켜져 있으면 그 시각으로 어림한다(v7.59)
-                full = [(r, json.loads(r["naver"])) for r in self.db.q("SELECT * FROM bl_posts WHERE naver LIKE '%\"want\"%'")]
-                for i, t in self.sched.plan([(r, nv) for r, nv in full if nv.get("want") and not nv.get("posted")], now).items():
-                    out.setdefault(i, {}).update(naver=_iso(t), hold=hold, sched=True)
+                times = self.sched.plan(wait, now)
             else:
-                for (i, _), t in zip(rows, self._slots(start, int(c["naver_gap_min"]), self.naver_today(), int(c["naver_cap"]), len(rows))):
-                    out.setdefault(i, {}).update(naver=_iso(t), hold=hold)
+                times = dict(zip([r["id"] for r, _ in wait], self._slots(start, gap, self.naver_today() + len(run), int(c["naver_cap"]), len(wait))))
+            for r, nv in wait:
+                t = times.get(r["id"])
+                if not t:
+                    continue
+                why = hold
+                if not why and nv.get("now") and t > now + timedelta(minutes=1):      # 즉시 발행을 눌렀는데 바로 못 나가는 까닭
+                    why = ("앞 글을 올리는 중이라 그다음 차례" if run else "오늘 네이버 상한이라 내일" if t.date() > now.date()
+                           else f"앞 글과 {gap}분 간격을 두고")
+                out.setdefault(r["id"], {}).update(naver=_iso(t), hold=why, **({"sched": True} if self.sched.state()["on"] else {}))
         q, free = self.db.q("SELECT * FROM bl_posts WHERE status='approved' ORDER BY approved"), []
         for r in q:
             h = self._hold_for_naver(r, c)
@@ -3506,8 +3523,10 @@ class Blog:
                     continue
                 e, st = p.get("eta") or {}, smap.get(p["id"])
                 row = self.db.one("SELECT * FROM bl_posts WHERE id=?", (p["id"],)) if (k == "queue" or e.get("naver") or st) else None
-                need = self.fish_need(row) if row else []
-                if need:                          # v7.70: 그림이 다 들어오기 전에는 네이버에 안 올라간다 — 시각 대신 그 이유를 보여 준다
+                need = self.fish_need(row) if row and not e.get("run") else []
+                if e.get("run"):                  # v7.71: 지금 올리는 중
+                    p["nvplan"] = {"at": e["naver"], "run": True}
+                elif need:                        # v7.70: 그림이 다 들어오기 전에는 네이버에 안 올라간다 — 시각 대신 그 이유를 보여 준다
                     p["fish"] = f"fish.audio {'·'.join(need)} 기다림"
                     p["nvplan"] = {"why": f"fish.audio {'·'.join(need)}이 아직이에요 — 그림이 들어오면 올라가요", "kind": "fish"}
                 elif e.get("naver"):

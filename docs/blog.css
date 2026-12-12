@@ -867,3 +867,6 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-qact .bl-btn.ghost{margin-left:auto}
 .bl-qact .bl-btn[disabled]{opacity:.75}
 .bl-qact .bl-dot{margin-right:2px}
+/* v7.71: 즉시 발행을 누른 뒤 — 단추는 '요청됨 · 시각'으로 잠그고, 시각 줄에 요청 표시 */
+.bl-qact .bl-btn.main[disabled]{background:#E3ECE8;border-color:#E3ECE8;color:var(--ink);opacity:1;font-weight:800}
+.bl-post .bl-nvreq{font-style:normal;font-size:11px;font-weight:800;color:#0B6B53;background:#E1F3EC;border-radius:999px;padding:2px 8px;margin-left:4px;white-space:nowrap}

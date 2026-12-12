@@ -444,8 +444,25 @@ def test_queue_actions_now_hold_drop(env):
     nv = json.loads(b.post_row(pid)["naver"])
     assert nv.get("want") and nv.get("now")
     assert b._sheet_waiting(b.post_row(pid), nv) is bool(b.fish_need(b.post_row(pid)))   # v7.70: 즉시 발행도 fish.audio 그림을 건너뛰지 않는다
+    with pytest.raises(ValueError):
+        b.naver_now(pid, ack=True)                          # 두 번 누를 수 없다(v7.71)
+    # v7.71: 즉시 발행을 누른 글이 예정 시각 줄의 맨 앞, 누를 때 줄에서의 자리(want)는 바뀌지 않는다
+    other = rt.db.x("INSERT INTO bl_posts(issue_id,keyword,title,content,html,research,chk,level,status,created,updated,approved,naver) SELECT issue_id,keyword,title||'2',content,html,research,chk,level,'approved',created,updated,approved,? FROM bl_posts WHERE id=?",
+                    (json.dumps({**json.loads(b.post_row(pid)["naver"]), "want": "2020-01-01T00:00:00", "now": False, "warn": []}, ensure_ascii=False), pid))
+    w0 = json.loads(b.post_row(pid)["naver"])["want"]
+    with pytest.raises(ValueError):
+        b.naver_now(pid, ack=True)
+    assert json.loads(b.post_row(pid)["naver"])["want"] == w0
+    et = b.etas()
+    if not b.fish_need(b.post_row(pid)) and not b.fish_need(b.post_row(other)):
+        assert et[pid]["naver"] <= et[other]["naver"]
+    nv_o = json.loads(b.post_row(other)["naver"]); nv_o["ego"] = {"state": "running", "at": B._iso()}
+    b.db.x("UPDATE bl_posts SET naver=? WHERE id=?", (json.dumps(nv_o, ensure_ascii=False), other))
+    et = b.etas()
+    assert et[other].get("run") and (pid not in et or et[pid]["naver"] > et[other]["naver"])      # 올리는 중인 글은 '지금', 다음 글은 그 뒤
+    b.db.x("DELETE FROM bl_posts WHERE id=?", (other,))
     b.naver_cancel(pid)                                     # 보류
-    assert not json.loads(b.post_row(pid)["naver"]).get("want")
+    assert not json.loads(b.post_row(pid)["naver"]).get("want") and not json.loads(b.post_row(pid)["naver"]).get("now")
     assert "버렸" in b.naver_drop(pid)["msg"]
     row, nv = b.post_row(pid), json.loads(b.post_row(pid)["naver"])
     assert row["status"] == "rejected" and nv.get("drop") and not nv.get("want") and b.naver_stuck() == [] and b.naver_due() is None

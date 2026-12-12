@@ -284,7 +284,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${p.thumb ? `<img class="bl-th" alt="" data-nimg="${esc(p.thumb)}" data-npid="${p.id}">` : ""}
       <div class="bl-pt">${pill(st, sc)}${p.prep && p.prep.length ? pill(p.prep.slice(0, 2).join(" · "), "go") : p.rv ? rvPill(p.rv) : ""}${!p.rv && (p.status === "pending" || p.status === "failed") ? pill(lv, lc) : ""}${nv}<span class="bl-when">${when}</span></div>
       <b>${esc(p.title)}</b>
-      ${P_ ? (P_.at ? `<small class="bl-eta bl-nvat">네이버 발행 <b>${esc(whenLeft(P_.at))}</b>${P_.hold ? ` <i>${esc(P_.hold)}</i>` : ""}</small>`
+      ${P_ ? (P_.run || (p.naver && p.naver.ego === "running") ? `<small class="bl-eta bl-nvat"><span class="bl-dot"></span><b>지금 네이버에 올리는 중이에요</b> (1~3분)</small>`
+        : P_.at ? `<small class="bl-eta bl-nvat">네이버 발행 <b>${esc(whenLeft(P_.at))}</b>${P_.hold ? ` <i>${esc(P_.hold)}</i>` : ""}${p.naver && p.naver.now && p.naver.want ? ` <em class="bl-nvreq">즉시 발행 요청함</em>` : ""}</small>`
         : `<small class="bl-eta bl-nvhold ${P_.kind}">네이버 발행 시각 미정 · <b>${esc(P_.why)}</b>${P_.kind === "need" ? " → 눌러서 확인하면 발행 차례에 들어가요" : ""}</small>`) : ""}
       ${p.status === "pending" && p.expires ? `<small class="bl-eta${new Date(p.expires) - Date.now() < 4 * 3600e3 ? " soon" : ""}">${leftOnly(p.expires)} 뒤 닫혀요</small>` : ""}
       ${p.views != null ? `<small class="bl-views">네이버 조회 <b>${Number(p.views).toLocaleString("ko-KR")}</b></small>` : ""}
@@ -327,12 +328,15 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const nv = p.naver || {}, P_ = p.nvplan || {}, run = nv.ego === "running";
     const tone = run ? "run" : P_.at ? "go" : P_.kind === "fail" ? "bad" : "wait", fish = P_.kind === "fish";
     // v7.70: fish.audio 그림이 다 들어오기 전에는 즉시 발행도 올리지 않는다 — 누르면 맨 앞 차례만 잡아 두고, 그림이 오면 바로 올라간다
+    // v7.71: 즉시 발행을 이미 눌렀으면 단추를 막고 언제 올라가는지 적는다(같은 단추가 그대로 살아 있어 눌린 건지 모르던 것)
+    const asked = nv.now && nv.want;
     const go = run ? `<button type="button" class="bl-btn main" disabled><span class="bl-dot"></span>올리는 중</button>`
-      : fish && nv.now && nv.want ? `<button type="button" class="bl-btn main" disabled>그림 오면 바로 올라가요</button>`
+      : fish && asked ? `<button type="button" class="bl-btn main" disabled>그림 오면 바로 올라가요</button>`
+      : asked ? `<button type="button" class="bl-btn main" disabled>요청됨${P_.at ? ` · ${hm(P_.at)} 발행` : ""}</button>`
       : `<button type="button" class="bl-btn main" data-qnow="${p.id}">${fish ? "그림 오면 바로 발행" : P_.kind === "fail" ? "다시 발행" : P_.kind === "need" && nv.warn ? "숫자 확인하고 발행" : "즉시 발행"}</button>`;
     return `<div class="bl-qi q-${tone}">${postCard(p)}
       <div class="bl-qact" role="group" aria-label="이 글 관리">${go}
-        ${!run && nv.want ? `<button type="button" class="bl-btn" data-qhold="${p.id}">보류</button>` : ""}
+        ${!run && nv.want ? `<button type="button" class="bl-btn" data-qhold="${p.id}">${asked ? "요청 취소" : "보류"}</button>` : ""}
         ${run ? "" : `<button type="button" class="bl-btn ghost" data-qdrop="${p.id}">버리기</button>`}</div></div>`;
   }
 
@@ -1575,7 +1579,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       return;
     }
     if ((b = t("[data-qhold]"))) {
-      if (!confirm("이 글을 보류할까요? 자동으로 네이버에 올라가지 않고, 여기서 '즉시 발행'을 누를 때까지 기다려요.")) return;
+      if (!confirm(b.textContent.trim() === "요청 취소" ? "즉시 발행 요청을 취소할까요? 이 글은 자동으로 올라가지 않고, 여기서 '즉시 발행'을 다시 누를 때까지 기다려요." : "이 글을 보류할까요? 자동으로 네이버에 올라가지 않고, 여기서 '즉시 발행'을 누를 때까지 기다려요.")) return;
       await act(() => api("POST", `/api/blog/post/${b.dataset.qhold}/naver_cancel`), "보류했어요. '즉시 발행'으로 언제든 올릴 수 있어요").catch(() => {});
       return;
     }

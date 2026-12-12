@@ -1103,8 +1103,24 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
           <small>${esc((p.added || "").slice(5).replace("-", "/"))} · ${esc(p.cat || "기타")}${p.likes ? ` · 공감 ${p.likes}` : ""}${p.comments ? ` · 댓글 ${p.comments}` : ""}</small></a>
           <span class="bl-st-v"><b>${nf(p.views)}</b>${p.d1 ? `<em>오늘 ${nf(p.d1)}</em>` : ""}</span></li>`).join("")}</ol></section>`;
     } else if (tab === "in") {
-      body = `${pick}
-      <section class="bl-card"><h2>어디서 들어왔나 <small>${per === 1 ? "오늘" : `최근 ${per}일`} · ${nf(refAll)}회</small></h2>
+      // 유입 경로 그래프(v7.74, 사용자: "유입경로도 통계쪽에 그래프로 알기쉽게 보여줘"): 네이버가 준 경로를 네 묶음으로 모아 비율 띠와 날마다 쌓은 막대로
+      const GR = [["s", "검색", "검색 결과에서 눌러 들어옴"], ["h", "홈판 추천", "네이버 앱 첫 화면에 추천돼 들어옴"], ["b", "블로그 안", "블로그 홈·이웃·다른 글에서 들어옴"], ["e", "그 밖", "주소 직접 입력, 다른 사이트 등"]];
+      const grp = (r) => (r.search ? "s" : /메인|홈판|홈피드/.test(r.name) ? "h" : /블로그/.test(r.name) ? "b" : "e");
+      const tally = (ds) => { const o = { s: 0, h: 0, b: 0, e: 0 }; for (const d of ds) for (const r of d.ref || []) o[grp(r)] += r.cv; return o; };
+      const G = tally(days), gAll = GR.reduce((a, [k]) => a + G[k], 0), pc = (n) => (gAll ? Math.round(n / gAll * 100) : 0);
+      const top = GR.map(([k, l]) => ({ k, l, n: G[k] })).sort((a, b) => b.n - a.n)[0];
+      const dd = nd.slice(-14).map((d) => { const o = tally([d]); return { day: d.day, o, tot: o.s + o.h + o.b + o.e }; }), dmx = Math.max(1, ...dd.map((d) => d.tot));
+      const flow = !gAll ? "" : `<section class="bl-st-hero bl-in-hero">
+        <p class="bl-st-k">유입 경로 · ${per === 1 ? "오늘" : `최근 ${per}일`}</p>
+        <p class="bl-st-n">${pc(top.n)}<small>%</small><span>${esc(top.l)}</span></p>
+        <p class="bl-st-s">모두 ${nf(gAll)}회 가운데 ${GR.filter(([k]) => G[k]).map(([k, l]) => `${l} ${nf(G[k])}회`).join(" · ")}</p>
+        <div class="bl-in-split" role="img" aria-label="${GR.map(([k, l]) => `${l} ${pc(G[k])}%`).join(", ")}">${GR.filter(([k]) => G[k]).map(([k]) => `<i class="${k}" style="flex:${G[k]}"></i>`).join("")}</div>
+        <ul class="bl-in-leg">${GR.map(([k, l, t]) => `<li><i class="${k}"></i><span>${l}<small>${t}</small></span><b>${pc(G[k])}%</b></li>`).join("")}</ul>
+        ${dd.filter((d) => d.tot).length > 1 ? `<p class="bl-in-cap">날마다 <small>최근 ${dd.length}일</small></p>
+        <div class="bl-in-bars" role="img" aria-label="날마다 유입 경로별 조회">${dd.map((d, i) => `<div class="${i === dd.length - 1 ? "now" : ""}">${d.tot ? `<em>${nf(d.tot)}</em>` : ""}<p style="height:${d.tot ? Math.max(4, Math.round(d.tot / dmx * 100)) : 2}%">${d.tot ? GR.filter(([k]) => d.o[k]).reverse().map(([k]) => `<i class="${k}" style="flex:${d.o[k]}"></i>`).join("") : `<i class="z" style="flex:1"></i>`}</p><span>${d.day.slice(8)}</span></div>`).join("")}</div>` : ""}
+      </section>`;
+      body = `${pick}${flow}
+      <section class="bl-card"><h2>경로별로 자세히 <small>${per === 1 ? "오늘" : `최근 ${per}일`} · ${nf(refAll)}회</small></h2>
         ${share != null ? `<div class="bl-st-split" role="img" aria-label="검색 ${share}%"><i style="--w:${share}%"></i></div><p class="bl-st-leg"><span class="s">검색 ${share}%</span><span>그 밖 ${100 - share}%</span></p>` : ""}
         ${refs.length ? bar(refs.slice(0, 12), (r) => esc(r.name), (r) => (r.search ? "s" : "")) : none("이 기간에 잡힌 유입이 없어요.")}</section>
       <section class="bl-card"><h2>검색어 <small>네이버 검색으로 들어온 말</small></h2>

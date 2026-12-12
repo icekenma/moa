@@ -354,8 +354,17 @@ def naver_blocks(n, url, cover=None, check=None, photos=(), tags="", table=None,
         k = next((i for i in (3, 2, 1, len(secs) - 1) if 0 < i < len(secs) and not mid.get(i)), None)
         if k:
             mid[k] = extra["flow"]
-    sheet_at = max(1, len(secs) // 2) if extra.get("sheet") and len(secs) > 1 else -1      # 한장요약(v7.15): 글 한가운데
+    # 한장요약(v7.15 글 한가운데 → v7.76 첫 구역 바로 뒤, 사용자: "한장요약 위치가 글 중간인데 앞부분에 두는 건 어떨지").
+    # 요약 바로 아래는 피한다: 대표 이미지가 이 그림의 맨 위 제목 띠라 한 화면에 같은 띠가 두 번 보인다.
+    # 첫 구역 뒤 자리에 핵심 3가지 카드가 있으면 내용이 겹치므로(한장요약이 key3 등을 모은 그림) 그 카드는 다음 빈 자리로 옮긴다.
+    sheet_at = 1 if extra.get("sheet") and len(secs) > 1 else -1
     stat_at = max(1, (len(secs) + 1) // 2) if stat_imgs and len(secs) > 1 else -1
+    if sheet_at == 1 and stat_at == 1 and len(secs) > 2:
+        stat_at = 2
+    if sheet_at == 1 and mid.get(1):
+        k = next((i for i in range(2, len(secs)) if not mid.get(i)), None)
+        if k:
+            mid[k] = mid.pop(1)
     for i, s in enumerate(secs):
         if i == stat_at:
             out.append({"img": stat_imgs.pop(0)})

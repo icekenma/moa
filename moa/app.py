@@ -1996,7 +1996,7 @@ def create_app(rt, updater=None):
                 "naver_now": lambda: rt.blog.naver_now(pid, ack=bool(d.get("ack"))), "naver_drop": lambda: rt.blog.naver_drop(pid),
                 "shop_photo": lambda: rt.blog.shop_photo_add(pid, d.get("shop"), d.get("data"), bool(d.get("mine"))), "shop_photo_del": lambda: rt.blog.shop_photo_del(pid, d.get("name")),
                 "place_check": lambda: {"chk": rt.blog.place_check(pid, True)}, "prep_hand": lambda: rt.blog.prep_hand(pid, d.get("take")),
-                "sheet_ai": lambda: rt.blog.sheet_ai_set(pid, d.get("url"), d.get("fail"), d.get("head")), "sheet_head": lambda: rt.blog.sheet_head(pid, d.get("head"), d.get("d")), "sheet_ai_off": lambda: rt.blog.sheet_ai_off(pid, d.get("off", True)),
+                "sheet_ai": lambda: (rt.blog.fish.report(d.get("credits")), rt.blog.sheet_ai_set(pid, d.get("url"), d.get("fail"), d.get("head")))[1], "sheet_head": lambda: rt.blog.sheet_head(pid, d.get("head"), d.get("d")), "sheet_ai_off": lambda: rt.blog.sheet_ai_off(pid, d.get("off", True)),
                 "recheck": lambda: {"ok": bool(rt.blog.ego_recheck(pid))}, "mark": lambda: rt.blog.mark_channel(pid, d.get("ch"), d.get("done", True))}
         if act not in acts:
             return jsonify(error="없는 주소예요"), 404
@@ -2055,7 +2055,21 @@ def create_app(rt, updater=None):
 
     @app.post("/api/blog/post/<int:pid>/art")
     def blog_post_art(pid):
-        return _blog(rt.blog.add_art, pid, body().get("urls") or [])
+        d = body()
+        rt.blog.fish.report(d.get("credits"))          # v7.76: 예약 작업이 fish.audio 화면의 남은 크레딧을 같이 알려 주면 적는다(없으면 무시)
+        return _blog(rt.blog.add_art, pid, d.get("urls") or [])
+
+    @app.get("/api/blog/fish_credit")
+    def blog_fish_credit():
+        return _blog(rt.blog.fish.view)
+
+    @app.post("/api/blog/fish_credit")
+    def blog_fish_credit_set():      # 남은 크레딧 알리기: 예약 작업(src task) 또는 사람이 앱에서 직접(src me)
+        d = body()
+        if d.get("src") == "task":
+            rt.blog.fish.report(d.get("credits"), "task")
+            return _blog(rt.blog.fish.view)
+        return _blog(rt.blog.fish.set, d.get("credits"))
 
     @app.get("/api/blog/local")
     def blog_local():          # v7.35: 네이버 지역 검색 결과 보기(읽기만, 가게 확인이 왜 안 맞는지 볼 때)

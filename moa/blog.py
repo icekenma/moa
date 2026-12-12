@@ -34,6 +34,7 @@ from . import blog_art as BA
 from . import blog_concept as BK
 from .blog_lab import Lab
 from .blog_sched import Sched
+from .blog_fish import FishCredit
 from . import blog_render as R
 from .blog_own import Own
 from .blog_grade import Grade
@@ -419,6 +420,8 @@ class Blog:
         self.stats = Stats(self)                  # 네이버 조회수 통계(v6.10)
         self.concept = BK.Concepts(self)          # 대표 그림 컨셉 돌려 쓰기·2주 점검(v7.46)
         self.sched = Sched(self)                  # 발행 시간표: 종류별 시각·편수(v7.59)
+        self.fish = FishCredit(self)              # fish.audio 남은 크레딧·예상 사용 기간(v7.76)
+        self._fish_tick = 0
         self.lab = Lab(self)                      # 개선 현황: 발행 글 통계 → 판정 → 반영 → 기록(v7.48)
         self.goal = Goal(self)                    # 월 100만 원 로드맵(v7.20)
         self.logs = Log(self)               # 수행 기록(v6.40): 위 함수들을 감싸 한 일을 적는다. own·stats·grade가 만들어진 뒤에 둔다
@@ -3380,6 +3383,9 @@ class Blog:
         if time.time() - self._last_tick < 50:
             return
         self._last_tick = time.time()
+        if time.time() - self._fish_tick > 600:      # fish.audio 크레딧이 며칠 안 남았으면 하루 한 번 알린다(v7.76)
+            self._fish_tick = time.time()
+            self.fish.tick()
         c, n = self.cfg(), _now()
         last = (self.db.get_setting("blog_last") or {}).get("at", "")[:10]
         if n.strftime("%H:%M") >= c["daily_time"] and last != n.strftime("%Y-%m-%d") and (self.db.get_setting("blog_on") is not False or self._team_open()):      # 블로그(팀)이 일하는 중이면 글감은 모은다
@@ -3577,7 +3583,11 @@ class Blog:
                     p["nvplan"] = ({"why": "발행 시간표에 이 종류의 글을 올릴 시각이 없어요. 시간표에 시각을 넣거나 글 화면에서 '네이버에 발행'을 눌러요", "kind": "wait"} if nv.get("want")
                                    else {"why": "네이버 발행을 아직 누르지 않았어요", "kind": "idle"})
         th = self.keys().get("threads") or {}
-        return {"helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
+        try:
+            fish = self.fish.view()
+        except Exception:      # noqa: BLE001
+            fish = {}
+        return {"fish": fish, "helpers": self.helpers(), "focus_cats": FOCUS_CATS, "cfg": {k: c[k] for k in DEFAULTS}, "last": self.db.get_setting("blog_last") or {}, "on": self.db.get_setting("blog_on") is not False,
                 "asks": asks, "cands": cands, "posts": posts, "auto": self.auto_state(), "own": self.own.state(), "supply": self.supply.view(), "lab": self._lab_brief(), "sched": self.sched.brief(), "naver_stuck": stuck, "flow": flow, "naver_queue": nq, "nv_style": self.db.get_setting("blog_nv_style"), "today": self.published_today(), "next_slot": self.next_slot(),
                 "naver_next": naver_next, "checks": self.checklist(), "voice": self.voice(), "naver": {"today": self.naver_today(), "blog": (self.db.get_setting("blog_naver") or {}).get("blog", ""),
                                                                               "menu": [{"name": n, "no": ((self.db.get_setting("blog_naver") or {}).get("cats") or {}).get(n)} for n, _, _ in NAVER_MENU],

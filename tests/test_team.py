@@ -1284,7 +1284,13 @@ def test_one_sheet_summary_in_the_middle(env, tmp_path):
     blocks = R.naver_blocks({"intro": ["a"], "sections": secs}, "", extra={"sheet": out})
     k = next(i for i, b in enumerate(blocks) if b.get("img") == out)
     after = "".join(b.get("html", "") for b in blocks[k + 1:])
-    assert "한장요약" in blocks[k + 1]["html"] and "구역 3" in after and "구역 2" not in after
+    assert "한장요약" in blocks[k + 1]["html"] and "구역 1" in after and "구역 0" not in after      # v7.76: 첫 구역 바로 뒤
+    # 첫 구역 뒤 자리의 핵심 3가지 카드는 한장요약과 겹치므로 다음 빈 자리로 옮겨 간다
+    blocks = R.naver_blocks({"intro": ["a"], "sections": secs}, "", extra={"sheet": out, "key3": "K3.png", "compare": "CMP.png"})
+    imgs = [b.get("img") for b in blocks if b.get("img")]
+    assert imgs.index(out) < imgs.index("CMP.png") < imgs.index("K3.png")
+    heads = [i for i, b in enumerate(blocks) if "구역 1" in b.get("html", "")]
+    assert blocks.index(next(b for b in blocks if b.get("img") == out)) < heads[0]
 
 def test_dup_pick_does_not_eat_quota_and_stale_rewrite_is_withdrawn(env):
     rt, _ = env

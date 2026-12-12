@@ -183,6 +183,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       </section>
       ${stuckCard(v)}
       ${helpCard(v)}
+      ${fishCard(v)}
       ${c.target !== "blogger" ? `<p class="bl-warnline">원본 블로그가 아직 연결되지 않았어요. <a href="#blog/chan">채널에서 연결</a></p>` : ""}
       <section class="bl-run" aria-label="자동 흐름">
         <ol>${rows.map((r, i) => `<li class="f-${r.st}">${r.jump ? `<a href="#blog/today" data-jump="${r.jump}">` : "<div>"}
@@ -231,6 +232,30 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       ${row("review", "검수팀", H.review, H.review ? `새 글을 한 번 봐요 · 의견이 있으면 자동으로 한 번 고쳐 써요${rv ? ` · 지금 ${rv}편 보는 중` : ""}` : "꺼짐 · 새 글은 내가 읽고 승인해요", H.b_why, H.b_key)}
       ${row("research", "조사팀", H.research, H.research ? `글감을 하루 ${H.daily}편 더 골라요 · 오늘 ${H.picked_today}편` : "꺼짐 · 기본 글감만 써요", H.c_why, H.c_key)}
       <a class="bl-hp-f" href="#team/office"><span>${esc(H.month_label)} 도우미 비용 <b>$${Number(H.month).toFixed(2)}</b> / $${H.cap}</span><span>자세한 기록 ›</span></a></section>`;
+  }
+
+  // v7.76: fish.audio 남은 크레딧·예상 사용 기간(사용자: "fish오디오 남은 크레딧 및 예상사용기간도 앱에 보여줘")
+  // 남은 양은 그림 그리는 예약 작업이 fish.audio 화면에서 읽어 알려 주거나 내가 직접 넣는다. 하루 사용량은 실측 → 받은 그림 → 계획 순서로 어림(기준을 늘 적는다)
+  function fishCard(v) {
+    const F = v.fish || {}, n = (x) => Number(x || 0).toLocaleString("ko-KR");
+    const md = (s) => (s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : "");
+    const per = F.per_day ? `하루 약 <b>${n(F.per_day)}</b>` : "하루 사용량은 아직 몰라요";
+    if (!F.have) {
+      return `<section class="bl-fc none" aria-label="fish.audio 크레딧">
+        <div class="bl-fc-h"><span class="bl-fc-k">fish.audio 크레딧</span><button type="button" class="bl-fc-in" data-fishset>남은 양 넣기</button></div>
+        <p class="bl-fc-big"><b>아직 몰라요</b></p>
+        <p class="bl-fc-s">${per}${F.basis ? ` · ${esc(F.basis)}` : ""}<br>그림을 그리는 작업이 fish.audio 화면의 남은 크레딧을 알려 주면 여기에 남은 기간이 나와요. 지금 아는 숫자가 있으면 직접 넣어 주세요.</p></section>`;
+    }
+    const days = F.days, low = days != null && days < (F.low_days || 3);
+    const pct = days == null ? 0 : Math.max(3, Math.min(100, (days / 14) * 100));
+    const left = days == null ? "기간은 하루 사용량이 쌓이면 나와요" : days >= 1 ? `약 <b>${days >= 10 ? Math.round(days) : days}일</b> 쓸 수 있어요 · ${md(F.until)}쯤 바닥` : `<b>하루 안에</b> 바닥날 수 있어요`;
+    return `<section class="bl-fc${low ? " low" : ""}${F.stale ? " stale" : ""}" aria-label="fish.audio 크레딧">
+      <div class="bl-fc-h"><span class="bl-fc-k">fish.audio 크레딧</span><button type="button" class="bl-fc-in" data-fishset>남은 양 고치기</button></div>
+      <p class="bl-fc-big"><b>${F.est ? "약 " : ""}${n(F.now)}</b><i>남음</i></p>
+      <p class="bl-fc-d">${left}</p>
+      <div class="bl-fc-bar" role="img" aria-label="2주 기준 남은 기간"><span style="width:${pct}%"></span><em>2주</em></div>
+      <p class="bl-fc-s">${per}${F.basis ? ` · ${esc(F.basis)}` : ""}<br>${md(F.at)} ${esc((F.at || "").slice(11, 16))} ${F.src === "me" ? "직접 넣은" : "작업이 알려 준"} 값 ${n(F.last)}${F.spent_since ? `에서 그 뒤 받은 그림 ${n(F.spent_since)}만큼 빼서 어림` : ""}${F.stale ? " · 이틀 넘게 새로 안 들어왔어요" : ""}</p>
+    </section>`;
   }
 
   // v7.42: '준비 중' 글 — 기다리지 않고 내가 직접(대화창에 고쳐 쓰기 요청, fish.audio에 한장요약·삽화 요청)
@@ -1590,6 +1615,13 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       if (!confirm(w ? `근거 자료에서 찾지 못한 숫자가 있어요: ${w}\n이 숫자가 맞는지 확인했다면 발행할까요? 발행하면 바로 공개돼요.` : "이 글을 네이버 블로그에 발행할까요? 발행하면 바로 공개돼요.")) return;
       b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_publish`, { ack: !!w })); toast(r.msg); return; }
     if ((b = t("[data-ndry]"))) { b.disabled = true; const r = await act(() => api("POST", `/api/blog/post/${B.post.id}/naver_dry`)); toast(r.msg); return; }
+    if ((b = t("[data-fishset]"))) {
+      const cur = (B.v && B.v.fish && B.v.fish.now) || "";
+      const x = prompt("fish.audio 화면에 보이는 남은 크레딧을 숫자로 넣어 주세요", cur ? String(cur) : "");
+      if (x == null || !String(x).trim()) return;
+      await act(() => api("POST", "/api/blog/fish_credit", { credits: String(x).replace(/[^0-9]/g, "") }), "남은 크레딧을 적었어요").catch(() => {});
+      return;
+    }
     if ((b = t("[data-qnow]")) && !b.disabled) {
       const id = Number(b.dataset.qnow), p = ((B.v && B.v.posts && [...B.v.posts.queue, ...B.v.posts.done]) || []).find((x) => x.id === id) || {};
       const nv = p.naver || {}, P_ = p.nvplan || {};

@@ -1835,3 +1835,32 @@ def test_same_topic_catches_tail_word_variants(env):
     b.db.x("INSERT INTO bl_posts(title,keyword,content,research,status,level,created,updated) VALUES('가','페이코 개인정보 유출 조회','{}','{}','pending','pass',?,?)", (BL._iso(), BL._iso()))
     assert b._same_topic("페이코 개인정보 유출 조회 방법") and not b._same_topic("현대카드 개인정보 유출 조회")
     assert "이미 쓴 주제" in b.triage_rules() and "페이코 개인정보 유출 조회" in b.triage_rules()
+
+
+def test_fish_credit_view_and_estimate(env):
+    """v7.76(사용자: "fish오디오 남은 크레딧 및 예상 사용 기간도 앱에 보여줘"): 남은 양은 알려 받은 값, 하루 사용량은 실측(충전 제외) → 받은 그림 → 계획 순."""
+    from datetime import datetime, timedelta
+    rt, _ = env
+    f = rt.blog.fish
+    assert f.view()["have"] is False and f.report("abc") is None and f.report(-5) is None
+    with pytest.raises(ValueError):
+        f.set("")
+    now = datetime.now()
+    st = {"log": [{"at": (now - timedelta(days=2)).isoformat(timespec="seconds"), "n": 10000, "src": "task"},
+                  {"at": (now - timedelta(days=1, hours=12)).isoformat(timespec="seconds"), "n": 9000, "src": "task"},
+                  {"at": (now - timedelta(days=1)).isoformat(timespec="seconds"), "n": 30000, "src": "me"},      # 충전 — 사용량에 넣지 않는다
+                  {"at": now.isoformat(timespec="seconds"), "n": 28000, "src": "task"}]}
+    rt.db.set_setting("blog_fish_credit", st)
+    v = f.view(now)
+    assert v["have"] and v["now"] == 28000 and v["basis"].startswith("실측") and v["per_day"] == 1500       # (1000 + 2000) / 2일
+    assert v["days"] == round(28000 / 1500, 1) and v["until"]
+    # 알려 받은 뒤 받은 한장요약은 빼서 어림한다
+    rt.db.set_setting("blog_sheet_ai", {"9": {"file": "p9-sheetai.jpg", "at": (now + timedelta(minutes=5)).isoformat(timespec="seconds")}})
+    v = f.view(now + timedelta(minutes=10))
+    assert v["est"] and v["now"] == 28000 - 650
+    # 값이 하나뿐이면 받은 그림으로 어림
+    rt.db.set_setting("blog_fish_credit", {"log": [{"at": now.isoformat(timespec="seconds"), "n": 5000, "src": "me"}]})
+    v = f.view(now + timedelta(minutes=10))
+    assert "그림 기준" in v["basis"] and v["per_day"] == 650
+    f.set("3,000")
+    assert rt.blog.view()["fish"]["last"] == 3000

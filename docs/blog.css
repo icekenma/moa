@@ -872,6 +872,7 @@ html[data-sec="blog"] input[type="checkbox"]:checked{background:var(--bl-teal);b
 .bl-post .bl-nvreq{font-style:normal;font-size:11px;font-weight:800;color:#0B6B53;background:#E1F3EC;border-radius:999px;padding:2px 8px;margin-left:4px;white-space:nowrap}
 
 /* 유입 경로 그래프(v7.74) */
+.bl-in-hero i.a{background:#C9B2FF}
 .bl-in-hero{--in-s:#D4F25C;--in-h:#FF9E7A;--in-b:#7FD3E6;--in-e:rgba(255,255,255,.34)}
 .bl-in-hero .bl-st-n{display:flex;align-items:baseline;gap:2px;flex-wrap:wrap}
 .bl-in-hero .bl-st-n small{font-size:24px;font-weight:800;letter-spacing:0}

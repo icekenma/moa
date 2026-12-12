@@ -370,7 +370,7 @@ class Sched:
             team = {"on": False, "daily": 0}
         tot = sum(kd["total"] for kd in kinds)
         return {"on": st["on"], "kinds": kinds, "total": tot, "cap": int(c["naver_cap"]), "gap": gap, "after": int(c["blog_after_min"]), "hours": hours,
-                "today": len(posted), "wait": len(wait), "write": {"solo": int(c["auto_posts"]), "auto_on": bool(c["auto_on"]), "team": team},
+                "today": len(posted), "wait": len(wait), "write": {"solo": int(c["auto_posts"]), "auto_on": bool(c["auto_on"]), "nolimit": bool(c.get("auto_nolimit")), "team": team},
                 "grace": st["grace"], "hand_now": st["hand_now"], "suggest": self.suggest(),
                 "cfg": {k: int(c[k]) for k in CFG_KEYS}, "caps": self._caps(),
                 "limits": {"slots": SLOT_MAX, "n": N_MAX, "grace": st["grace"]}}

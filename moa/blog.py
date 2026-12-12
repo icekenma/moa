@@ -84,6 +84,7 @@ GENERIC = {"신청", "방법", "기간", "대상", "자격", "금액", "지급�
 ASK_KINDS = {"triage": "선별", "article": "글 작성", "rewrite": "다시 쓰기", "naver": "글 보강"}
 BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/webmasters.readonly"   # 뒤쪽은 검색 성과 읽기(v5.96, 읽기 전용)
 THREADS = "https://graph.threads.net/v1.0"
+AUTO_RUN_MAX = 6            # 편수 제한을 푼 때 한 번 실행에서 쓰는 글 수(실행이 2시간마다라 다음 실행과 겹치지 않을 만큼. 하루 한도가 아니다)
 AUTO_TIMES = "08:40, 10:40, 12:40, 14:40, 16:40, 18:40, 20:40"     # 예약 작업 실행 시각(v6.36: 2시간마다, 할 일이 없으면 바로 끝낸다)
 
 DEFAULTS = {
@@ -105,6 +106,7 @@ DEFAULTS = {
     "auto_on": True,            # 예약 작업(Claude)이 요청문에 답해 글을 대신 쓴다. 끄면 예약 작업이 아무것도 하지 않고 끝낸다(v6.05)
     "auto_posts": 5,            # 예약 작업이 하루에 쓰는 글 수
     "auto_morning": 3,          # 그중 오전 실행에서 쓰는 글 수(나머지는 오후)
+    "auto_nolimit": False,      # 하루 편수 제한 없이 쓴다(v7.72, 사용자: "왜 1건만 더 써? 한도 없애 달라니깐"). 켜면 auto_posts·auto_morning 을 보지 않고 실행마다 AUTO_RUN_MAX 편까지
     "auto_art": 20,             # 하루에 만드는 대표 삽화 수(fish.audio 크레딧). 0이면 삽화 없음. 글마다 한 장씩 만들 수 있게 넉넉히 둔다(사용자 요청 2026-12-09, 예전 3장)
     "auto_art_morning": 20,     # 그중 오전 실행에서 만드는 수
     "head_art": True,           # 소제목을 띠 그림으로(번호 딱지 + 큰 글 + 작은 캐릭터, v6.92). 끄면 예전처럼 초록 글자 소제목
@@ -496,7 +498,7 @@ class Blog:
                     raise ValueError("발행 대상은 local 또는 blogger예요")
                 if v == "blogger" and not self.blogger_ready():
                     raise ValueError("원본 블로그(블로그스팟)를 먼저 연결해 주세요")
-            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_approve", "auto_approve_naver", "trend_auto", "sheet_cover", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_vibe", "own_compare", "own_usage"):
+            elif k in ("verify_urls", "threads_auto", "ego", "ego_naver", "naver_auto", "naver_first", "auto_on", "auto_nolimit", "auto_approve", "auto_approve_naver", "trend_auto", "sheet_cover", "grade_gate", "mascot", "head_art", "own_on", "own_recipe", "own_diary", "own_gear", "own_memo", "own_vibe", "own_compare", "own_usage"):
                 v = bool(v)
                 if k == "threads_auto" and v and not self.threads_ready():
                     raise ValueError("쓰레드를 먼저 연결해 주세요")
@@ -535,6 +537,9 @@ class Blog:
         left, art_left = max(0, c["auto_posts"] - wrote), max(0, c["auto_art"] - art)
         # 오전 몫은 하루 오전 전체의 몫이다(오전에 여러 번 돌아도 넘지 않게, v6.36)
         posts = (min(left, max(0, c["auto_morning"] - wrote)) if am else left) if c["auto_on"] else 0
+        nolimit = bool(c.get("auto_nolimit"))
+        if nolimit:                                  # 하루·오전 편수를 보지 않는다(v7.72). 발행 쪽 한도(네이버 하루 상한·간격·시간표)와 승인 규칙은 그대로다
+            posts = AUTO_RUN_MAX if c["auto_on"] else 0
         arts = (min(art_left, max(0, c["auto_art_morning"] - art)) if am else art_left) if c["auto_on"] else 0
         one = lambda sql: (self.db.one(sql) or {"n": 0})["n"]       # noqa: E731
         asks = sum(1 for a in self.asks() if a["kind"] in ("triage", "rewrite", "naver"))
@@ -542,7 +547,7 @@ class Blog:
         # work: 예약 작업이 이번에 할 일이 있는지. 거짓이면 브라우저를 더 만지지 않고 바로 끝낸다(2시간마다 돌아도 헛걸음이 짧게)
         work = bool(c["auto_on"]) and (asks > 0 or (posts > 0 and writable > 0))
         return {"on": bool(c["auto_on"]), "posts": c["auto_posts"], "morning": c["auto_morning"], "art": c["auto_art"], "art_morning": c["auto_art_morning"],
-                "wrote": wrote, "art_made": art, "am": am, "work": work,
+                "wrote": wrote, "art_made": art, "am": am, "work": work, "nolimit": nolimit, "run_max": AUTO_RUN_MAX,
                 "now": {"posts": posts, "art": arts},
                 "times": self.db.get_setting("blog_auto_times") or AUTO_TIMES, "runs": (self.db.get_setting("blog_auto_log") or [])[:6]}
 

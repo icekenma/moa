@@ -147,8 +147,8 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       { k: "고르기", st: triage ? "now" : v.cands.length ? "done" : S.short ? "warn" : "wait",
         t: triage ? `선별 기다림 ${triage}건` : v.cands.length ? `글감 ${v.cands.length}개${relaxed ? ` · 기준 낮춤 ${relaxed}` : ""}` : S.short ? "글감 없음" : "남은 글감 없음",
         s: triage ? (auto ? `${nextAuto} 자동 처리` : "직접 처리") : S.short ? `${S.short}개 더 필요 · 글감 지키기 작동` : v.cands.length ? "" : "오늘 쓸 만큼은 이미 골랐어요", jump: v.cands.length ? "bl-s-cands" : triage ? "bl-s-asks" : "" },
-      { k: "쓰기", st: writeAsks ? "now" : A.wrote >= A.posts ? "done" : "wait",
-        t: `오늘 ${A.wrote}/${A.posts}편`, s: !auto ? "자동 글쓰기 꺼짐" : writeAsks ? `요청 ${writeAsks}건 · ${nextAuto} 처리` : A.now.posts ? (v.cands.length ? `${nextAuto}에 ${A.now.posts}편` : "글감이 생기면 써요") : A.wrote >= A.posts ? "오늘 몫 끝" : `${nextAuto} 확인` },
+      { k: "쓰기", st: writeAsks ? "now" : !A.nolimit && A.wrote >= A.posts ? "done" : "wait",
+        t: A.nolimit ? `오늘 ${A.wrote}편 · 제한 없음` : `오늘 ${A.wrote}/${A.posts}편`, s: !auto ? "자동 글쓰기 꺼짐" : writeAsks ? `요청 ${writeAsks}건 · ${nextAuto} 처리` : A.now.posts ? (v.cands.length ? `${nextAuto}에 ${A.now.posts}편` : "글감이 생기면 써요") : A.wrote >= A.posts ? "오늘 몫 끝" : `${nextAuto} 확인` },
       { k: "승인", st: P.pending.length ? "you" : P.queue.length || F.naver ? "done" : "wait",
         t: P.pending.length ? `내 차례 ${P.pending.length}편` : "대기 없음", s: c.auto_approve ? "점검 통과 글 자동 승인" : P.pending.length ? "읽고 승인" : "", jump: P.pending.length ? "bl-s-pend" : "" },
       { k: "네이버", st: nb ? "now" : nvToday ? "done" : "wait",
@@ -655,7 +655,7 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       { k: "usage", tab: "write", g: "글감 넣기", title: "내 기록 사용기", sum: wait(o.usages) ? `글감 대기 ${wait(o.usages)}건` : "가계부 숫자로 쓰는 실사용기, 사진이 필요 없어요", st: wait(o.usages) ? [`${wait(o.usages)}`, "go"] : null, html: usageBox(v) },
       { k: "cmp", tab: "write", g: "글감 넣기", title: "비교 정리 글감", sum: wait(o.cmps) ? `글감 대기 ${wait(o.cmps)}건` : "지역·업종으로 가게를 견주는 글", st: wait(o.cmps) ? [`${wait(o.cmps)}`, "go"] : null, html: cmpBox(v) },
       { k: "own", tab: "write", g: "글감 넣기", title: "레시피·사진 글감", sum: c.own_on ? `하루 ${c.own_day}건${left ? ` · 남은 글감 ${left}` : ""}` : "쉬는 중", st: c.own_on ? ["켜짐", "done"] : ["꺼짐", "wait"], html: ownSet(v) },
-      { k: "auto", tab: "write", g: "자동화와 기준", title: "자동 글쓰기", sum: `매일 ${a.times} · 오늘 글 ${a.wrote}/${a.posts}`, st: a.on ? ["켜짐", "done"] : ["쉼", "wait"], html: autoCard(v) },
+      { k: "auto", tab: "write", g: "자동화와 기준", title: "자동 글쓰기", sum: `매일 ${a.times} · 오늘 글 ${a.nolimit ? `${a.wrote}편(제한 없음)` : `${a.wrote}/${a.posts}`}`, st: a.on ? ["켜짐", "done"] : ["쉼", "wait"], html: autoCard(v) },
       { k: "cfg", tab: "write", g: "자동화와 기준", title: "운영 기준", sum: `${c.daily_time} 이슈 모음 · 최소 ${c.min_score}점 · 네이버 하루 ${c.naver_cap}편`, st: v.on ? null : ["모으기 꺼짐", "wait"], html: cfgCard },
       { k: "voice", tab: "write", g: "자동화와 기준", title: "내 글투", sum: v.voice ? "요청문에 들어가는 글 습관" : "넣으면 내가 쓴 글처럼 읽혀요", st: v.voice ? ["적용 중", "done"] : ["비어 있음", "wait"], html: voice },
       { k: "naver", tab: "conn", g: "발행하는 곳", title: "네이버 블로그", sum: nvMiss ? `카테고리 ${nvMiss}개 번호 모름` : `하루 ${c.naver_cap}편 · ${c.naver_gap_min}분 간격`, st: nvMiss ? ["메뉴 맞추기", "warn"] : nvOn ? ["승인하면 발행", "done"] : ["직접 붙여넣기", "go"], html: naver },
@@ -691,10 +691,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
     const runs = (a.runs || []).map((r) => `<li><b>${esc(when(r.at))}</b><span>글 ${r.wrote}편 · 삽화 ${r.art}장${r.asks ? ` · 요청 ${r.asks}건` : ""}</span>${r.note ? `<small>${esc(r.note)}</small>` : ""}</li>`).join("");
     return `<section class="bl-card bl-auto"><h2>자동 글쓰기</h2>
         <p class="bl-sub">Claude 예약 작업이 매일 <b>${esc(a.times)}</b>에 노트북에서 요청문을 읽고 글을 써서 승인 대기에 올려요. 할 일이 없으면 바로 끝나요. 승인·발행은 하지 않아요.</p>
-        <div class="bl-auto-now"><div><small>오늘 쓴 글</small><b>${a.wrote}<i>/${a.posts}</i></b></div><div><small>오늘 삽화</small><b>${a.art_made}<i>/${a.art}</i></b></div><div><small>다음 실행에서</small><b>${a.on ? `글 ${a.now.posts} · 삽화 ${a.now.art}` : "쉼"}</b></div></div>
+        <div class="bl-auto-now"><div><small>오늘 쓴 글</small><b>${a.wrote}<i>${a.nolimit ? " 제한 없음" : `/${a.posts}`}</i></b></div><div><small>오늘 삽화</small><b>${a.art_made}<i>/${a.art}</i></b></div><div><small>다음 실행에서</small><b>${a.on ? `글 ${a.now.posts} · 삽화 ${a.now.art}` : "쉼"}</b></div></div>
         <form class="bl-form" id="blAuto">
           <label class="bl-sw"><input type="checkbox" data-cfg="auto_on" ${c.auto_on ? "checked" : ""}><span>자동으로 글 쓰기</span></label>
-          <label><span>하루에 쓸 글(1~6)</span><input class="bl-in" name="auto_posts" type="number" min="1" max="6" value="${c.auto_posts}"></label>
+          <label class="bl-sw"><input type="checkbox" data-cfg="auto_nolimit" ${c.auto_nolimit ? "checked" : ""}><span>하루 편수 제한 없이 쓰기 <small>글감이 있는 만큼, 실행 한 번에 ${a.run_max || 6}편까지</small></span></label>
+          <label><span>하루에 쓸 글(1~6)${c.auto_nolimit ? " <small>제한 없음을 켜 둔 동안은 쓰지 않아요</small>" : ""}</span><input class="bl-in" name="auto_posts" type="number" min="1" max="6" value="${c.auto_posts}"></label>
           <label><span>그중 오전에(1~6)</span><input class="bl-in" name="auto_morning" type="number" min="1" max="6" value="${c.auto_morning}"></label>
           <label><span>하루 삽화(0~20) <small>fish.audio 크레딧, 글마다 한 장이면 글 수 이상으로</small></span><input class="bl-in" name="auto_art" type="number" min="0" max="20" value="${c.auto_art}"></label>
           <label><span>그중 오전에(0~20)</span><input class="bl-in" name="auto_art_morning" type="number" min="0" max="20" value="${c.auto_art_morning}"></label>
@@ -899,11 +900,11 @@ ${list.map((a, i) => `━━━━━━━━ 요청 ${i + 1}/${list.length} ($
       </section>`;
     }).join("");
     const W = S.write, wsum = (W.auto_on ? W.solo : 0) + (W.team.on ? W.team.daily : 0);
-    const gapNote = !tot ? "" : wsum > tot ? `쓰는 글이 시간표보다 ${wsum - tot}편 많아요. 남는 글은 다음 날 시각으로 밀려요.` : wsum < tot ? `쓰는 글이 시간표보다 ${tot - wsum}편 적어요. 빈 시각은 그냥 지나가요.` : "쓰는 글과 시간표가 같아요.";
+    const gapNote = !tot ? "" : W.auto_on && W.nolimit ? "기본 글쓰기는 편수 제한 없이 써요. 시간표보다 많이 쓴 글은 다음 시각·다음 날로 밀려요." : wsum > tot ? `쓰는 글이 시간표보다 ${wsum - tot}편 많아요. 남는 글은 다음 날 시각으로 밀려요.` : wsum < tot ? `쓰는 글이 시간표보다 ${tot - wsum}편 적어요. 빈 시각은 그냥 지나가요.` : "쓰는 글과 시간표가 같아요.";
     const write = `<section class="bl-card">
         <h2>하루에 쓰는 글 <small>시간표는 쓴 글이 나가는 때만 정해요</small></h2>
         <div class="bl-form">
-          <label><span>기본 글쓰기(1~6편) <small>정보·요즘 이야기·흐름·내 자료</small></span><input class="bl-in" type="number" min="1" max="6" value="${W.solo}" data-scw="solo" ${W.auto_on ? "" : "disabled"}></label>
+          <label><span>기본 글쓰기(1~6편) <small>${W.nolimit ? "지금은 제한 없이 써요(설정 › 자동 글쓰기)" : "정보·요즘 이야기·흐름·내 자료"}</small></span><input class="bl-in" type="number" min="1" max="6" value="${W.solo}" data-scw="solo" ${W.auto_on ? "" : "disabled"}></label>
           <label><span>조사팀 글감(0~20편) <small>가게 비교·증권 등</small></span><input class="bl-in" type="number" min="0" max="20" value="${W.team.daily}" data-scw="team" ${W.team.on ? "" : "disabled"}></label>
         </div>
         <p class="bl-sub">${!W.auto_on ? "자동 글쓰기가 꺼져 있어요. " : ""}${!W.team.on ? "조사팀이 꺼져 있어요. " : ""}하루 ${wsum}편을 쓰고 있어요. ${esc(gapNote)}</p>

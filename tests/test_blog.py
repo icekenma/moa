@@ -1793,3 +1793,26 @@ def test_fish_wait_hides_until_images_done_and_naver_plan(env):
     v = b.view() if hasattr(b, "view") else b.state()
     q = next(p for p in v["posts"]["queue"] if p["id"] == pid)
     assert q["nvplan"]["kind"] == "need" and "숫자 확인" in q["nvplan"]["why"]      # 발행 예정의 모든 글: 시각 또는 못 올라가는 이유
+
+
+def test_auto_writing_without_daily_limit(env):
+    """하루 편수 제한 없이 쓰기(v7.72, 사용자: "왜 1건만 더 써? 한도 없애 달라니깐"): 켜면 하루·오전 편수를 보지 않고 실행마다 AUTO_RUN_MAX 편까지 쓴다.
+    기본은 꺼짐. 자동 글쓰기를 끄면 0. 발행 쪽 한도(naver_cap)는 건드리지 않는다."""
+    from moa import blog as BL
+    rt, _ = env
+    b = rt.blog
+    assert b.cfg()["auto_nolimit"] is False and b.auto_state()["nolimit"] is False
+    b.save_cfg({"auto_posts": 1, "auto_morning": 1})
+    iid = b.db.x("INSERT INTO bl_issues(source,title,nkey,fetched,status) VALUES('t','제목','n1',?,'accepted')", (BL._iso(),))
+    for i in range(3):
+        b.db.x("INSERT INTO bl_posts(issue_id,title,keyword,content,research,status,level,created,updated) VALUES(?,?,?,?,?,'pending','pass',?,?)",
+               (iid, f"글 {i}", f"키 {i}", "{}", "{}", BL._iso(), BL._iso()))
+    a = b.auto_state()
+    assert a["wrote"] == 3 and a["now"]["posts"] == 0                  # 한도 1편을 이미 넘겼다
+    cap = b.cfg()["naver_cap"]
+    b.save_cfg({"auto_nolimit": True})
+    a = b.auto_state()
+    assert a["nolimit"] and a["now"]["posts"] == BL.AUTO_RUN_MAX == a["run_max"] and a["work"] and a["posts"] == 1
+    assert b.cfg()["naver_cap"] == cap
+    b.save_cfg({"auto_on": False})
+    assert b.auto_state()["now"]["posts"] == 0

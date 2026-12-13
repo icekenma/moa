@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261213.1904";
+const UI_VERSION = "261213.1947";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -2027,11 +2027,12 @@ pages.invest = {
     box.innerHTML = `
       ${a && a.error ? `<div class="notice warn">${a.stale ? "키움 연결이 끊겨 아래 금액은 마지막으로 받은 값이에요. 시세·AI 추천·자동매매도 연결돼야 움직여요.<br>" : ""}${esc(a.error)}${ipHelp(a.error)}</div>` : ""}
       ${has ? `<section class="g-vault">
-        ${G.donut(parts, 132, 18, `<small>평가손익</small><b class="${tone(a.pnl_pct)}">${pct(a.pnl_pct, 1)}</b>`)}
+        ${G.donut(parts, 132, 18, `<small>수익률</small><b class="${tone(a.pnl_pct)}">${pct(a.pnl_pct, 1)}</b>`)}
         <div class="g-vault-r">
           <span class="g-lbl">${G.ico.coin}내 금고 · 키움 ${esc(a.server || "")}${a.stale ? " · 연결 끊김" : ""}</span>
           <b class="g-big">${won(a.total)}<small>원</small></b>
           <span class="g-today ${tone(d.day_pnl)}">${(d.day_pnl || 0) >= 0 ? "▲" : "▼"} 오늘 ${signed(d.day_pnl)}원 <i>${pct(d.day_pct, 2)}</i></span>
+          ${a.pnl != null ? `<span class="g-pl">평가손익 <b class="${tone(a.pnl)}">${signed(a.pnl)}원</b> <i class="${tone(a.pnl_pct)}">${pct(a.pnl_pct, 2)}</i></span>` : ""}
           <ul class="g-legend">${parts.map(([v, c, n]) => `<li><i style="background:${c}"></i>${n}<b>${Math.round(v / tot * 100)}%</b></li>`).join("")}</ul>
           <span class="g-cash" role="button" tabindex="0" data-cashwhy>주문 가능 <b>${won(a.orderable)}</b>원${a.us && a.us.usd ? ` · 달러 <b>${usd(a.us.usd)}</b>` : ""} ›</span>
         </div></section>`

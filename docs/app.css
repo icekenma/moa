@@ -2165,7 +2165,7 @@ html.dark-theme .dv-alone{border-color:var(--glass-b)}
 .at-home-eq{display:flex;align-items:baseline;gap:8px}
 .at-home-eq b{font-size:13px;font-weight:800}
 .at-home-next{font-size:13px;font-weight:700;line-height:1.45}
-.at-home-empty{display:flex;align-items:center;justify-content:space-between;gap:10px;text-decoration:none;color:inherit}
+.at-home-empty{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;text-decoration:none;color:inherit}
 .at-home-empty span{display:flex;flex-direction:column;gap:2px;min-width:0}
 .at-home-empty b{font-size:13px;font-weight:800}.at-home-empty small{font-size:11px;color:var(--ink3);line-height:1.45}
 .at-home-empty em{font-style:normal;font-size:18px;color:var(--ink3)}

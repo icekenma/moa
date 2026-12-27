@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261227.1113";
+const UI_VERSION = "261227.1955";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -2086,7 +2086,7 @@ pages.invest = {
           <span class="g-unit-h"><i class="mk-tag ${r.mkt}">${r.mkt === "kr" ? "국내" : "미국"}</i><b>${esc(r.name)}</b><em class="${r.mode === "real" ? "real" : ""}">${r.mode === "real" ? "실전" : "모의"}</em>
             <span class="live-dot ${r.status === "running" ? "on" : ""}"></span></span>
           <span class="g-hp" role="img" aria-label="쓸 돈 대비 ${pct(m.ret_pct, 2)}"><i style="width:${hp.toFixed(1)}%" class="${m.ret_pct >= 0 ? "pos" : "neg"}"></i><s></s></span>
-          <span class="g-unit-f"><b>${this.atM(r.mkt, m.equity)}</b><b class="${tone(m.ret_pct)}">${pct(m.ret_pct, 2)}</b><small>${n && n.busy ? "AI 추천 받는 중" : n ? esc(n.next.kind === "at" ? `다음 추천 ${n.next.text}` : n.next.label).slice(0, 24) : ""}</small></span></a>`; }).join("")}
+          <span class="g-unit-f"><b>${this.atM(r.mkt, m.equity)}</b><b class="${tone(m.ret_pct)}">${this.atPl(r) ? `${this.atPl(r)} ` : ""}${pct(m.ret_pct, 2)}</b><small>${n && n.busy ? "AI 추천 받는 중" : n ? esc(n.next.kind === "at" ? `다음 추천 ${n.next.text}` : n.next.label).slice(0, 24) : ""}</small></span></a>`; }).join("")}
       ${labs.map((L) => { const lead = (L.race || []).filter((r) => r.n || r.open).sort((a, b) => b.net - a.net)[0];
         return `<a class="g-lane ${L.mkt}" href="#invest/auto" data-labgo="${L.id}">
           <span class="g-lane-h"><i class="mk-tag ${L.mkt}">${L.mkt === "kr" ? "국내" : "미국"}</i><b>${esc(L.style_label)} 실험</b>
@@ -2119,7 +2119,7 @@ pages.invest = {
         <span class="g-unit-h"><i class="mk-tag ${r.mkt}">${r.mkt === "kr" ? "국내" : "미국"}</i><b>${esc(r.name)}</b><em class="${r.mode === "real" ? "real" : ""}">${r.mode === "real" ? "실전" : "모의"}</em>
           ${r.pending ? `<i class="tag warn">개선안 ${r.pending}</i>` : ""}<span class="live-dot ${r.status === "running" ? "on" : ""}"></span></span>
         <span class="g-hp" role="img" aria-label="쓸 돈 대비 ${pct(m.ret_pct, 2)}"><i style="width:${hp.toFixed(1)}%" class="${m.ret_pct >= 0 ? "pos" : "neg"}"></i><s></s></span>
-        <span class="g-unit-f"><b>${this.atM(r.mkt, m.equity)}</b><b class="${tone(m.ret_pct)}">${pct(m.ret_pct, 2)}</b>
+        <span class="g-unit-f"><b>${this.atM(r.mkt, m.equity)}</b><b class="${tone(m.ret_pct)}">${this.atPl(r) ? `${this.atPl(r)} ` : ""}${pct(m.ret_pct, 2)}</b>
           <small>${lbl}${n ? ` · ${n.busy ? "AI 추천 받는 중" : esc(n.next.kind === "at" ? `다음 ${n.next.text}` : n.next.label).slice(0, 22)}` : ""} · 거래 ${r.closed} · 보유 ${r.open}</small></span></button>`; };
     const top = `<div class="g-lobby-top"><b>AI 자동매매</b><span class="at-tb"><button type="button" class="at-bell" id="atBell" aria-label="자동매매 알림 설정"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>알림</span></button><button type="button" class="btn dark sm" id="atNewBtn">+ 직접 만들기</button></span></div>`;
     const test = `${S ? `<section class="g-test ${S.on ? "on" : ""}">
@@ -2175,6 +2175,11 @@ pages.invest = {
   },
   // ---------- AI 자동매매 ----------
   AT_ST: { running: ["가동 중", "y"], paused: ["새 매수 멈춤", "g"], closing: ["정리 중", "warn"], ended: ["종료", ""] },
+  // 자동매매 하나가 지금까지 번(잃은) 돈 = 실현 + 들고 있는 것의 평가 손익(= 평가 금액 − 쓸 돈). 수익률과 같은 기준이라 옆에 나란히 둔다. 0이면 빈 글자
+  atPl(r) {
+    const v = Math.round(((r.money || {}).equity - r.budget) * 100) / 100;
+    return !r.budget || isNaN(v) || Math.abs(v) < (r.mkt === "us" ? 0.01 : 1) ? "" : this.atM(r.mkt, v, true);
+  },
   atM(mkt, v, sign) {  // 시장 통화로 금액 표시
     if (v == null || isNaN(v)) return "-";
     const s = sign && v > 0 ? "+" : "";
@@ -2257,7 +2262,7 @@ pages.invest = {
     return `<a class="bot-run at-home ${real ? "real" : "paper"} ${r.mkt}" href="#invest/auto" data-atgo="${r.id}">
       <div class="bot-top"><span class="bot-mode">${real ? "실전" : "모의"}</span><b class="bot-name">${esc(r.name)}</b>
         <span class="bot-st live-dot ${live ? "on" : ""}">${lbl}${n.engine.ok ? "" : " · 엔진 확인 필요"}</span></div>
-      <div class="bot-eq"><b>${this.atM(r.mkt, m.equity)}</b><em class="${tone(m.ret_pct)}">${pct(m.ret_pct, 2)}</em></div>
+      <div class="bot-eq"><b>${this.atM(r.mkt, m.equity)}</b><em class="${tone(m.ret_pct)}">${this.atPl(r) ? `${this.atPl(r)} · ` : ""}${pct(m.ret_pct, 2)}</em></div>
       ${n.busy ? this.atScanHtml(n, true) : `<div class="bot-now"><b>${esc(n.next.label)}</b><span>${this.atNextLine(n)}</span></div>`}
       <dl class="bot-kpi">${kpi.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></a>`;
   },
@@ -2565,7 +2570,7 @@ pages.invest = {
       <span class="mk-tag ${r.mkt}">${r.mkt === "kr" ? "국내" : "미국"}</span>
       <span class="at-row-n"><b>${esc(r.name)}${r.mode === "real" ? `<em class="td-real">실전</em>` : ""}${r.pending ? ` <i class="tag warn">개선안 ${r.pending}</i>` : ""}</b>
         <small>${r.mode === "real" ? "" : "모의 · "}${n && n.picker === "rule" ? "규칙 추천 · " : ""}${lbl}${n ? ` · ${n.busy ? (n.picker === "rule" ? "규칙으로 고르는 중" : "AI 추천 받는 중") : esc(n.next.kind === "at" ? `다음 ${n.next.text}` : n.next.label).slice(0, 30)}` : ""} · 거래 ${r.closed} · 보유 ${r.open}</small></span>
-      <span class="at-row-v"><b>${this.atM(r.mkt, m.equity)}</b><small class="${tone(m.ret_pct)}">${pct(m.ret_pct, 2)}</small></span></button>`;
+      <span class="at-row-v"><b>${this.atM(r.mkt, m.equity)}</b><small class="${tone(m.ret_pct)}">${this.atPl(r) ? `${this.atPl(r)} · ` : ""}${pct(m.ret_pct, 2)}</small></span></button>`;
   },
   // 모의 자동 테스트: 스위치 한 줄 + 시장×방식 네 칸. 칸을 누르면 그 실험의 자세한 화면
   atAutoHtml(LB, T) {

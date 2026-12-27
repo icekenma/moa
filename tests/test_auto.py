@@ -1349,7 +1349,7 @@ def test_marks_for_chart_split_real_and_paper(env):
     b = env.run()
     at.rt.db.x("UPDATE at_runs SET mode='paper' WHERE id=?", (a,))       # (가상 장부로 사고판 뒤, 아래에서 실전으로 표시만 바꾼다)
     at.rt.db.x("INSERT INTO ai_picks(id,ts,mkt,model,usd,stance,view,picks) VALUES(77,?,?,?,?,?,?,?)",
-               (f"{env.day}T10:20:00", "kr", "m", 0.1, "보통", "v", json.dumps([dict(env.pick("005930"), entry_price=70000), env.pick("000660")])))
+               ((datetime.now() - timedelta(days=1)).isoformat(timespec="seconds"), "kr", "m", 0.1, "보통", "v", json.dumps([dict(env.pick("005930"), entry_price=70000), env.pick("000660")])))
     env.enter(a, [env.pick("005930")])
     env.enter(b, [env.pick("005930")])
     env.px["005930"] = 73000.0

@@ -65,6 +65,8 @@ class Runtime:
         self.team = Team(self)            # 블로그(팀): 조사·작성·검수 세 팀이 글을 나눠 맡는다(글은 블로그의 것, 여기는 누가 무엇을 했는지)
         from .gather import Gather
         self.gather = Gather(self, data_dir)        # 수집: Ego Lite로 원하는 정보를 모아 표로(읽기만, 자동은 하루 한 번까지)
+        from .eat import Eat
+        self.eat = Eat(self, data_dir)    # 먹을 곳: 둘레 음식점을 할인까지 넣은 '실제로 내는 돈'으로 견준다
         from .rulebt import RuleBT
         self.rulebt = RuleBT(self)        # 규칙 추천 과거 시험(AI 안 씀, 스윙·국내)
         from .calmdays import CalmDays
@@ -295,6 +297,10 @@ class Runtime:
                             self.gather.tick()  # 수집: 정해 둔 시각이 지난 것 하나씩(1분에 한 번)
                         except Exception as e:
                             self.db.log("system", "error", f"수집 오류: {e}", datetime.now().isoformat(timespec="seconds"))
+                        try:
+                            self.eat.tick()  # 먹을 곳: 하루 한 번 할인 소식 찾기(뒤에서)
+                        except Exception as e:
+                            self.db.log("system", "error", f"먹을 곳 오류: {e}", datetime.now().isoformat(timespec="seconds"))
                         try:
                             self.hlalert.tick()  # 건강관리 알림(1분에 한 번)
                         except Exception as e:

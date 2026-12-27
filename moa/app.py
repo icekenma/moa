@@ -171,7 +171,7 @@ def create_app(rt, updater=None):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
-        resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(self), payment=()")
         resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         return resp
 
@@ -1492,6 +1492,10 @@ def create_app(rt, updater=None):
             out["remote"] = rt.remote.brief()
         except Exception:
             out["remote"] = None
+        try:
+            out["eat"] = rt.eat.brief()
+        except Exception:
+            out["eat"] = None
         return jsonify(apps=out, version=version())
 
     @app.get("/api/div/events")
@@ -1698,6 +1702,76 @@ def create_app(rt, updater=None):
             return jsonify(fn(*a, **kw))
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
+
+    # ---------- 먹을 곳(v8.0, eat.py) ----------
+    @app.get("/api/eat")
+    def eat_view():
+        return jsonify(rt.eat.view())
+
+    @app.post("/api/eat/near")          # 위치가 주소줄·접속 기록에 남지 않게 본문으로 받는다
+    def eat_near():
+        return _ga(rt.eat.near, body())
+
+    @app.put("/api/eat/cfg")
+    def eat_cfg():
+        return _ga(rt.eat.save_cfg, body())
+
+    @app.post("/api/eat/pay")
+    def eat_pay():
+        return _ga(rt.eat.save_pay, body())
+
+    @app.post("/api/eat/deal")
+    def eat_deal():
+        return _ga(rt.eat.save_deal, body())
+
+    @app.delete("/api/eat/deal/<int:did>")
+    def eat_deal_del(did):
+        return _ga(rt.eat.del_deal, did)
+
+    @app.post("/api/eat/deal/<int:did>/check")
+    def eat_deal_check(did):
+        return _ga(rt.eat.recheck, did)
+
+    @app.post("/api/eat/parse")
+    def eat_parse():
+        from .eat import parse_deal
+        return _ga(parse_deal, str(body().get("text") or "")[:3000])
+
+    @app.post("/api/eat/scan")
+    def eat_scan():
+        return _ga(rt.eat.scan, True)
+
+    @app.post("/api/eat/note")
+    def eat_note():
+        return _ga(rt.eat.note, body())
+
+    @app.post("/api/eat/unhide")
+    def eat_unhide():
+        return _ga(rt.eat.unhide)
+
+    @app.post("/api/eat/menu")
+    def eat_menu():
+        return _ga(rt.eat.menu, body())
+
+    @app.post("/api/eat/ate")
+    def eat_ate():
+        return _ga(rt.eat.ate, body())
+
+    @app.delete("/api/eat/log/<int:lid>")
+    def eat_log_del(lid):
+        return _ga(rt.eat.del_log, lid)
+
+    @app.post("/api/eat/good")
+    def eat_good():
+        f = request.files.get("file")
+        return _ga(rt.eat.good_file, f.stream.read(30_000_000)) if f else _ga(rt.eat.good_pull)
+
+    @app.get("/api/eat/tile/<int:z>/<int:x>/<int:y>")
+    def eat_tile(z, x, y):
+        raw = rt.eat.tile(z, x, y)
+        if not raw:
+            return jsonify({"error": "지도 그림을 받지 못했어요"}), 404
+        return Response(raw, mimetype="image/png")
 
     @app.get("/api/gather")
     def gather_view():

@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261227.1036";
+const UI_VERSION = "261227.1113";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -146,6 +146,7 @@ const lock = {
     const body = {
       check: `<p class="lk-sub" id="lkMsg">잠금 상태를 확인하는 중</p><div class="lk-spin" aria-hidden="true"></div>`,
       offline: `<p class="lk-sub">${esc(msg || "서버에 연결하지 못했어요")}</p>
+        <p class="lk-sub">${ON_PAGES ? "휴대폰의 Tailscale이 켜져 있는지, 노트북이 켜져 있고 moa 실행 창이 떠 있는지 확인해 주세요." : "moa 실행 창이 떠 있는지 확인해 주세요."} 연결되면 저절로 열려요.</p>
         <button type="button" class="lk-go" id="lkRetry">다시 연결</button>
         <a class="lk-link" href="#connect" id="lkConn">서버 연결 설정 열기</a>`,
       unlock: `<p class="lk-sub">비밀번호를 넣으면 열려요</p>${user}
@@ -223,13 +224,23 @@ const lock = {
     } catch (e) { this.fail(e); }
   },
   // 서버에 지금 상태를 묻고: 열려 있으면 화면을, 아니면 잠금 화면을 보여 준다
-  async verify() {
-    let st;
-    try { st = await api("GET", "/api/auth/state"); }
-    catch (e) {
-      if (e instanceof NeedConnect) { this.close(); if (location.hash.startsWith("#connect")) route(); else location.hash = "#connect"; return; }
-      return this.show("offline", e.message);
+  // 노트북이 꺼졌거나 Tailscale이 끊기면 답이 영영 안 올 수 있다 → 1.2초 넘으면 '확인하는 중'을, 8초 넘으면 이유와 '다시 연결'을 보여 준다(v8.1: 빈 화면으로 멈추던 것)
+  async verify(quiet) {
+    let st, late;
+    const no = (this.vno = (this.vno || 0) + 1);
+    const slow = quiet ? 0 : setTimeout(() => { if (no === this.vno && !this.on) this.show("check"); }, 1200);
+    try {
+      st = await Promise.race([api("GET", "/api/auth/state"), new Promise((ok, bad) => { late = setTimeout(() => bad(new Error("노트북이 응답하지 않아요")), 8000); })]);
+      if (no !== this.vno) return;
     }
+    catch (e) {
+      if (no !== this.vno) return;
+      if (e instanceof NeedConnect) { this.close(); if (location.hash.startsWith("#connect")) route(); else location.hash = "#connect"; return; }
+      if (!(quiet && this.mode === "offline")) this.show("offline", e.message);
+      clearInterval(this.waitT);                         // 노트북이 다시 켜지면(업데이트 뒤 재시작 등) 누르지 않아도 열린다
+      this.waitT = setInterval(() => { if (this.mode === "offline" && !document.hidden) this.verify(true); }, 12000);
+      return;
+    } finally { clearTimeout(slow); clearTimeout(late); }
     this.after = st.lock_after; this.required = !!st.required;
     if (!st.required || st.unlocked) { this.hide(); return; }
     this.show(st.set ? "unlock" : "setup", "", st.wait);

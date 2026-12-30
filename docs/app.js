@@ -2,7 +2,7 @@
 /* moa — 휴대폰 화면. 외부 라이브러리 없이 동작한다.
    GitHub Pages에서 열면 설정한 서버(노트북)로, 서버가 직접 준 화면이면 같은 주소로 요청한다. */
 
-const UI_VERSION = "261227.1955";
+const UI_VERSION = "261230.1950";
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const view = $("#view");
@@ -3656,7 +3656,9 @@ atAttrHtml(st) {
     if (!X.day || X.day.slice(0, 7) !== J.month) X.day = J.pick || "";
     const S = J.sum, chip = (k, v, l, cur) => `<button type="button" data-jf="${k}:${v}" aria-pressed="${v === cur}">${l}</button>`;
     const nav = (m, l, p) => `<button type="button" class="jx-arrow" data-jmo="${m || ""}" ${m ? "" : "disabled"} aria-label="${l}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${p}"/></svg></button>`;
-    const money = S.real_n ? `<div><dt>실전 손익</dt><dd class="${tone(S.real)}">${signed(S.real)}<small>원</small></dd></div>`
+    // 넷째 칸은 번 돈: 실전이 있으면 실전, 없으면 직접 만든 모의 자동매매의 손익(실험은 플랜마다 가상 돈이 따로라 빼고), 둘 다 없으면 AI 추천 횟수
+    const sim = !S.real_n && S.sim_n;
+    const money = S.real_n || sim ? `<div><dt>${S.real_n ? "실전" : "모의"} 손익</dt><dd class="jx-mny ${tone(S.real_n ? S.real : S.sim)}">${this.jxMny(S.real_n ? S.real : S.sim)}</dd><em>${S.real_n || S.sim_n}건 기준</em></div>`
       : `<div><dt>AI 추천</dt><dd>${won(S.cycles)}<small>번</small></dd></div>`;
     box.innerHTML = `${this.jxModeSeg()}
       <section class="card jx-top">
@@ -3666,7 +3668,7 @@ atAttrHtml(st) {
         <dl class="jx-sum"><div><dt>거래한 날</dt><dd>${S.active}<small>일</small></dd></div>
           <div><dt>끝난 거래</dt><dd>${won(S.closed)}<small>건</small></dd><em>${S.closed ? `${S.wins}승 ${S.closed - S.wins}패` : "아직 없음"}</em></div>
           <div><dt>평균 수익률</dt><dd class="${tone(S.avg_pct)}">${S.avg_pct == null ? "-" : pct(S.avg_pct, 2)}</dd><em>${S.win_rate == null ? "" : `승률 ${S.win_rate}%`}</em></div>${money}</dl>
-        ${S.sim && !X.f ? `<p class="jx-note">직접 만든 모의 자동매매 손익 ${signed(S.sim)}원 · 실험 묶음은 플랜마다 가상 돈이 따로라 돈 합계에서 뺐어요</p>` : ""}
+        ${(S.sim_n || S.real_n) && S.closed > S.real_n + S.sim_n ? `<p class="jx-note">손익(원)은 직접 만든 자동매매만 셌어요. 실험 묶음은 플랜마다 가상 돈이 따로라 돈 합계에서 뺐어요</p>` : ""}
       </section>
       <section class="card jx-cal" aria-label="${esc(J.title)} 달력">
         <div class="jx-wk" aria-hidden="true">${"월화수목금토일".split("").map((w, i) => `<span class="${i > 4 ? "we" : ""}">${w}</span>`).join("")}</div>
@@ -3677,6 +3679,13 @@ atAttrHtml(st) {
     this.jxBindMode(box);
     box.onclick = (e) => this.jxClick(e, box);
     if (X.day) this.jxDay(box);
+  },
+  // 좁은 칸의 손익 금액: 100만 원부터는 만 원 단위로 줄여 잘리지 않게(정확한 값은 title)
+  jxMny(v) {
+    const n = Math.round(v || 0);
+    if (Math.abs(n) < 1e6) return `${signed(n)}<small>원</small>`;
+    const m = Math.abs(n) / 1e4;
+    return `<span title="${signed(n)}원">${n > 0 ? "+" : "−"}${m.toLocaleString("ko-KR", { maximumFractionDigits: m >= 1000 ? 0 : 1 })}<small>만원</small></span>`;
   },
   jxCell(d, sel) {
     const act = d.bought || d.sold, t = d.closed ? tone(d.avg_pct) || "flat" : act ? "buy" : "";
@@ -3701,14 +3710,15 @@ atAttrHtml(st) {
   },
   jxDayHtml(D) {
     const [, mo, dd] = D.date.split("-").map(Number), all = D.mk;
-    const tot = all.reduce((s, m) => ({ b: s.b + m.stat.bought, s: s.s + m.stat.sold, c: s.c + m.stat.closed, w: s.w + m.stat.wins, p: s.p + (m.stat.avg_pct || 0) * m.stat.closed, r: s.r + (m.stat.real_n ? m.stat.real_krw : 0), rn: s.rn + m.stat.real_n }), { b: 0, s: 0, c: 0, w: 0, p: 0, r: 0, rn: 0 });
+    const tot = all.reduce((s, m) => ({ b: s.b + m.stat.bought, s: s.s + m.stat.sold, c: s.c + m.stat.closed, w: s.w + m.stat.wins, p: s.p + (m.stat.avg_pct || 0) * m.stat.closed, r: s.r + (m.stat.real_n ? m.stat.real_krw : 0), rn: s.rn + m.stat.real_n, v: s.v + (m.stat.sim_n ? m.stat.sim_krw : 0), vn: s.vn + (m.stat.sim_n || 0) }), { b: 0, s: 0, c: 0, w: 0, p: 0, r: 0, rn: 0, v: 0, vn: 0 });
     const avg = tot.c ? tot.p / tot.c : null;
     const arrow = (d, l, p) => `<button type="button" class="jx-arrow" data-jday="${d || ""}" ${d ? "" : "disabled"} aria-label="${l}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${p}"/></svg></button>`;
     const head = `<div class="jx-dh">${arrow(D.prev, "거래한 앞 날", "M15 6l-6 6 6 6")}<div><h2>${mo}월 ${dd}일 ${D.dow}요일</h2><p>${all.length ? all.map((m) => (m.mkt === "kr" ? "국내" : "미국")).join(" · ") + " 장" : "기록 없음"}</p></div>${arrow(D.next, "거래한 뒤 날", "M9 6l6 6-6 6")}</div>`;
     if (!all.length) return `<section class="card jx-day">${head}<div class="empty small">이날은 거래도, AI 추천 기록도 없어요.</div></section>`;
     const kpi = `<dl class="jx-dk"><div><dt>산 종목</dt><dd>${tot.b}</dd></div><div><dt>판 종목</dt><dd>${tot.s}</dd></div>
       <div><dt>끝난 거래</dt><dd>${tot.c ? `${tot.w}<small>승</small> ${tot.c - tot.w}<small>패</small>` : "0"}</dd></div>
-      <div><dt>${tot.rn ? "실전 손익" : "평균 수익률"}</dt><dd class="${tone(tot.rn ? tot.r : avg)}">${tot.rn ? `${signed(tot.r)}<small>원</small>` : avg == null ? "-" : pct(avg, 2)}</dd></div></dl>`;
+      ${tot.rn || tot.vn ? `<div><dt>${tot.rn ? "실전" : "모의"} 손익</dt><dd class="jx-mny ${tone(tot.rn ? tot.r : tot.v)}">${this.jxMny(tot.rn ? tot.r : tot.v)}</dd><em>${avg == null ? "" : `평균 <b class="${tone(avg)}">${pct(avg, 2)}</b>`}</em></div>`
+        : `<div><dt>평균 수익률</dt><dd class="${tone(avg)}">${avg == null ? "-" : pct(avg, 2)}</dd></div>`}</dl>`;
     return `<section class="card jx-day">${head}${kpi}${all.map((m, mi) => this.jxMkHtml(m, mi)).join("")}</section>`;
   },
   // 그날 산 것·판 것을 종목마다 한 덩어리로: 사고판 거래(플랜·묶음마다)를 짝지어 한 줄로 보여 주고, 누르면 자세히
@@ -3802,7 +3812,7 @@ atAttrHtml(st) {
     return `<div class="jx-mk ${m.mkt}">
       <div class="jx-mh"><i class="mk-tag ${m.mkt}">${kr ? "국내" : "미국"}</i><span><b>${kr ? "국내장" : "뉴욕장"}</b><small>${esc(m.when)}</small></span>
         <em class="${tone(S.avg_pct)}">${S.closed ? pct(S.avg_pct, 2) : ""}</em></div>
-      ${S.real_n ? `<p class="jx-real">실전 손익 <b class="${tone(S.real_krw)}">${signed(S.real_krw)}원</b></p>` : ""}
+      ${S.real_n || S.sim_n ? `<p class="jx-real">${[S.real_n ? `실전 손익 <b class="${tone(S.real_krw)}">${signed(S.real_krw)}원</b>` : "", S.sim_n ? `모의 손익 <b class="${tone(S.sim_krw)}">${signed(S.sim_krw)}원</b>` : ""].filter(Boolean).join(" · ")}</p>` : ""}
       ${list}${more}
       ${!G.length ? `<p class="jx-none">이날 ${kr ? "국내" : "미국"}장에서는 사거나 판 것이 없어요.</p>` : ""}
       ${ai}</div>`;

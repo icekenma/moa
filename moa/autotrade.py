@@ -3973,7 +3973,7 @@ class AutoTrade:
 
         def cell(day, mk):
             return per.setdefault(day, {}).setdefault(mk, {"bought": set(), "sold": set(), "closed": 0, "wins": 0, "pct": 0.0, "real": 0.0, "sim": 0.0,
-                                                          "real_n": 0, "cycles": set(), "lab": False})
+                                                          "real_n": 0, "sim_n": 0, "cycles": set(), "lab": False})
         for t in self.rt.db.q("""SELECT run_id, mkt, sym, entry_day, exit_day, status, pnl, pnl_pct FROM at_trades
                                  WHERE status!='cancelled' AND (entry_day BETWEEN ? AND ? OR exit_day BETWEEN ? AND ?)""", (a, b, a, b)):
             run = runs.get(t["run_id"])
@@ -3992,11 +3992,12 @@ class AutoTrade:
                     k = "real" if run["mode"] == "real" else "sim"
                     c[k] += pnl * (fx if t["mkt"] == "us" else 1.0)
                     c["real_n"] += run["mode"] == "real"
+                    c["sim_n"] += run["mode"] != "real"
         for r in self.rt.db.q("SELECT run_id, day, substr(ts,1,16) t FROM at_log WHERE kind='cycle' AND day BETWEEN ? AND ?", (a, b)):
             run = runs.get(r["run_id"])
             if run:
                 cell(r["day"], run["mkt"])["cycles"].add((run.get("lab_id") or -run["id"], r["t"]))
-        days, S = [], {"active": 0, "bought": 0, "sold": 0, "closed": 0, "wins": 0, "pct": 0.0, "real": 0.0, "sim": 0.0, "real_n": 0, "cycles": 0}
+        days, S = [], {"active": 0, "bought": 0, "sold": 0, "closed": 0, "wins": 0, "pct": 0.0, "real": 0.0, "sim": 0.0, "real_n": 0, "sim_n": 0, "cycles": 0}
         for i in range(last.day):
             dd = first + timedelta(days=i)
             k = dd.isoformat()
@@ -4004,9 +4005,9 @@ class AutoTrade:
             for m_, c in sorted(per.get(k, {}).items()):
                 mk[m_] = {"bought": len(c["bought"]), "sold": len(c["sold"]), "closed": c["closed"], "wins": c["wins"], "losses": c["closed"] - c["wins"],
                           "avg_pct": round(c["pct"] / c["closed"], 2) if c["closed"] else None, "real": round(c["real"]), "sim": round(c["sim"]),
-                          "real_n": c["real_n"], "cycles": len(c["cycles"])}
+                          "real_n": c["real_n"], "sim_n": c["sim_n"], "cycles": len(c["cycles"])}
                 S["bought"] += len(c["bought"]); S["sold"] += len(c["sold"]); S["closed"] += c["closed"]; S["wins"] += c["wins"]; S["pct"] += c["pct"]
-                S["real"] += c["real"]; S["sim"] += c["sim"]; S["real_n"] += c["real_n"]; S["cycles"] += len(c["cycles"])
+                S["real"] += c["real"]; S["sim"] += c["sim"]; S["real_n"] += c["real_n"]; S["sim_n"] += c["sim_n"]; S["cycles"] += len(c["cycles"])
             tr = sum(x["bought"] + x["sold"] for x in mk.values())
             S["active"] += tr > 0
             cl = sum(x["closed"] for x in mk.values())
